@@ -1,6 +1,6 @@
 # Security and operating limits
 
-This design describes planned controls. The runtime currently resolves role permissions and identifies protected changes; nothing enforces those decisions on GitHub yet. Owners choose a security profile independently of how much work they automate.
+This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; nothing enforces those decisions on GitHub yet. Owners choose a security profile independently of how much work they automate.
 
 ## Profiles
 
@@ -51,6 +51,10 @@ Owners choose permitted providers and models by task, complexity, and risk. Esca
 ## Budgets and circuit breakers
 
 Support subscriptions, metered APIs, and local execution. Let owners limit concurrent implementers and reviewers, task runtime, attempts, disagreement rounds, generated tickets, tokens, requests, per-ticket cost, and monthly AI and infrastructure spending. Distinguish enforceable caps from estimated costs. The design sets no universal dollar limits.
+
+The runtime keeps a ledger with one entry per run. Starting a run reserves its share of every configured cap, so parallel runs cannot each claim the whole remainder. Finishing it replaces the reservation with actual use. A repeated start or result changes nothing. New work is denied when a concurrency slot, attempt, ticket or monthly limit has nothing left. The reason names the limit. Outages count toward spending but never toward attempts. Usage is what the provider reports, so a run can exceed its share before it stops, and the next run sees the difference.
+
+`maxDisagreementRounds` takes effect with rework. A cap that is not configured is not enforced.
 
 Pause the affected operation when configured thresholds are crossed for repeated implementation failures, CI failures, provider outages, review disputes, excessive ticket creation or spending, repeated rollbacks, or recurring incidents with the same cause. Preserve diagnostics and notify the owner. Critical failures require manual intervention before resumption.
 

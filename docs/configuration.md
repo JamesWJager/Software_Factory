@@ -36,8 +36,8 @@ credentials:
 Other optional budget fields: `maxDisagreementRounds`, `maxGeneratedTickets`,
 `maxRequestsPerTicket`, `maxMonthlyAiCost`, and `maxMonthlyInfrastructureCost`.
 Counts and durations are positive integers; costs are positive numbers.
-Omitted optional caps do not imply authorization or unlimited spending. Budget
-enforcement is a separate future task. No universal cost limits are imposed.
+Omitted optional caps do not imply authorization or unlimited spending. No universal
+cost limits are imposed. See [how budgets are counted](security.md#budgets-and-circuit-breakers).
 
 Use `node dist/apps/cli/src/main.js permissions [path]` to see the operations each
 role receives and the categories of change that need human approval. The
