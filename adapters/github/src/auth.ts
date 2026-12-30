@@ -87,10 +87,10 @@ async function call<T>(
 	transport: Transport,
 	request: GitHubRequest,
 	schema: z.ZodType<T>,
+	now: Date,
 ): Promise<T> {
 	const response = await transport(request);
-	if (response.status >= 300)
-		throw new GitHubError(response.status, request, response.body);
+	if (response.status >= 300) throw GitHubError.from(response, request, now);
 	const parsed = schema.safeParse(response.body);
 	if (!parsed.success)
 		throw Error(`Unexpected answer from GitHub to ${request.path}`);
@@ -135,8 +135,9 @@ export async function authenticate(input: {
 		transport,
 		{ method: "GET", path, token },
 		installationSchema,
+		input.now(),
 	).catch((error) => {
-		if (error instanceof GitHubError && error.status === 404)
+		if (error instanceof GitHubError && error.kind === "not-found")
 			throw Error(`The ${identity} App is not installed on ${repository}`);
 		throw error;
 	});
@@ -158,8 +159,9 @@ export async function authenticate(input: {
 			body: { repositories: [name], permissions },
 		},
 		grantSchema,
+		input.now(),
 	).catch((error) => {
-		if (error instanceof GitHubError && error.status === 422)
+		if (error instanceof GitHubError && error.kind === "invalid")
 			throw Error(incomplete);
 		throw error;
 	});

@@ -16,26 +16,74 @@ export type GitHubResponse = {
 /** The one way out to GitHub. Tests replace it with recorded answers. */
 export type Transport = (request: GitHubRequest) => Promise<GitHubResponse>;
 
+type Kind =
+	| "unauthorized"
+	| "forbidden"
+	| "not-found"
+	| "conflict"
+	| "invalid"
+	| "rate-limited"
+	| "unavailable"
+	| "unexpected";
+const kinds: Record<number, Kind> = {
+	401: "unauthorized",
+	403: "forbidden",
+	404: "not-found",
+	409: "conflict",
+	410: "not-found",
+	422: "invalid",
+	429: "rate-limited",
+};
+
 /** A refused or failed request, without anything secret in its message. */
 export class GitHubError extends Error {
-	constructor(
-		readonly status: number,
+	private constructor(
+		message: string,
 		request: GitHubRequest,
-		body: unknown,
+		readonly kind: Kind,
+		/** A write whose answer was lost: look before trying it again. */
+		readonly mayHaveSucceeded: boolean,
+		readonly retryAt?: Date,
 	) {
-		const message =
-			typeof body === "object" && body !== null && "message" in body
-				? String(body.message)
-				: "";
-		const known = request.token ? [request.token] : [];
-		super(
-			redact(
-				`GitHub answered ${status} to ${request.method} ${request.path}${message ? `: ${message}` : ""}`,
-				known,
-			),
-		);
+		super(redact(message, request.token ? [request.token] : []));
 		this.name = "GitHubError";
 	}
+
+	static from(response: GitHubResponse, request: GitHubRequest, now: Date) {
+		const { status, body } = response;
+		const detail =
+			typeof body === "object" && body !== null && "message" in body
+				? `: ${String(body.message)}`
+				: "";
+		const message = `GitHub answered ${status} to ${request.method} ${request.path}${detail}`;
+		const retryAt = rateLimitEnd(response, now);
+		const kind = retryAt
+			? "rate-limited"
+			: status >= 500
+				? "unavailable"
+				: (kinds[status] ?? "unexpected");
+		const uncertain = kind === "unavailable" && request.method !== "GET";
+		return new GitHubError(message, request, kind, uncertain, retryAt);
+	}
+
+	static unreachable(request: GitHubRequest, cause: unknown) {
+		const reason = cause instanceof Error ? cause.message : String(cause);
+		const message = `Cannot reach GitHub for ${request.method} ${request.path}: ${reason}`;
+		const uncertain = request.method !== "GET";
+		return new GitHubError(message, request, "unavailable", uncertain);
+	}
+}
+
+/** When GitHub accepts requests again, if a rate limit refused this one. */
+function rateLimitEnd({ status, headers }: GitHubResponse, now: Date) {
+	if (status !== 403 && status !== 429) return undefined;
+	const seconds = Number(headers["retry-after"]);
+	if (seconds > 0) return new Date(now.getTime() + seconds * 1000);
+	const reset = Number(headers["x-ratelimit-reset"]);
+	if (headers["x-ratelimit-remaining"] === "0" && reset > 0)
+		return new Date(reset * 1000);
+	// GitHub asks for at least a minute when it does not say how long.
+	return status === 429 ? new Date(now.getTime() + 60_000) : undefined;
 }
 
 export const fetchTransport: Transport = async (request) => {
