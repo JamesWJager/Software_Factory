@@ -96,3 +96,20 @@ An independent assessment of conflicting findings against the **Specification**,
 
 **Development Verification**:
 The checks that establish whether a merged change works on the development branch.
+
+## Delivery and recovery
+
+**Release Candidate**:
+A specific source revision and its associated build artifacts under evaluation for release.
+
+**Promotion**:
+Advancement of a verified **Release Candidate** to the next delivery stage.
+
+**Deployment Provider**:
+An integration that deploys a **Release Candidate** using the project's infrastructure and supported rollout strategies.
+
+**Observation Period**:
+The interval after deployment when the factory compares production health against the project's baseline.
+
+**Rollback**:
+Restoration of a previously verified application release compatible with the current database state.

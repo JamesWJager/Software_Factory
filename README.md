@@ -29,6 +29,8 @@ Human review is the default. Owners explicitly enable further automation. Protec
 
 ## Design
 
+- [Delivery and incident recovery](docs/delivery.md)
+- [Release candidate and artifact identity](docs/adr/0005-release-candidates.md)
 - [Ticket lifecycle and review policy](docs/ticket-lifecycle.md)
 - [How the factory enforces review decisions](docs/adr/0004-review-enforcement.md)
 - [Specialists, routing, and learning](docs/agents.md)
