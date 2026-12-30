@@ -1,14 +1,14 @@
 import type { ProjectConfig } from "../../config/src/index.js";
 import { mergeCheck } from "../../contracts/src/index.js";
+import {
+	agentEnvironment,
+	trustedEnvironment,
+	workflowPath,
+} from "../../distribution/src/index.js";
 import { ticketStates } from "../../lifecycle/src/index.js";
 import { digest } from "./files.js";
 
-/** Holds the App keys. Only trusted jobs, which run no agent's code, use it. */
-export const trustedEnvironment = "factory-trusted";
-/** Holds what agents need, which is never a GitHub credential. */
-export const agentEnvironment = "factory-agents";
 export const rulesetName = "Software Factory";
-export const workflowPath = ".github/workflows/software-factory.yml";
 
 /** The project's current GitHub settings, as read by an adapter. */
 export type CurrentResources = {

@@ -92,7 +92,11 @@ it("adopts an unrecorded factory and keeps the owner's configuration", () => {
 	});
 	const plan = planInstallation(input(root));
 	expect(plan.mode).toBe("adoption");
-	expect(plan.files.map((f) => f.action)).toEqual(["unchanged", "update"]);
+	expect(plan.files.map((f) => f.action)).toEqual([
+		"unchanged",
+		"update",
+		"create",
+	]);
 	applyInstallation(input(root), plan.digest);
 	expect(read(root, ".factory/config.yml")).toBe(config);
 	expect(read(root, ".factory/factory.lock")).toContain("a".repeat(40));
@@ -109,6 +113,7 @@ it("remembers earlier files, and an owner's edits, across later changes", () => 
 	expect(Object.keys(manifest.files)).toEqual([
 		".factory/config.yml",
 		".factory/factory.lock",
+		".github/workflows/software-factory.yml",
 		"AGENTS.md",
 	]);
 	expect(

@@ -2,11 +2,13 @@ import { z } from "zod";
 import type { ProjectConfig } from "../../../packages/config/src/index.js";
 import {
 	agentEnvironment,
+	trustedEnvironment,
+} from "../../../packages/distribution/src/index.js";
+import {
 	type CurrentResources,
 	type NewResource,
 	planProvisioning,
 	rulesetName,
-	trustedEnvironment,
 } from "../../../packages/installation/src/index.js";
 import type { GitHubClient } from "./client.js";
 import { GitHubError } from "./http.js";

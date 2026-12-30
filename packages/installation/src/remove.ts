@@ -57,8 +57,13 @@ export function removeInstallation(projectRoot: string, approval: string) {
 	for (const path of [...manifest.keys(), manifestPath])
 		rmSync(join(projectRoot, path + temporarySuffix), { force: true });
 	rmSync(join(projectRoot, manifestPath));
-	const directory = join(projectRoot, ".factory");
-	if (!readdirSync(directory).length) rmdirSync(directory);
+	// Innermost first, and only what is empty now.
+	for (const name of [".factory", ".github/workflows", ".github"]) {
+		const directory = join(projectRoot, name);
+		const found = lstatSync(directory, { throwIfNoEntry: false });
+		if (found?.isDirectory() && !readdirSync(directory).length)
+			rmdirSync(directory);
+	}
 	return plan;
 }
 

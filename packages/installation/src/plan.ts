@@ -7,6 +7,11 @@ import {
 	parseProjectConfig,
 } from "../../config/src/index.js";
 import { discoverRepository } from "../../discovery/src/index.js";
+import {
+	readRelease,
+	renderEntryPoint,
+	workflowPath,
+} from "../../distribution/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { lineDiff } from "./diff.js";
 import { digest, readProjectFile, temporarySuffix } from "./files.js";
@@ -194,6 +199,7 @@ export function planInstallation(input: {
 	const installed = readManifest(projectRoot);
 	const currentConfig = readProjectFile(projectRoot, configPath);
 	const currentLock = readProjectFile(projectRoot, lockPath);
+	const currentWorkflow = readProjectFile(projectRoot, workflowPath);
 	const team = resolveProjectTeam(factoryRoot, projectRoot, choices);
 	const mode = detectMode(projectRoot);
 	if (mode === "adoption" && currentLock && isFactoryLock(currentLock))
@@ -208,6 +214,15 @@ export function planInstallation(input: {
 			lockfile(factoryRevision, team),
 			currentLock,
 			installed.get(lockPath),
+		),
+		compareFile(
+			workflowPath,
+			renderEntryPoint({
+				release: readRelease(factoryRoot),
+				revision: factoryRevision,
+			}),
+			currentWorkflow,
+			installed.get(workflowPath),
 		),
 		...(mode === "new" || installed.get(agentsPath)?.pending
 			? [
@@ -239,7 +254,7 @@ export function planInstallation(input: {
 			.map((file) => file.path),
 	};
 	// Covers what is there now, so an approval lapses when that changes.
-	const current = [currentConfig, currentLock].map((text) =>
+	const current = [currentConfig, currentLock, currentWorkflow].map((text) =>
 		text === undefined ? null : digest(text),
 	);
 	return { ...plan, digest: digest(JSON.stringify([plan, current])) };

@@ -1,0 +1,14 @@
+{
+	"version": 1,
+	"runtime": "0.1.0",
+	"repository": "JamesWJager/Software_Factory",
+	"node": 24,
+	"entryPoint": 1,
+	"formats": {
+		"config": 1,
+		"lock": 1,
+		"installation": 2,
+		"state": 1
+	},
+	"skills": "558baad362af1352fb24c7998d758ba15ed8d581"
+}

@@ -5,11 +5,10 @@ export { configPath } from "./manifest.js";
 export * from "./plan.js";
 export { planRemoval, removeInstallation, renderRemoval } from "./remove.js";
 export {
-	agentEnvironment,
 	type CurrentResources,
 	type NewResource,
 	planProvisioning,
 	renderProvisioning,
 	rulesetName,
-	trustedEnvironment,
 } from "./resources.js";
+export { verifyRuntime } from "./runtime.js";

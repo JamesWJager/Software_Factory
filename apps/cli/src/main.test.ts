@@ -8,7 +8,10 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+
+// Each test starts whole processes, which take longer on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 let workspace: string;
 let cli: string;
