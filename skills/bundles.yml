@@ -1,0 +1,14 @@
+planning:
+  skills: [grill-with-docs, grilling, domain-modeling, to-spec]
+tickets:
+  skills: [to-tickets, triage]
+implementation:
+  skills: [implement, tdd, diagnosing-bugs]
+review:
+  skills: [code-review, codebase-design, pr]
+improvement:
+  skills: [retro, improve-codebase-architecture]
+setup:
+  skills: [wizard, setup-matt-pocock-skills]
+factory-design:
+  skills: [software-factory]

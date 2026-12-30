@@ -39,7 +39,7 @@ Keep persistence behind an adapter. A later provider can replace GitHub-backed c
 
 ## Validate configuration
 
-Use Markdown with YAML frontmatter for AGENT.md, the SKILL.md convention for instructions, and team.yml for team composition. Resolve explicit skill bundle dependencies and reject cycles or missing dependencies. Validate human-authored YAML and external inputs at runtime. Derive editor JSON Schema from the same canonical validation definition. Zod is a candidate for this work.
+Use Markdown with YAML frontmatter for AGENT.md, the SKILL.md convention for instructions, and team.yml for team composition. Resolve explicit agent inheritance and skill bundle dependencies, and reject cycles or missing references. Validate human-authored YAML and external inputs at runtime. Derive editor JSON Schema from the same canonical validation definition. Zod is a candidate for this work.
 
 ## Distribute compatible releases
 

@@ -20,17 +20,7 @@ Keep the minimal project configuration in `.factory/config.yml` and exact revisi
 
 ## Resolve skills and teams
 
-Install selected [Matt Pocock skills](https://github.com/mattpocock/skills) and their dependencies automatically at pinned revisions. Preserve attribution, detect duplicate installations, and allow additional libraries. The following bundles describe intent. Check availability at the selected upstream revision, including the in-progress factory design skill.
-
-| Bundle | Skills |
-| --- | --- |
-| Planning | grill-with-docs, grilling, domain-modeling, to-spec |
-| Tickets | to-tickets, triage |
-| Implementation | implement, tdd, diagnosing-bugs |
-| Review | code-review, codebase-design, pr |
-| Improvement | retro, improve-codebase-architecture |
-| Setup | wizard, setup-matt-pocock-skills |
-| Factory design | software-factory |
+Install selected [Matt Pocock skills](https://github.com/mattpocock/skills) and their dependencies automatically at pinned revisions. Preserve attribution, detect duplicate installations, and allow additional libraries. [skills/bundles.yml](../skills/bundles.yml) defines the available bundles. Check availability at the selected upstream revision, including the in-progress factory design skill.
 
 Build specialist skills for engineering, databases, infrastructure, testing, and factory operations. Each SKILL.md describes scope, practices, failure modes, verification, and authoritative references. Review third-party skills before use.
 

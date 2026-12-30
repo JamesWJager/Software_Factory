@@ -4,7 +4,7 @@ name: Next.js Engineer
 version: 0.1.0
 capabilities: [nextjs]
 tasks: [implement,review]
-skills: [implement,tdd,code-review]
+extends: [react]
 ---
 
 # Next.js Engineer

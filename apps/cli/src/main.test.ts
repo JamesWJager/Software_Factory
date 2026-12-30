@@ -82,3 +82,15 @@ it("validates and inspects the pinned factory registry through the built CLI", (
 	expect(invalid.status).toBe(1);
 	expect(invalid.stderr).toContain("Unknown agent");
 });
+
+it("inspects a specialist with its inherited expertise resolved", () => {
+	const result = spawnSync(process.execPath, [cli, "inspect", "nextjs"], {
+		encoding: "utf8",
+	});
+	expect(result.status).toBe(0);
+	expect(JSON.parse(result.stdout)).toMatchObject({
+		extends: ["react"],
+		capabilities: ["react", "nextjs"],
+		skills: ["codebase-design", "tdd", "code-review", "implement"],
+	});
+});
