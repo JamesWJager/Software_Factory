@@ -121,6 +121,7 @@ it("explains the effective permissions of a project configuration", () => {
 			"workflow",
 			"security-control",
 			"delivery",
+			"database-migration",
 			"unverifiable-path",
 		],
 	});

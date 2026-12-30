@@ -93,13 +93,10 @@ const baseline: ProtectedCategory[] = [
 	"workflow",
 	"security-control",
 	"delivery",
+	"database-migration",
 	"unverifiable-path",
 ];
-const teamProtected: ProtectedCategory[] = [
-	...baseline,
-	"dependency",
-	"database-migration",
-];
+const teamProtected: ProtectedCategory[] = [...baseline, "dependency"];
 const protectedCategories: Record<
 	ProjectConfig["securityProfile"],
 	ProtectedCategory[]

@@ -100,6 +100,9 @@ it.each([
 	["src/budget.ts", "security-control"],
 	[".env.production", "security-control"],
 	["scripts/deploy.sh", "delivery"],
+	["alembic/versions/1.py", "database-migration"],
+	["prisma/schema.prisma", "database-migration"],
+	["db/migrations/001_users.sql", "database-migration"],
 	["packages/config/src/index.ts", "factory-definition"],
 	["packages/registry/src/index.ts", "factory-definition"],
 	["schemas/project-config.schema.json", "factory-definition"],
@@ -168,9 +171,6 @@ it.each([
 	["setup.py", "dependency"],
 	["go.work", "dependency"],
 	["packages.config", "dependency"],
-	["alembic/versions/1.py", "database-migration"],
-	["prisma/schema.prisma", "database-migration"],
-	["db/migrations/001_users.sql", "database-migration"],
 ])("protects %s from the team profile upwards", (path, category) => {
 	const required = profiles.map(
 		(profile) =>

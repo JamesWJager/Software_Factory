@@ -17,11 +17,11 @@ Profiles currently differ only in which changes need human approval:
 
 | Profile | Changes that need human approval |
 | --- | --- |
-| Sandbox, Personal | Factory definitions, workflows, security controls, and delivery logic |
-| Team | The above, plus dependency manifests, lockfiles, and database migrations |
+| Sandbox, Personal | Factory definitions, workflows, security controls, delivery logic, and database migrations |
+| Team | The above, plus dependency manifests and lockfiles |
 | Enterprise | Every change |
 
-The runtime classifies changes by path. A path it cannot interpret needs approval. Names alone cannot reveal every protected change, so a clean result never proves a change is harmless.
+The runtime classifies changes by path. A path it cannot interpret needs approval. Names alone cannot reveal every protected change, so a clean result never proves a change is harmless. Every migration needs approval because a file name cannot show whether it is destructive.
 
 ## Authorize the work
 
