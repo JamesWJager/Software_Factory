@@ -12,6 +12,7 @@ import {
 const config = parseProjectConfig("autonomyLevel: 3");
 const A = "a".repeat(40);
 const B = "b".repeat(40);
+const C = "c".repeat(40);
 const M = "f".repeat(40);
 type Body = TicketEvent extends infer E
 	? E extends TicketEvent
@@ -303,13 +304,17 @@ it("refuses to open a second pull request for the same ticket", () => {
 		reviewed("changes-requested"),
 		claimed,
 	);
-	expect(apply(rework, { ...published(B), pullRequest: 6 } as Body)).toEqual({
+	expect(
+		apply(rework, { ...published(B), previous: A, pullRequest: 6 } as Body),
+	).toEqual({
 		kind: "rejected",
 		reason: "other-pull-request",
 	});
-	expect(apply(rework, published(B))).toMatchObject({
-		record: { state: "in-review", head: B, pullRequest: 5 },
-	});
+	expect(apply(rework, { ...published(B), previous: A } as Body)).toMatchObject(
+		{
+			record: { state: "in-review", head: B, pullRequest: 5 },
+		},
+	);
 });
 
 it("hands the ticket to a human once attempts run out", () => {
@@ -428,10 +433,167 @@ it("resumes rework, not a new implementation, on a returned pull request", () =>
 	});
 });
 
+it("ignores a result built on a commit a push has replaced", () => {
+	const record = after(
+		ready,
+		claimed,
+		published(),
+		reviewed("changes-requested"),
+		claimed,
+		{ type: "head-changed", previous: A, head: C },
+	);
+	expect(apply(record, { ...published(B), previous: A } as Body)).toEqual({
+		kind: "stale",
+		reason: "other-revision",
+	});
+	expect(apply(record, { ...published(B), previous: C } as Body)).toMatchObject(
+		{
+			record: { state: "in-review", head: B },
+		},
+	);
+});
+
+it("asks for a fresh look when a push does not follow the known commit", () => {
+	const record = after(ready, claimed, published(), reviewed("approved"));
+	expect(apply(record, { type: "head-changed", previous: B, head: C })).toEqual(
+		{ kind: "refresh" },
+	);
+});
+
+it("starts over on a new pull request after a merged change failed", () => {
+	const again = after(
+		ready,
+		claimed,
+		published(),
+		merged,
+		{ type: "verified", mergeCommit: M, passed: false },
+		{ type: "returned", returnedBy: "owner" },
+		ready,
+	);
+	expect(again.state).toBe("ready-for-agent");
+	expect(again).not.toHaveProperty("head");
+	expect(apply(again, merged)).toMatchObject({ kind: "stale" });
+	const second: Body[] = [
+		claimed,
+		{ ...published(B), pullRequest: 6 } as Body,
+		reviewed("approved", B),
+		{ type: "merged", pullRequest: 6, head: B, mergeCommit: C },
+		{ type: "verified", mergeCommit: C, passed: true },
+	];
+	const done = second.reduce((record, body) => {
+		const result = apply(record, body);
+		if (result.kind !== "applied") throw Error(JSON.stringify(result));
+		return result.record;
+	}, again);
+	expect(done.state).toBe("completed");
+});
+
+it("completes when a rerun of the verification passes", () => {
+	const failed = after(ready, claimed, published(), merged, {
+		type: "verified",
+		mergeCommit: M,
+		passed: false,
+	});
+	expect(
+		apply(failed, { type: "verified", mergeCommit: M, passed: true }),
+	).toMatchObject({ record: { state: "completed" } });
+});
+
+it("verifies a merge whatever state the ticket was handed back to", () => {
+	const returned = after(
+		ready,
+		claimed,
+		published(),
+		{ type: "escalated", reason: "disputed" },
+		{ type: "returned", returnedBy: "owner" },
+	);
+	expect(apply(returned, merged)).toMatchObject({
+		record: { state: "verifying" },
+	});
+	expect(apply(after(), merged)).toMatchObject({
+		record: { state: "verifying", pullRequest: 5 },
+	});
+});
+
+it.each([
+	true,
+	false,
+])("returns to rework when a blocking finding arrives after approval (%s)", (humanApprovalRequired) => {
+	const record = after(
+		ready,
+		claimed,
+		published(),
+		reviewed("approved", A, { humanApprovalRequired }),
+	);
+	expect(apply(record, reviewed("changes-requested"))).toMatchObject({
+		record: { state: "needs-rework" },
+	});
+	expect(apply(record, reviewed("approved")).kind).toBe("rejected");
+});
+
+it("remembers what blocks a ticket, also when work finds out late", () => {
+	const blocked = after(ready, claimed, {
+		type: "blocked",
+		runId: "run-1",
+		by: [3],
+	});
+	expect(blocked).toMatchObject({ state: "blocked", blockedBy: [3] });
+	expect(blocked).not.toHaveProperty("runId");
+	const again = after({ type: "triaged", outcome: "blocked", by: [3, 4] });
+	expect(again.blockedBy).toEqual([3, 4]);
+	expect(
+		after(
+			{ type: "triaged", outcome: "blocked", by: [3] },
+			{
+				type: "unblocked",
+			},
+		),
+	).not.toHaveProperty("blockedBy");
+});
+
+it("records who authorized the work and who approved which change", () => {
+	const approved = after(
+		ready,
+		claimed,
+		published(),
+		reviewed("approved", A, { humanApprovalRequired: true }),
+		{ type: "approved", head: A, approvedBy: "maintainer" },
+	);
+	expect(approved).toMatchObject({
+		authorizedBy: "owner",
+		approvedBy: "maintainer",
+	});
+	const pushed = apply(approved, {
+		type: "head-changed",
+		previous: A,
+		head: B,
+	});
+	if (pushed.kind !== "applied") throw Error("Expected a transition");
+	expect(pushed.record).not.toHaveProperty("approvedBy");
+	expect(pushed.record.authorizedBy).toBe("owner");
+});
+
+it("refuses a stored record that is not one it could have written", () => {
+	for (const change of [{ ticket: -1 }, { head: "main" }, { extra: 1 }])
+		expect(() =>
+			transition(
+				config,
+				{ ...after(ready), ...change } as TicketRecord,
+				event(claimed),
+			),
+		).toThrow("Invalid ticket record");
+});
+
 it("lets a human take any open ticket over and hand it back", () => {
 	for (const record of [after(), after(ready, claimed), after(ready)]) {
 		const taken = apply(record, { type: "escalated", reason: "disputed" });
-		expect(taken).toMatchObject({ record: { state: "ready-for-human" } });
+		expect(taken).toMatchObject({
+			record: { state: "ready-for-human" },
+			plan: [
+				{ type: "set-state" },
+				{ type: "notify-owner", reason: "escalated", detail: "disputed" },
+			],
+		});
 	}
 	const taken = after(ready, { type: "escalated", reason: "disputed" });
 	expect(apply(taken, ready).kind).toBe("rejected");
