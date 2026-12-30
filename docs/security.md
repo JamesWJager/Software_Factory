@@ -38,9 +38,21 @@ Start with no permissions. The orchestrator grants only operations allowed by pr
 
 The [autonomy level](../README.md#autonomy) decides which roles receive these grants. Planners work from level 1, implementers from level 2, and reviewers from level 3. Release agents start at level 5, which project configuration cannot select yet. A role below its level, an unknown role, and an unlisted operation are all denied. Run `permissions [path]` from the CLI to see what a configuration grants.
 
-Every agent run, including review and investigation, gets a fresh disposable environment. Keep writable workspaces separate, restrict network access where supported, and transfer only explicitly selected artifacts. Treat all outputs as untrusted. Separate trusted jobs validate proposed operations, revisions, and artifacts before performing GitHub writes, approvals, merges, deployments, or rollbacks. They never execute agent-supplied code with privileged credentials.
+Every agent run, including review and investigation, gets a fresh disposable environment. Keep writable workspaces separate, restrict network access where supported, and transfer only explicitly selected artifacts. Treat all outputs as untrusted. [How a run works](#one-run-of-an-agent) describes what the runtime does so far. Separate trusted jobs validate proposed operations, revisions, and artifacts before performing GitHub writes, approvals, merges, deployments, or rollbacks. They never execute agent-supplied code with privileged credentials.
 
 Agents may propose changes to factory configuration, definitions, skills, workflows, authentication, credential handling, permissions, approval and merge logic, security controls, budget enforcement, deployment, and rollback policies. A human must approve these changes before activation.
+
+### One run of an agent
+
+A run gets one request that holds everything it may know: the task, the commit, the instructions and its limits. It works on a copy of the project that is deleted afterwards.
+
+- It refuses to start where a GitHub token, an App key or a checkout with credentials is present.
+- The agent's processes see only a short list of variables and the provider's own credential. Their copy of the project has no remote.
+- It ends when its time is up, whether or not the provider stops by itself.
+- It leaves a report and at most one commit on top of the base. The factory reads the changes with its own Git data, so an agent cannot hide any by changing its copy.
+- An answer of another form, more use than it was given, or completed work without a change is a rejected attempt. An outage, a rate limit or a crash is not an attempt.
+
+The process is not a sandbox. It relies on the disposable machine of the job around it, and it can reach the network. Nothing it leaves is trusted until another job has checked it.
 
 ## Credentials and provider selection
 
