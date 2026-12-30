@@ -1,0 +1,96 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { parseProjectConfig, projectConfigJsonSchema } from "./index.js";
+
+it("loads minimal YAML with conservative documented defaults", () => {
+	expect(parseProjectConfig("{}")).toEqual({
+		version: 1,
+		team: "fullstack-typescript",
+		securityProfile: "team",
+		autonomyLevel: 1,
+		execution: { provider: "claude-code" },
+		budgets: { maxAttempts: 3 },
+		credentials: {},
+	});
+});
+
+it("loads an explicitly configured project without inventing spending caps", () => {
+	expect(
+		parseProjectConfig(`
+version: 1
+team: custom-team
+securityProfile: enterprise
+autonomyLevel: 3
+execution:
+  provider: claude-code
+  model: claude-sonnet
+budgets:
+  maxConcurrentImplementers: 2
+  maxConcurrentReviewers: 3
+  maxAttempts: 5
+  maxRuntimeSeconds: 300
+  maxTokensPerTicket: 10000
+  maxCostPerTicket: 5.5
+credentials:
+  providerSecret: CLAUDE_API_KEY
+  appPrivateKeySecret: FACTORY_APP_KEY
+`),
+	).toEqual({
+		version: 1,
+		team: "custom-team",
+		securityProfile: "enterprise",
+		autonomyLevel: 3,
+		execution: { provider: "claude-code", model: "claude-sonnet" },
+		budgets: {
+			maxConcurrentImplementers: 2,
+			maxConcurrentReviewers: 3,
+			maxAttempts: 5,
+			maxRuntimeSeconds: 300,
+			maxTokensPerTicket: 10000,
+			maxCostPerTicket: 5.5,
+		},
+		credentials: {
+			providerSecret: "CLAUDE_API_KEY",
+			appPrivateKeySecret: "FACTORY_APP_KEY",
+		},
+	});
+});
+
+it.each([
+	"autonomyLevel: 4",
+	"autonomyLevel: '2'",
+	"securityProfile: unknown",
+	"budgets: {maxAttempts: 0}",
+	"budgets: {maxConcurrentImplementers: 1.5}",
+	"execution: {provider: other}",
+	"execution: {model: sk-ant-example}",
+	"credentials: {providerSecret: sk-ant-example}",
+	"credentials: {providerSecret: AKIAABCDEFGHIJKLMNOP}",
+	"credentials: {apiKey: example}",
+	"unknown: true",
+	"version: 1\nversion: 2",
+	"team: !custom example",
+	"team: &ref example\nexecution: {model: *ref}",
+	"[]",
+])("rejects invalid configuration: %s", (source) => {
+	expect(() => parseProjectConfig(source)).toThrow(
+		/Invalid project configuration/,
+	);
+});
+
+it("does not echo submitted secret values or unknown keys in errors", () => {
+	expect(() =>
+		parseProjectConfig("credentials: {sk-ant-fake: sk-ant-example}"),
+	).toThrow(/^Invalid project configuration/);
+	try {
+		parseProjectConfig("credentials: {sk-ant-fake: sk-ant-example}");
+	} catch (error) {
+		expect(String(error)).not.toContain("sk-ant");
+	}
+});
+
+it("keeps the distributed editor schema in sync with canonical validation", () => {
+	expect(
+		JSON.parse(readFileSync("schemas/project-config.schema.json", "utf8")),
+	).toEqual(projectConfigJsonSchema());
+});
