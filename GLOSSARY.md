@@ -124,3 +124,20 @@ An explicit grant for a specific operation during a **Run**. An **Agent** may ha
 
 **Circuit Breaker**:
 A control that pauses an affected operation when a configured pattern of failures or excessive usage occurs.
+
+## Installation
+
+**Team**:
+A shareable selection of **Agents**, **Skills**, and proposed policies for a project.
+
+**Installation Plan**:
+The proposed changes to a project's files, resources, and settings for an installation or upgrade.
+
+**Factory Lockfile**:
+The record of the exact factory, **Agent**, **Skill**, and **Team** revisions selected by a project.
+
+**Installation Manifest**:
+The record of resources the factory created or changed and their prior settings.
+
+**Certification**:
+A controlled exercise of the installed factory using disposable test resources.
