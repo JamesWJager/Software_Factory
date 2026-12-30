@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { parse } from "yaml";
+import { createHash } from "node:crypto";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join, posix } from "node:path";
+import { parseDocument } from "yaml";
 import { z } from "zod";
 
 const id = z.string().regex(/^[a-z][a-z0-9-]*$/);
@@ -17,6 +18,36 @@ const agent = z.strictObject({
 	skills: ids,
 	capabilities: ids,
 });
+function parseManifest(text: string, path: string): unknown {
+	const document = parseDocument(text);
+	if (document.errors.length || document.warnings.length)
+		throw Error(`Invalid YAML: ${path}`);
+	return document.toJS({ maxAliasCount: 0 });
+}
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const provenanceSchema = z.strictObject({
+	source: z.literal("mattpocock/skills"),
+	revision: z.string().regex(/^[a-f0-9]{40}$/),
+	skills: z.record(id, z.record(z.string(), digest)),
+});
+
+function skillFiles(root: string, directory = ""): Record<string, string> {
+	const hashes: Record<string, string> = Object.create(null);
+	for (const entry of readdirSync(join(root, directory), {
+		withFileTypes: true,
+	})) {
+		const path = posix.join(directory, entry.name);
+		if (entry.isDirectory()) Object.assign(hashes, skillFiles(root, path));
+		else if (entry.isFile())
+			hashes[path] = createHash("sha256")
+				.update(readFileSync(join(root, path)))
+				.digest("hex");
+		else throw Error(`Invalid pinned skill file: ${path}`);
+	}
+	return hashes;
+}
+
 const dependencies: Record<string, string[]> = {
 	"grill-with-docs": ["grilling", "domain-modeling"],
 	implement: ["tdd", "code-review"],
@@ -52,41 +83,85 @@ export function resolve(
 export function registry(root: string) {
 	const read = (path: string) => readFileSync(join(root, path), "utf8");
 	function metadata(path: string) {
+		if (!lstatSync(join(root, path)).isFile())
+			throw Error(`Invalid manifest: ${path}`);
 		const header = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(read(path))?.[1];
 		if (!header) throw Error(`Missing frontmatter: ${path}`);
-		return parse(header);
+		return parseManifest(header, path);
 	}
-	const lock = z
-		.strictObject({
-			source: z.literal("mattpocock/skills"),
-			revision: z.string().regex(/^[a-f0-9]{40}$/),
-			skills: ids,
-		})
-		.parse(JSON.parse(read(".factory/factory.lock")));
+	function validate<T>(schema: z.ZodType<T>, input: unknown, path: string): T {
+		const result = schema.safeParse(input);
+		if (!result.success) {
+			const fields = result.error.issues.map(
+				(issue) =>
+					`${issue.path.join(".") || "root"} (${issue.code === "custom" ? "Duplicate ID" : issue.code})`,
+			);
+			throw Error(`Invalid manifest ${path}: ${fields.join(", ")}`);
+		}
+		return result.data;
+	}
+	const lockSchema = z.strictObject({
+		source: z.literal("mattpocock/skills"),
+		revision: z.string().regex(/^[a-f0-9]{40}$/),
+		skills: ids,
+	});
+	const lock = validate(
+		lockSchema,
+		JSON.parse(read(".factory/factory.lock")),
+		".factory/factory.lock",
+	);
 	const skills = new Set(lock.skills);
+	const provenance = provenanceSchema.parse(
+		JSON.parse(read("vendor/mattpocock/provenance.json")),
+	);
+	if (provenance.revision !== lock.revision)
+		throw Error("Pinned revision does not match vendored snapshot");
+	if (
+		Object.keys(provenance.skills).length !== skills.size ||
+		lock.skills.some((name) => !Object.hasOwn(provenance.skills, name))
+	)
+		throw Error("Pinned skills do not match vendored snapshot");
+	for (const path of [".agents", ".agents/skills"]) {
+		if (!lstatSync(join(root, path)).isDirectory())
+			throw Error("Invalid pinned skill directory");
+	}
 	for (const name of skills) {
-		const data = z
-			.strictObject({
-				name: id,
-				description: nonblank,
-				"disable-model-invocation": z.boolean().optional(),
-				metadata: z
-					.record(
-						z.string(),
-						z.union([nonblank, z.record(z.string(), nonblank)]),
-					)
-					.optional(),
-			})
-			.parse(metadata(`.agents/skills/${name}/SKILL.md`));
+		const directory = join(root, ".agents/skills", name);
+		if (!lstatSync(directory).isDirectory())
+			throw Error(`Invalid pinned skill directory: ${name}`);
+		const skillPath = `.agents/skills/${name}/SKILL.md`;
+		const skillSchema = z.strictObject({
+			name: id,
+			description: nonblank,
+			"disable-model-invocation": z.boolean().optional(),
+			metadata: z
+				.record(z.string(), z.union([nonblank, z.record(z.string(), nonblank)]))
+				.optional(),
+		});
+		const data = validate(skillSchema, metadata(skillPath), skillPath);
 		if (data.name !== name) throw Error(`Skill name mismatch: ${name}`);
+		const actual = skillFiles(directory);
+		const expected = provenance.skills[name] ?? {};
+		if (
+			Object.keys(actual).length !== Object.keys(expected).length ||
+			Object.keys(actual).some(
+				(path) =>
+					!Object.hasOwn(expected, path) || actual[path] !== expected[path],
+			)
+		)
+			throw Error(`Pinned skill integrity mismatch: ${name}`);
 	}
 	resolve(lock.skills, skills);
-	const team = z
-		.strictObject({ id, agents: ids })
-		.parse(parse(read("teams/fullstack-typescript/team.yml")));
+	const teamPath = "teams/fullstack-typescript/team.yml";
+	const team = validate(
+		z.strictObject({ id, agents: ids }),
+		parseManifest(read(teamPath), teamPath),
+		teamPath,
+	);
 	if (team.id !== "fullstack-typescript") throw Error("Team ID mismatch");
 	const agents = team.agents.map((name) => {
-		const member = agent.parse(metadata(`agents/${name}/AGENT.md`));
+		const path = `agents/${name}/AGENT.md`;
+		const member = validate(agent, metadata(path), path);
 		if (member.id !== name) throw Error(`Agent ID mismatch: ${name}`);
 		return { ...member, skills: resolve(member.skills, skills) };
 	});

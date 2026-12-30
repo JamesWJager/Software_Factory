@@ -7,7 +7,12 @@ const packageManifest = z.object({
 	dependencies: z.record(z.string(), z.string()).optional(),
 	devDependencies: z.record(z.string(), z.string()).optional(),
 	scripts: z.record(z.string(), z.string()).optional(),
-	workspaces: z.unknown().optional(),
+	workspaces: z
+		.union([
+			z.array(z.string().min(1)),
+			z.object({ packages: z.array(z.string().min(1)) }),
+		])
+		.optional(),
 });
 
 const nodeTechnologies: Record<string, string> = {
@@ -70,6 +75,64 @@ function add(map: Map<string, Set<string>>, name: string, path: string) {
 	map.set(name, paths);
 }
 
+function declaredNodeManager(value: string | undefined) {
+	return /^(npm|pnpm|yarn|bun)@[^\s@]+$/.exec(value ?? "")?.[1];
+}
+
+// Only infer from dependency declarations or explicit test configuration, not
+// arbitrary project names, descriptions, or comments.
+function pythonTechnologies(content: string, manifest: string): Set<string> {
+	const known = new Set(["django", "fastapi", "flask", "pytest"]);
+	const found = new Set<string>();
+	const addDependency = (value: string) => {
+		const name = /^[ \t]*(django|fastapi|flask|pytest)(?=[ \t<=>!~[;]|$)/i
+			.exec(value)?.[1]
+			?.toLowerCase();
+		if (name && known.has(name)) found.add(name);
+	};
+	let section = "";
+	let array = false;
+	for (const raw of content.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (!line || line.startsWith("#")) continue;
+		if (manifest === "requirements.txt") {
+			addDependency(line.split("#", 1)[0] ?? "");
+			continue;
+		}
+		const header = /^\[([^\]]+)\]$/.exec(line)?.[1];
+		if (header) {
+			section = header;
+			array = false;
+			if (/^tool\.pytest(?:\.|$)/.test(section)) found.add("pytest");
+			continue;
+		}
+		if (
+			[
+				"packages",
+				"dev-packages",
+				"tool.poetry.dependencies",
+				"tool.poetry.dev-dependencies",
+			].includes(section)
+		) {
+			const name = /^([a-zA-Z0-9_-]+)[ \t]*=/.exec(line)?.[1]?.toLowerCase();
+			if (name && known.has(name)) found.add(name);
+		}
+		if (
+			(section === "project" && /^dependencies[ \t]*=[ \t]*\[/.test(line)) ||
+			(section === "project.optional-dependencies" &&
+				/^[a-zA-Z0-9_-]+[ \t]*=[ \t]*\[/.test(line))
+		)
+			array = true;
+		if (array) {
+			const values = line.split("#", 1)[0] ?? "";
+			for (const match of values.matchAll(/["']([^"']+)["']/g))
+				addDependency(match[1] ?? "");
+			if (values.endsWith("]")) array = false;
+		}
+	}
+	return found;
+}
+
 export function discoverRepository(root: string) {
 	const files = filesUnder(root);
 	const technologies = new Map<string, Set<string>>();
@@ -110,21 +173,12 @@ export function discoverRepository(root: string) {
 			) {
 				manifests.push(path);
 				add(technologies, "python", path);
-				add(managers, name === "Pipfile" ? "pipenv" : "pip", path);
+				if (name !== "pyproject.toml")
+					add(managers, name === "Pipfile" ? "pipenv" : "pip", path);
 				try {
 					const content = read(path);
-					for (const [pattern, technology] of [
-						[/^\s*django(?:[<=>!~\s]|$)/im, "django"],
-						[/^\s*fastapi(?:[<=>!~\s]|$)/im, "fastapi"],
-						[/^\s*flask(?:[<=>!~\s]|$)/im, "flask"],
-						[/^\s*pytest(?:[<=>!~\s]|$)|^\[tool\.pytest(?:\.|\])/im, "pytest"],
-						[/["']django(?:[<=>!~[\s]|["'])/i, "django"],
-						[/["']fastapi(?:[<=>!~[\s]|["'])/i, "fastapi"],
-						[/["']flask(?:[<=>!~[\s]|["'])/i, "flask"],
-						[/["']pytest(?:[<=>!~[\s]|["'])/i, "pytest"],
-					] as const) {
-						if (pattern.test(content)) add(technologies, technology, path);
-					}
+					for (const technology of pythonTechnologies(content, name))
+						add(technologies, technology, path);
 					if (
 						technologies.get("pytest")?.has(path) &&
 						!testCommands.some(
@@ -147,11 +201,17 @@ export function discoverRepository(root: string) {
 				add(technologies, "dotnet", path);
 				add(managers, "nuget", path);
 				try {
-					const content = read(path);
-					if (/Microsoft\.NET\.Sdk\.Web|Microsoft\.AspNetCore/.test(content))
+					const content = read(path).replace(/<!--[\s\S]*?-->/g, "");
+					if (
+						/\bSdk=["']Microsoft\.NET\.Sdk\.Web["']|<(?:PackageReference|FrameworkReference)\b[^>]*\b(?:Include|Update)=["']Microsoft\.AspNetCore(?:\.[^"']+)?["']/.test(
+							content,
+						)
+					)
 						add(technologies, "aspnet", path);
 					if (
-						/Microsoft\.NET\.Test\.Sdk/.test(content) &&
+						/<PackageReference\b[^>]*\b(?:Include|Update)=["']Microsoft\.NET\.Test\.Sdk["']/.test(
+							content,
+						) &&
 						/^[a-zA-Z0-9_.-]+$/.test(name) &&
 						!name.startsWith("-")
 					) {
@@ -190,9 +250,7 @@ export function discoverRepository(root: string) {
 			const data = packageManifest.parse(JSON.parse(read(path)));
 			packageData.set(path, data);
 			if (data.workspaces) workspaceEvidence.push(path);
-			const declared = /^(npm|pnpm|yarn|bun)@/.exec(
-				data.packageManager ?? "",
-			)?.[1];
+			const declared = declaredNodeManager(data.packageManager);
 			if (declared) {
 				add(managers, declared, path);
 				add(managersByDirectory, directory, declared);
@@ -225,9 +283,11 @@ export function discoverRepository(root: string) {
 		while (!managersByDirectory.has(parent) && parent !== ".")
 			parent = posix.dirname(parent);
 		const candidates = [...(managersByDirectory.get(parent) ?? [])].sort();
-		const declared = /^(npm|pnpm|yarn|bun)@/.exec(
-			data.packageManager ?? "",
-		)?.[1];
+		const declared = declaredNodeManager(data.packageManager);
+		if (data.packageManager !== undefined && !declared) {
+			unknowns.push({ path, reason: "Unsupported or invalid package manager" });
+			continue;
+		}
 		if (!declared && candidates.length > 1) {
 			unknowns.push({ path, reason: "Ambiguous package manager" });
 			continue;

@@ -6,7 +6,9 @@ const positiveInteger = z.number().int().positive();
 const slug = z
 	.string()
 	.regex(/^(?!(?:sk-|ghp-|gho-|github-pat-|xox[baprs]-))[a-z][a-z0-9-]*$/);
-const reference = z.string().regex(/^(?!AKIA[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$/);
+const reference = z
+	.string()
+	.regex(/^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$/);
 
 export const projectConfigSchema = z.strictObject({
 	version: z.literal(1).default(1),

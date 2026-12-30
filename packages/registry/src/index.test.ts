@@ -45,7 +45,7 @@ const roots: string[] = [];
 function fixture() {
 	const root = mkdtempSync(join(tmpdir(), "factory-registry-"));
 	roots.push(root);
-	for (const dir of [".factory", ".agents", "agents", "teams"]) {
+	for (const dir of [".factory", ".agents", "agents", "teams", "vendor"]) {
 		cpSync(dir, join(root, dir), { recursive: true });
 	}
 	return root;
@@ -114,4 +114,56 @@ it("does not mistake a prototype property for a dependency", () => {
 	expect(resolve(["constructor"], new Set(["constructor"]), {})).toEqual([
 		"constructor",
 	]);
+});
+
+it("rejects a lock claiming a different revision from the vendored snapshot", () => {
+	const root = fixture();
+	const path = join(root, ".factory/factory.lock");
+	writeFileSync(
+		path,
+		JSON.stringify({
+			...JSON.parse(readFileSync(path, "utf8")),
+			revision: "0".repeat(40),
+		}),
+	);
+	expect(() => registry(root)).toThrow(/revision/i);
+});
+
+it("rejects valid-looking but modified pinned skill content", () => {
+	const root = fixture();
+	const path = join(root, ".agents/skills/tdd/tests.md");
+	writeFileSync(path, "Unverified replacement instructions");
+	expect(() => registry(root)).toThrow(/integrity/i);
+});
+
+it("rejects unresolved YAML tags even when values look valid", () => {
+	const root = fixture();
+	const path = join(root, "agents/react/AGENT.md");
+	writeFileSync(
+		path,
+		readFileSync(path, "utf8").replace(
+			"name: React Engineer",
+			"name: !unsupported React Engineer",
+		),
+	);
+	expect(() => registry(root)).toThrow(/YAML/i);
+});
+
+it("rejects agent references to unpinned skills with the missing name", () => {
+	const root = fixture();
+	const path = join(root, "agents/react/AGENT.md");
+	writeFileSync(
+		path,
+		readFileSync(path, "utf8").replace(
+			"skills: [implement,tdd,code-review]",
+			"skills: [not-pinned]",
+		),
+	);
+	expect(() => registry(root)).toThrow("Missing skill: not-pinned");
+});
+
+it("rejects missing vendored skill files", () => {
+	const root = fixture();
+	rmSync(join(root, ".agents/skills/tdd/tests.md"));
+	expect(() => registry(root)).toThrow(/integrity/i);
 });

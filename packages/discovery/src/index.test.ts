@@ -187,3 +187,54 @@ it("reports test commands supported by explicit test tooling and avoids ambiguou
 		reason: "Ambiguous package manager",
 	});
 });
+
+it("does not mistake Python project descriptions or .NET XML comments for dependencies", () => {
+	const root = fixture({
+		"pyproject.toml":
+			'[project]\nname = "pytest"\ndescription = "django is not used"\n',
+		"App.csproj":
+			"<Project><!-- Microsoft.NET.Test.Sdk Microsoft.NET.Sdk.Web --></Project>",
+	});
+	const result = discoverRepository(root);
+	expect(result.technologies.map((item) => item.name)).toEqual([
+		"dotnet",
+		"python",
+	]);
+	expect(result.testCommands).toEqual([]);
+});
+
+it.each([
+	"deno@2.0.0",
+	"pnpm@",
+])("reports unsupported or malformed manager %s without suggesting npm", (manager) => {
+	const root = fixture({
+		"package.json": JSON.stringify({
+			packageManager: manager,
+			scripts: { test: "anything" },
+		}),
+	});
+	const result = discoverRepository(root);
+	expect(result.testCommands).toEqual([]);
+	expect(result.unknowns).toContainEqual({
+		path: "package.json",
+		reason: "Unsupported or invalid package manager",
+	});
+});
+
+it("does not treat arbitrary workspace values as workspace evidence", () => {
+	const result = discoverRepository(
+		fixture({ "package.json": '{"workspaces":true}' }),
+	);
+	expect(result.workspaceEvidence).toEqual([]);
+	expect(result.unknowns).toContainEqual({
+		path: "package.json",
+		reason: "Invalid or unreadable package manifest",
+	});
+});
+
+it("handles large whitespace-only Python manifests without pathological scanning", () => {
+	const result = discoverRepository(
+		fixture({ "requirements.txt": "\n".repeat(100000) }),
+	);
+	expect(result.technologies.map((item) => item.name)).toEqual(["python"]);
+}, 1000);

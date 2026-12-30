@@ -66,6 +66,8 @@ it.each([
 	"execution: {model: sk-ant-example}",
 	"credentials: {providerSecret: sk-ant-example}",
 	"credentials: {providerSecret: AKIAABCDEFGHIJKLMNOP}",
+	"credentials: {providerSecret: ASIAABCDEFGHIJKLMNOP}",
+	"credentials: {providerSecret: GITHUB_FAKE_KEY}",
 	"credentials: {apiKey: example}",
 	"unknown: true",
 	"version: 1\nversion: 2",

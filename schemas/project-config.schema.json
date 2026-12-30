@@ -121,11 +121,11 @@
       "properties": {
         "providerSecret": {
           "type": "string",
-          "pattern": "^(?!AKIA[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$"
+          "pattern": "^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$"
         },
         "appPrivateKeySecret": {
           "type": "string",
-          "pattern": "^(?!AKIA[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$"
+          "pattern": "^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$"
         }
       },
       "additionalProperties": false
