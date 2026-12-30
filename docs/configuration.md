@@ -44,6 +44,22 @@ role receives and the categories of change that need human approval. The
 [security policy](security.md) describes both. The command explains the file it is
 given; it does not verify that the file comes from a trusted revision.
 
+## Size the work
+
+`complexity` sets the most files and lines a trivial, small or medium change may
+have. Anything larger is split into smaller tickets first. These are the defaults:
+
+```yaml
+complexity:
+  trivial: { files: 1, lines: 20 }
+  small: { files: 5, lines: 200 }
+  medium: { files: 20, lines: 800 }
+```
+
+Each size must be at least as large as the one before it.
+
+## Keep credentials out
+
 Credential fields accept only uppercase GitHub Actions secret names, never values.
 The schema rejects unknown fields even inside nested sections and recognizable
 credential formats; arbitrary strings disguised as identifiers cannot reliably be
