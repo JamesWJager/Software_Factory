@@ -61,7 +61,8 @@ set `privateKeySecret` to another name.
 | `engineering` | Contents, issues and pull requests: write |
 | `review` | Checks and pull requests: write. Contents: read |
 
-Install both on the project's repository only.
+Install both on the project's repository only. Keep their keys in the environment `factory-trusted` and the provider
+credential in `factory-agents`. [Provisioning](installation.md#provision-github) creates both.
 
 ## Size the work
 

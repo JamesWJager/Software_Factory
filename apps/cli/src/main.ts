@@ -4,6 +4,12 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { createClient } from "../../../adapters/github/src/client.js";
+import { fetchTransport } from "../../../adapters/github/src/http.js";
+import {
+	provision,
+	readResources,
+} from "../../../adapters/github/src/provisioning.js";
 import {
 	loadProjectConfig,
 	type ProjectConfig,
@@ -17,10 +23,12 @@ import {
 	hasOwnConfig,
 	modes,
 	planInstallation,
+	planProvisioning,
 	planRemoval,
 	removeInstallation,
 	renderPlan,
 	renderProject,
+	renderProvisioning,
 	renderRemoval,
 } from "../../../packages/installation/src/index.js";
 import {
@@ -38,6 +46,7 @@ import {
 	registry,
 	resolveProjectTeam,
 } from "../../../packages/registry/src/index.js";
+import { Secret } from "../../../packages/secrets/src/index.js";
 import { simulate } from "../../../packages/simulation/src/index.js";
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
@@ -278,6 +287,54 @@ const commands: Record<
 					);
 					process.exitCode = 3;
 				} else apply(input, values.approve);
+			}
+		},
+	},
+	provision: {
+		usage:
+			"provision [project] --repository <owner/name> [--approve <digest>] [--json]",
+		run: async (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				options: { repository: text, approve: text, json: flag },
+			});
+			const config = loadProjectConfig(
+				join(positionals[0] ?? process.cwd(), configPath),
+			);
+			const { repository, approve } = values;
+			if (repository === undefined)
+				throw Error("Name the repository with --repository <owner/name>");
+			const token = process.env.GITHUB_TOKEN;
+			if (!token)
+				throw Error(
+					"Set GITHUB_TOKEN to a token of yours that can administer the repository",
+				);
+			const client = createClient({
+				transport: fetchTransport,
+				repository,
+				token: new Secret(token),
+			});
+			const { plan, refused } =
+				approve === undefined
+					? {
+							plan: planProvisioning(config, await readResources(client)),
+							refused: [],
+						}
+					: await provision({ client, config, approval: approve });
+			if (values.json) print({ ...plan, refused });
+			else {
+				console.log(renderProvisioning(plan));
+				for (const { kind, name, reason } of refused)
+					console.log(`GitHub refused ${kind} ${name}: ${reason}`);
+			}
+			if (refused.length) process.exitCode = 1;
+			else if (plan.resources.some((r) => r.action === "create")) {
+				if (!values.json)
+					console.log(
+						`\nNothing was changed. To apply this plan, run provision again with --approve ${plan.digest}`,
+					);
+				process.exitCode = 3;
 			}
 		},
 	},

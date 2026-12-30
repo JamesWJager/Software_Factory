@@ -249,7 +249,13 @@ it("lists GitHub resources as unverified until their current state is known", ()
 
 it("creates only missing labels and leaves existing ones to their owner", () => {
 	const { resources } = plan(project(), "{}", {
-		labels: [{ name: "Blocked", description: "Ours" }],
+		repository: "acme/shop",
+		defaultBranch: "main",
+		labels: [{ name: "Blocked" }],
+		environments: [],
+		rulesets: [],
+		actionsEnabled: true,
+		workflows: [],
 	});
 	const action = (name: string) =>
 		resources.find((r) => r.kind === "label" && r.name === name);

@@ -7,7 +7,6 @@ import {
 	parseProjectConfig,
 } from "../../config/src/index.js";
 import { discoverRepository } from "../../discovery/src/index.js";
-import { ticketStates } from "../../lifecycle/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { lineDiff } from "./diff.js";
 import { digest, readProjectFile, temporarySuffix } from "./files.js";
@@ -21,6 +20,11 @@ import {
 	readManifest,
 	sha256,
 } from "./manifest.js";
+import {
+	type CurrentResources,
+	planResources,
+	resourceRow,
+} from "./resources.js";
 
 const digests = z.record(z.string(), sha256);
 /**
@@ -51,19 +55,6 @@ export type FileChange = { path: string; owner: Owner } & (
 	| { action: "create" | "update"; content: string; diff: string }
 	| { action: "conflict"; content: string; reason: string }
 );
-export type ResourceChange = {
-	kind: "label" | "secret";
-	name: string;
-	owner: Owner;
-	description: string;
-	/** "unverified": the project's current GitHub settings were not supplied. */
-	action: "create" | "unchanged" | "manual" | "unverified";
-};
-/** The project's current GitHub settings, as read by an adapter. */
-export type CurrentResources = {
-	labels: { name: string; description?: string }[];
-};
-
 /**
  * new: nothing to preserve yet, so engineering conventions are proposed too.
  * existing: a project without a factory.
@@ -185,50 +176,6 @@ function lockfile(
 	return `${JSON.stringify(lock, null, 2)}\n`;
 }
 
-function planResources(
-	config: ProjectConfig,
-	current: CurrentResources | undefined,
-): ResourceChange[] {
-	// GitHub treats label names that differ only in case as the same label.
-	const existing = current?.labels.map((label) => label.name.toLowerCase());
-	const secrets: [string | undefined, string][] = [
-		[
-			config.identities.engineering?.privateKeySecret,
-			"Private key of the engineering App",
-		],
-		[
-			config.identities.review?.privateKeySecret,
-			"Private key of the review App",
-		],
-		[config.credentials.providerSecret, "Execution provider credential"],
-	];
-	return [
-		...Object.entries(ticketStates).map(
-			([name, description]): ResourceChange => {
-				const change = { kind: "label" as const, name, description };
-				if (!existing)
-					return { ...change, owner: "factory", action: "unverified" };
-				return existing.includes(name)
-					? { ...change, owner: "project", action: "unchanged" }
-					: { ...change, owner: "factory", action: "create" };
-			},
-		),
-		...secrets.flatMap(([name, description]): ResourceChange[] =>
-			name
-				? [
-						{
-							kind: "secret",
-							name,
-							description,
-							owner: "project",
-							action: "manual",
-						},
-					]
-				: [],
-		),
-	];
-}
-
 /**
  * Proposes the changes an installation would make, without making any. The same
  * project, choices and factory revision always give the same plan and digest, so
@@ -338,8 +285,7 @@ export function renderPlan(plan: InstallationPlan): string {
 		if ("diff" in file) lines.push(...indent(file.diff));
 	}
 	lines.push("", "GitHub resources");
-	for (const { action, kind, name, owner, description } of plan.resources)
-		lines.push(row(action, ` ${kind} ${name} (${owner}): ${description}`));
+	lines.push(...plan.resources.map(resourceRow));
 	const { ciWorkflows } = plan.project;
 	if (ciWorkflows.length)
 		lines.push(

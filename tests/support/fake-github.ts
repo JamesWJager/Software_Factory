@@ -43,6 +43,19 @@ type CheckRun = {
 	output: object;
 	app: { id: number };
 };
+type Environment = {
+	/** Nothing when any branch may use it. */
+	branches: string[] | null;
+	secrets: string[];
+};
+type Ruleset = {
+	id: number;
+	name: string;
+	target: string;
+	enforcement: string;
+	conditions: object;
+	rules: object[];
+};
 type Handler = (match: string[], request: GitHubRequest) => unknown;
 
 const notFound = { status: 404, body: { message: "Not Found" } };
@@ -74,6 +87,11 @@ export class FakeGitHub {
 	readonly commits = new Map<string, Commit>();
 	/** Full reference names, such as `refs/heads/main`, to commits. */
 	readonly refs = new Map<string, string>();
+	readonly labels: { name: string; description: string | null }[] = [];
+	readonly environments = new Map<string, Environment>();
+	readonly rulesets: Ruleset[] = [];
+	readonly workflows: { path: string; state: string }[] = [];
+	actionsEnabled = true;
 	readonly pulls = new Map<number, Pull>();
 	readonly checkRuns: CheckRun[] = [];
 	pageSize = 100;
@@ -85,6 +103,7 @@ export class FakeGitHub {
 		this.#routeGit();
 		this.#routePulls();
 		this.#routeChecks();
+		this.#routeSettings();
 	}
 
 	/** Requests that could have changed something. */
@@ -112,6 +131,12 @@ export class FakeGitHub {
 	breakNext(method: string, path: string) {
 		this.#broken = { method, path: `/repos/${this.repository}${path}` };
 	}
+	/** Gives this answer to every matching request, as a plan without it would. */
+	refuse(method: string, path: string, answer: () => GitHubResponse) {
+		this.#refused.set(`${method} /repos/${this.repository}${path}`, answer);
+	}
+	readonly #refused = new Map<string, () => GitHubResponse>();
+
 	/** Lets something else happen just before the next matching request. */
 	beforeNext(method: string, path: string, action: () => Promise<void>) {
 		this.#before = {
@@ -147,6 +172,9 @@ export class FakeGitHub {
 	async #answer(request: GitHubRequest): Promise<GitHubResponse> {
 		this.requests.push(structuredClone({ ...request, token: undefined }));
 		const failure = this.failures.shift()?.(request);
+		const [address] = request.path.split("?");
+		const refusal = this.#refused.get(`${request.method} ${address}`);
+		if (refusal) return refusal();
 		if (failure instanceof Error) throw failure;
 		if (failure) return failure;
 		const [path = "", query = ""] = request.path.split("?");
@@ -533,5 +561,87 @@ export class FakeGitHub {
 			this.checkRuns.push(created);
 			return { status: 201, body: created };
 		});
+	}
+
+	#routeSettings() {
+		const invalid = (message: string) => ({ status: 422, body: { message } });
+		this.route("GET", "", () => ({
+			body: { full_name: this.repository, default_branch: "main" },
+		}));
+		this.route("GET", "/labels", () => ({ body: this.labels }));
+		this.route("POST", "/labels", (_, { body }) => {
+			const { name, description } = body as {
+				name: string;
+				description: string;
+			};
+			if (this.labels.some((l) => l.name.toLowerCase() === name.toLowerCase()))
+				return invalid("Validation Failed");
+			if (description.length > 100) return invalid("Validation Failed");
+			this.labels.push({ name, description });
+			return { status: 201, body: { name, description } };
+		});
+		const environment = (name = "") => this.environments.get(name);
+		const missing = notFound;
+		this.route("GET", "/environments", () => ({
+			list: "environments",
+			body: [...this.environments].map(([name, { branches }]) => ({
+				name,
+				deployment_branch_policy: branches && {
+					protected_branches: false,
+					custom_branch_policies: true,
+				},
+			})),
+		}));
+		this.route("PUT", "/environments/:name", ([name = ""], { body }) => {
+			const { deployment_branch_policy: policy } = body as {
+				deployment_branch_policy: object | null;
+			};
+			const secrets = environment(name)?.secrets ?? [];
+			this.environments.set(name, { branches: policy ? [] : null, secrets });
+			return { body: { name } };
+		});
+		const policies = "/environments/:name/deployment-branch-policies";
+		this.route("GET", policies, ([name]) => {
+			const branches = environment(name)?.branches;
+			return branches
+				? {
+						list: "branch_policies",
+						body: branches.map((name) => ({ name, type: "branch" })),
+					}
+				: missing;
+		});
+		this.route("POST", policies, ([name], { body }) => {
+			const branches = environment(name)?.branches;
+			if (!branches) return missing;
+			branches.push((body as { name: string }).name);
+			return { body };
+		});
+		this.route("GET", "/environments/:name/secrets", ([name]) => {
+			const found = environment(name);
+			return found
+				? { list: "secrets", body: found.secrets.map((name) => ({ name })) }
+				: missing;
+		});
+		this.route("GET", "/rulesets", () => ({
+			body: this.rulesets.map(({ conditions, rules, ...rest }) => rest),
+		}));
+		this.route("GET", "/rulesets/:id", ([id]) => {
+			const body = this.rulesets.find((ruleset) => ruleset.id === Number(id));
+			return body ? { body } : missing;
+		});
+		this.route("POST", "/rulesets", (_, { body }) => {
+			const ruleset = { ...(body as Ruleset), id: this.id() };
+			if (this.rulesets.some(({ name }) => name === ruleset.name))
+				return invalid("Validation Failed: Name must be unique");
+			this.rulesets.push(ruleset);
+			return { status: 201, body: ruleset };
+		});
+		this.route("GET", "/actions/permissions", () => ({
+			body: { enabled: this.actionsEnabled },
+		}));
+		this.route("GET", "/actions/workflows", () => ({
+			list: "workflows",
+			body: this.workflows,
+		}));
 	}
 }

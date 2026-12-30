@@ -1,6 +1,6 @@
 # Installation, upgrades, and removal
 
-Design proposal. The CLI can preview an installation, write its files, diagnose them and remove them. GitHub resources, the setup skill and the remaining commands are planned. Command and package names are provisional.
+Design proposal. The CLI can preview an installation, write its files, diagnose them and remove them. It can also preview and create the GitHub settings the factory needs. The setup skill and the remaining commands are planned. Command and package names are provisional.
 
 ## Choose an entry point
 
@@ -42,7 +42,7 @@ Each file has an owner and an action:
 | `unchanged` | It already matches. An owner's formatting and comments stay. |
 | `conflict` | Someone else created it, or the owner edited it. |
 
-The command exits with 2 when there is a conflict. The preview shows what the factory would write but never existing content, which could hold a secret. GitHub labels read `unverified` because the preview does not contact GitHub, and secrets are always a manual step. The plan ends with a digest that changes when a proposed change does, or when a file it would touch does.
+The command exits with 2 when there is a conflict. The preview shows what the factory would write but never existing content, which could hold a secret. GitHub settings read `unverified` because the preview does not contact GitHub, and secrets are always a manual step. The plan ends with a digest that changes when a proposed change does, or when a file it would touch does.
 
 ### Approve and apply
 
@@ -51,6 +51,23 @@ Run `node dist/apps/cli/src/main.js setup [project]`. In a terminal it shows wha
 Setup writes files only after you approve that exact plan: answer `yes`, or run it again with the same choices and `--approve <digest>`. It exits with 3 when a plan is waiting for approval. Setup plans again before writing and stops if the project, the choices or the factory changed since the preview. It never writes while a conflict is open.
 
 `.factory/installation.json` is the installation manifest. It records each file the factory writes and what was there before. Setup records its intent before it writes, so running it again after an interruption proposes only what is missing. Commit the manifest with the other files.
+
+### Provision GitHub
+
+Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name>` to compare the repository's settings with what the factory needs. Set `GITHUB_TOKEN` to a token of yours that can administer the repository. The factory's own Apps cannot change settings. The first run changes nothing and ends with a digest. Run it again with `--approve <digest>` to create what is missing.
+
+| Setting | What is created |
+| --- | --- |
+| Labels | One for each ticket state |
+| Environment `factory-trusted` | Holds the App keys. Only jobs on the default branch can use it |
+| Environment `factory-agents` | Holds the provider credential, with the same limit |
+| Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. It starts turned off |
+
+Nothing that exists is changed. When a label, environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people.
+
+GitHub does not offer environments and rulesets in every plan. The command reports what it refused and goes on with the rest. Without the environments, keep the App keys out of the repository, because any branch could read them.
+
+Removing the factory leaves these settings in place.
 
 ### Diagnose and remove
 
@@ -68,7 +85,7 @@ A versioned Git repository can publish a team definition with agents, skills, an
 
 ## Apply and verify
 
-Preview file changes, GitHub App registration manifests, labels, environments, variables, branch rules, required checks, workflows, templates, and schedules. Preserve existing resources, obtain approval before applying changes, guide manual GitHub steps, and verify the result. Rerunning an interrupted installation should complete outstanding steps without duplicating resources.
+Preview file changes, GitHub App registration manifests, labels, environments, variables, branch rules, required checks, workflows, templates, and schedules. The parts that exist are described above. Preserve existing resources, obtain approval before applying changes, guide manual GitHub steps, and verify the result. Rerunning an interrupted installation should complete outstanding steps without duplicating resources.
 
 Run non-destructive diagnostics for configuration, skill and agent resolution, authentication, permissions, provider connectivity, and branch compatibility. Offer optional certification with a disposable ticket, isolated implementation, test PR, independent review, and verified cleanup. Certification never deploys to production. Activation requires owner confirmation.
 
