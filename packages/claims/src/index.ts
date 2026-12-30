@@ -602,7 +602,10 @@ export function ticketOrchestrator(options: {
 				continue;
 			}
 			// It may have published its work and stopped before saying so.
-			const published = await pulls.publishedBy(ticket, runId);
+			const published = await pulls.publishedBy(
+				known(state, ticket).record,
+				runId,
+			);
 			await update(ticket, (state) => {
 				const previous = known(state, ticket).record.head;
 				return settle(

@@ -7,6 +7,7 @@ import {
 } from "../../../packages/lifecycle/src/index.js";
 import type { GitHubClient } from "./client.js";
 import { GitHubError } from "./http.js";
+import { inert } from "./text.js";
 
 const user = z.object({ login: z.string(), type: z.string() });
 const issueSchema = z.object({
@@ -267,7 +268,7 @@ export function issueTracker(client: GitHubClient, self: string) {
 				)
 			)
 				return;
-			const body = `${marker}\n${text}`;
+			const body = `${marker}\n${inert(text)}`;
 			await client.send("POST", path, { body }, z.unknown());
 		},
 

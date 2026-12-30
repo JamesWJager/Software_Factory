@@ -1,6 +1,7 @@
 import type {
 	Prerequisite,
 	ScheduledWork,
+	TicketRecord,
 	TicketState,
 } from "../../lifecycle/src/index.js";
 
@@ -64,7 +65,7 @@ export type PullRequests = {
 	}>;
 	/** What this run published for the ticket, even if it never said so. */
 	publishedBy(
-		ticket: number,
+		record: TicketRecord,
 		runId: string,
 	): Promise<{ pullRequest: number; head: string } | undefined>;
 };

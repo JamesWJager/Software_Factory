@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import type { Secret } from "../../../packages/secrets/src/index.js";
 import {
 	exchange,
@@ -75,14 +75,24 @@ export function createClient(options: {
 			return (await perform(request("GET", root + path), schema)).data;
 		},
 		/** Reads a whole list, or fails. It never returns only part of one. */
-		async list<T>(path: string, item: z.ZodType<T>): Promise<T[]> {
+		async list<T>(
+			path: string,
+			item: z.ZodType<T>,
+			/** The field that holds the items, for lists inside an object. */
+			field?: string,
+		): Promise<T[]> {
+			const page = field
+				? z
+						.object({ [field]: item.array() })
+						.transform((body) => body[field] as T[])
+				: item.array();
 			const items: T[] = [];
 			const [address] = path.split("?");
 			const separator = path.includes("?") ? "&" : "?";
 			let next: string | undefined = `${root}${path}${separator}per_page=100`;
-			for (let page = 0; next !== undefined; page++) {
-				if (page === 100) throw Error(`The list at ${path} is too long`);
-				const answer = await perform(request("GET", next), item.array());
+			for (let count = 0; next !== undefined; count++) {
+				if (count === 100) throw Error(`The list at ${path} is too long`);
+				const answer = await perform(request("GET", next), page);
 				items.push(...answer.data);
 				const query = nextPage(answer.response);
 				next = query === undefined ? undefined : `${root}${address}${query}`;
