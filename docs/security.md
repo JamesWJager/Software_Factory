@@ -1,6 +1,6 @@
 # Security and operating limits
 
-This design describes planned controls. Owners choose a security profile independently of how much work they automate.
+This design describes planned controls. The runtime currently resolves role permissions and identifies protected changes; nothing enforces those decisions on GitHub yet. Owners choose a security profile independently of how much work they automate.
 
 ## Profiles
 
@@ -12,6 +12,16 @@ This design describes planned controls. Owners choose a security profile indepen
 | Enterprise | Organizations with stricter governance |
 
 Profiles supply customizable approval, isolation, credential, budget, and audit retention settings. All profiles preserve the execution boundaries below.
+
+Profiles currently differ only in which changes need human approval:
+
+| Profile | Changes that need human approval |
+| --- | --- |
+| Sandbox, Personal | Factory definitions, workflows, security controls, delivery logic, and database migrations |
+| Team | The above, plus dependency manifests and lockfiles |
+| Enterprise | Every change |
+
+The runtime classifies changes by path. A path it cannot interpret needs approval. Names alone cannot reveal every protected change, so a clean result never proves a change is harmless. Every migration needs approval because a file name cannot show whether it is destructive.
 
 ## Authorize the work
 
@@ -25,6 +35,8 @@ Start with no permissions. The orchestrator grants only operations allowed by pr
 | Reviewer | Read source, run tests, propose tickets, recommend approval |
 | Planner | Read source, propose tickets |
 | Release agent | Read source, run tests, propose tickets and deployments |
+
+The [autonomy level](../README.md#autonomy) decides which roles receive these grants. Planners work from level 1, implementers from level 2, and reviewers from level 3. Release agents start at level 5, which project configuration cannot select yet. A role below its level, an unknown role, and an unlisted operation are all denied. Run `permissions [path]` from the CLI to see what a configuration grants.
 
 Every agent run, including review and investigation, gets a fresh disposable environment. Keep writable workspaces separate, restrict network access where supported, and transfer only explicitly selected artifacts. Treat all outputs as untrusted. Separate trusted jobs validate proposed operations, revisions, and artifacts before performing GitHub writes, approvals, merges, deployments, or rollbacks. They never execute agent-supplied code with privileged credentials.
 

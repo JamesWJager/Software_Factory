@@ -46,6 +46,8 @@ export const projectConfigSchema = z.strictObject({
 		.default({}),
 });
 
+export type ProjectConfig = z.infer<typeof projectConfigSchema>;
+
 export function parseProjectConfig(source: string) {
 	let input: unknown;
 	try {

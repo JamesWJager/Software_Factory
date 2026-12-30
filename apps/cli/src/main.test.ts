@@ -94,3 +94,49 @@ it("inspects a specialist with its inherited expertise resolved", () => {
 		skills: ["codebase-design", "tdd", "code-review", "implement"],
 	});
 });
+
+it("explains the effective permissions of a project configuration", () => {
+	const file = join(workspace, "policy.yml");
+	writeFileSync(file, "{securityProfile: personal, autonomyLevel: 2}");
+	const result = spawnSync(process.execPath, [cli, "permissions", file], {
+		encoding: "utf8",
+	});
+	expect(result.status).toBe(0);
+	expect(JSON.parse(result.stdout)).toEqual({
+		securityProfile: "personal",
+		autonomyLevel: 2,
+		permissions: {
+			planner: ["read-source", "propose-tickets"],
+			implementer: [
+				"read-source",
+				"edit-files",
+				"run-tests",
+				"propose-tickets",
+			],
+			reviewer: [],
+			"release-agent": [],
+		},
+		humanApproval: [
+			"factory-definition",
+			"workflow",
+			"security-control",
+			"delivery",
+			"database-migration",
+			"unverifiable-path",
+		],
+	});
+});
+
+it.each([
+	["invalid", "autonomyLevel: 4"],
+	["missing", undefined],
+])("prints no permissions for an %s configuration", (name, source) => {
+	const file = join(workspace, `${name}-policy.yml`);
+	if (source) writeFileSync(file, source);
+	const result = spawnSync(process.execPath, [cli, "permissions", file], {
+		encoding: "utf8",
+	});
+	expect(result.status).toBe(1);
+	expect(result.stdout).toBe("");
+	expect(result.stderr).not.toContain("Usage");
+});

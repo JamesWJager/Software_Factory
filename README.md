@@ -66,6 +66,7 @@ Human review is the default. Owners explicitly enable further automation. Protec
 ## Configuration and discovery
 
 - [Project configuration](docs/configuration.md): validate YAML and generate the editor schema.
+- [Security profiles and permissions](docs/security.md): explain what a configuration allows.
 - [Repository discovery](docs/discovery.md): inspect technology and CI evidence without executing project code.
 
 The registry checks bundled skill files against the local
