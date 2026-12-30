@@ -61,10 +61,13 @@ Run `node dist/apps/cli/src/main.js team [project]` to see the resolved team. Th
 command fails if an override:
 
 - replaces a built-in agent or a pinned skill
-- disables a reviewer listed under `required` in the shipped team definition
-- refers to a missing team, agent, skill or bundle
-- uses a symbolic link
+- disables a reviewer listed under `required` in the shipped team definition, or
+  gives a local agent that reviewer's capability
+- refers to a missing team, agent, skill, bundle or task
+- uses a symbolic link in the configuration, local agents or local skills
 
 Local agents receive the same [role permissions](security.md#authorize-the-work) as
 built-in ones and cannot grant themselves more. The output includes a digest for
-each local skill so a later run can detect a change.
+each local agent and skill so a later run can detect a change. The command reads the
+directory it is given; it does not verify that it comes from a trusted revision. A
+project `factory.lock` and `.factory/policies/` have no effect yet.

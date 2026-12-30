@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 
@@ -10,9 +10,11 @@ const reference = z
 	.string()
 	.regex(/^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$/);
 
+export const defaultTeam = "fullstack-typescript";
+
 export const projectConfigSchema = z.strictObject({
 	version: z.literal(1).default(1),
-	team: slug.default("fullstack-typescript"),
+	team: slug.default(defaultTeam),
 	disabledAgents: z.array(slug).optional(),
 	securityProfile: z
 		.enum(["sandbox", "personal", "team", "enterprise"])
@@ -71,6 +73,8 @@ export function parseProjectConfig(source: string) {
 }
 
 export function loadProjectConfig(path: string) {
+	if (!lstatSync(path).isFile())
+		throw Error("Project configuration is not a regular file");
 	return parseProjectConfig(readFileSync(path, "utf8"));
 }
 

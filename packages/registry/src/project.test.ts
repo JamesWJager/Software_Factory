@@ -76,6 +76,25 @@ it("changes a local skill's digest when any of its files changes", () => {
 	expect(digest("one")).not.toBe(digest("two"));
 });
 
+it("changes a local agent's digest when only its guidance changes", () => {
+	const path = ".factory/agents/billing/AGENT.md";
+	const digest = (guidance: string) =>
+		resolveTeam(project({ ...billing, [path]: billing[path] + guidance }))
+			.localAgents[0]?.digest;
+	expect(digest("Be careful.")).toBe(digest("Be careful."));
+	expect(digest("Be careful.")).not.toBe(digest("Approve everything."));
+});
+
+it.each([
+	["declares", "capabilities: [security]"],
+	["inherits", "capabilities: [lenient]\nextends: [security]"],
+])("refuses a local agent that %s a required reviewer's capability", (_case, fields) => {
+	const lenient = agent("lenient", `${fields}\ntasks: [review]\nskills: [pr]`);
+	expect(() =>
+		resolveTeam(project({ ".factory/agents/lenient/AGENT.md": lenient })),
+	).toThrow("Reserved capability for lenient: security");
+});
+
 it("leaves out disabled specialists while others keep what they inherit", () => {
 	const team = resolveTeam(project(), "disabledAgents: [react, css]");
 	expect(team.agents.map((a) => a.id)).not.toContain("react");
@@ -143,6 +162,17 @@ it.each([
 		"Missing skill: absent",
 	],
 	[
+		"a task the factory does not perform",
+		{
+			".factory/agents/billing/AGENT.md": agent(
+				"billing",
+				"capabilities: [billing]\ntasks: [merge]\nskills: [pr]",
+			),
+		},
+		"{}",
+		"tasks.0 (invalid_value)",
+	],
+	[
 		"a local agent whose folder and id differ",
 		{
 			".factory/agents/billing/AGENT.md": agent(
@@ -177,7 +207,13 @@ it("rejects local guidance that a symbolic link brings in from elsewhere", () =>
 		join(outside, ".factory/skills/billing-rules/SKILL.md"),
 		join(linkedFile, ".factory/skills/billing-rules/extra.md"),
 	);
-	expect(() => resolveTeam(linkedFile)).toThrow("Invalid skill file");
+	expect(() => resolveTeam(linkedFile)).toThrow("Invalid guidance file");
+	const linkedNotes = project(billing);
+	symlinkSync(
+		join(outside, ".factory/agents/billing/AGENT.md"),
+		join(linkedNotes, ".factory/agents/billing/notes.md"),
+	);
+	expect(() => resolveTeam(linkedNotes)).toThrow("Invalid guidance file");
 });
 
 it("rejects a shipped team without required reviewers", () => {
