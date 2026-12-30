@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
+	type Prerequisite,
 	type TicketState,
 	ticketStates,
 } from "../../../packages/lifecycle/src/index.js";
@@ -51,10 +52,9 @@ const asState = (label: string) =>
 const isCompleted = (issue: Issue) =>
 	issue.state === "closed" && issue.state_reason === "completed";
 
-function readState(issue: Issue): TicketState | "conflicting" | undefined {
-	const states = new Set(issue.labels.flatMap((l) => asState(l.name) ?? []));
-	return states.size > 1 ? "conflicting" : [...states][0];
-}
+const statesOf = (issue: Issue) => [
+	...new Set(issue.labels.flatMap((label) => asState(label.name) ?? [])),
+];
 
 /**
  * The parts of a text that list prerequisites: everything below a "Blocked by"
@@ -127,12 +127,21 @@ export function issueTracker(client: GitHubClient, self: string) {
 				author: found.user?.login ?? "ghost",
 				open: found.state === "open",
 				completed: isCompleted(found),
-				state: readState(found),
+				/** One in order. A change under way, or a person, can add another. */
+				states: statesOf(found),
 				/** Changes with the words, so edits after authorization show. */
 				contentDigest: createHash("sha256")
 					.update(JSON.stringify([found.title, body]))
 					.digest("hex"),
 			};
+		},
+
+		/** Open tickets, which are the open issues that carry a state label. */
+		async open(): Promise<number[]> {
+			const issues = await client.list("/issues?state=open", issueSchema);
+			return issues
+				.filter((found) => !found.pull_request && statesOf(found).length)
+				.map((found) => found.number);
 		},
 
 		/** Adds the new state before removing old ones, so one always remains. */
@@ -159,7 +168,7 @@ export function issueTracker(client: GitHubClient, self: string) {
 		 * Prerequisites that still hold the ticket back. One that was closed
 		 * without being completed, or that cannot be read, does too.
 		 */
-		async openBlockers(number: number) {
+		async openBlockers(number: number): Promise<Prerequisite[]> {
 			const path = `/issues/${number}/dependencies/blocked_by`;
 			// GitHub answers 404 where dependencies are not available.
 			const linked =
@@ -187,10 +196,7 @@ export function issueTracker(client: GitHubClient, self: string) {
 					tickets.push(Number(reference));
 				else elsewhere.push(name);
 			}
-			return {
-				tickets: tickets.sort((a, b) => a - b),
-				elsewhere: elsewhere.sort(),
-			};
+			return [...tickets.sort((a, b) => a - b), ...elsewhere.sort()];
 		},
 
 		async addBlocker(number: number, blocker: number) {
@@ -252,6 +258,22 @@ export function issueTracker(client: GitHubClient, self: string) {
 				return;
 			const body = `${marker}\n${text}`;
 			await client.send("POST", path, { body }, z.unknown());
+		},
+
+		/** Whether a person wrote after the App's last comment of this kind. */
+		async hasReply(number: number, kind: string) {
+			const comments = await client.list(
+				`/issues/${number}/comments`,
+				commentSchema,
+			);
+			const asked = comments.findLastIndex(
+				({ user: author, body }) =>
+					author?.login === self && body?.startsWith(`<!-- factory:${kind}-`),
+			);
+			return (
+				asked >= 0 &&
+				comments.slice(asked + 1).some(({ user }) => user?.type === "User")
+			);
 		},
 
 		async close(number: number) {

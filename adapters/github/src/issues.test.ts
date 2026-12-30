@@ -30,7 +30,7 @@ it("reads a ticket with its state", async () => {
 		author: "reporter",
 		open: true,
 		completed: false,
-		state: "in-review",
+		states: ["in-review"],
 		contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
 	});
 });
@@ -46,14 +46,17 @@ it("notices when the words of a ticket change", async () => {
 });
 
 it.each([
-	[[], undefined],
-	[["bug"], undefined],
-	[["in-review", "blocked"], "conflicting"],
-	[["In-Review"], "in-review"],
-])("reads the state from labels %j as %s", async (names, state) => {
+	[[], []],
+	[["bug"], []],
+	[
+		["in-review", "blocked"],
+		["in-review", "blocked"],
+	],
+	[["In-Review"], ["in-review"]],
+])("reads the state from labels %j as %j", async (names, states) => {
 	const { github, tracker } = setup();
 	github.addIssue(7, { labels: names.map((name) => ({ name })) });
-	expect((await tracker.read(7)).state).toBe(state);
+	expect((await tracker.read(7)).states).toEqual(states);
 });
 
 it("refuses a pull request where a ticket is expected", async () => {
@@ -97,10 +100,7 @@ it("lists only prerequisites that are not completed", async () => {
 	github.addIssue(6);
 	github.addIssue(7, { body: "Text\n\n## Blocked by\n#3, #5\n\n## Notes\n#6" });
 	github.blockers.set(7, [3, 4]);
-	expect(await tracker.openBlockers(7)).toEqual({
-		tickets: [4, 5],
-		elsewhere: [],
-	});
+	expect(await tracker.openBlockers(7)).toEqual([4, 5]);
 });
 
 it("reads prerequisites from the text when GitHub offers no dependencies", async () => {
@@ -109,19 +109,13 @@ it("reads prerequisites from the text when GitHub offers no dependencies", async
 	github.addIssue(7, { body: "Blocked by: #3, #7" });
 	const missing = () => ({ status: 404, headers: {}, body: {} });
 	github.failures.push(missing);
-	expect(await tracker.openBlockers(7)).toEqual({
-		tickets: [3],
-		elsewhere: [],
-	});
+	expect(await tracker.openBlockers(7)).toEqual([3]);
 });
 
 it("treats a prerequisite it cannot read as open", async () => {
 	const { github, tracker } = setup();
 	github.addIssue(7, { body: "Blocked by: #404" });
-	expect(await tracker.openBlockers(7)).toEqual({
-		tickets: [404],
-		elsewhere: [],
-	});
+	expect(await tracker.openBlockers(7)).toEqual([404]);
 });
 
 it.each([
@@ -139,7 +133,7 @@ it.each([
 	const { github, tracker } = setup();
 	for (const number of [3, 4, 5]) github.addIssue(number);
 	github.addIssue(7, { body });
-	expect(await tracker.openBlockers(7)).toEqual({ tickets, elsewhere: [] });
+	expect(await tracker.openBlockers(7)).toEqual(tickets);
 });
 
 it("keeps tickets of other repositories apart from its own", async () => {
@@ -155,10 +149,12 @@ it("keeps tickets of other repositories apart from its own", async () => {
 		body: "Blocked by: #3, acme/other#3, acme/other#5, https://github.com/acme/third/issues/1",
 	});
 	github.blockersElsewhere.set(7, [other(3, "completed"), other(4)]);
-	expect(await tracker.openBlockers(7)).toEqual({
-		tickets: [3],
-		elsewhere: ["acme/other#4", "acme/other#5", "acme/third#1"],
-	});
+	expect(await tracker.openBlockers(7)).toEqual([
+		3,
+		"acme/other#4",
+		"acme/other#5",
+		"acme/third#1",
+	]);
 	await tracker.addBlocker(7, 3);
 	expect(github.blockers.get(7)).toEqual([3]);
 });
@@ -311,4 +307,32 @@ it("does not overrule someone who closed the ticket as not planned", async () =>
 		"#7 was closed without being completed",
 	);
 	expect(github.writes).toEqual([]);
+});
+
+it("lists the open tickets, not every issue", async () => {
+	const { github, tracker } = setup();
+	const labels = [{ name: "needs-triage" }];
+	github.addIssue(1, { labels });
+	github.addIssue(2);
+	github.addIssue(3, { labels, pull_request: {} });
+	github.addIssue(4, { labels, state: "closed" });
+	expect(await tracker.open()).toEqual([1]);
+});
+
+it("notices an answer to its last question, but not its own words", async () => {
+	const { github, tracker } = setup();
+	github.addIssue(7);
+	const say = (login: string, type: "User" | "Bot") =>
+		github.comments
+			.get(7)
+			?.push({ id: 1, body: "Euro", user: { login, type } });
+	expect(await tracker.hasReply(7, "ask")).toBe(false);
+	await tracker.commentOnce(7, "ask-1", "Which currency?");
+	await tracker.commentOnce(7, "notice-1", "Waiting");
+	say("ci[bot]", "Bot");
+	expect(await tracker.hasReply(7, "ask")).toBe(false);
+	say("reporter", "User");
+	expect(await tracker.hasReply(7, "ask")).toBe(true);
+	await tracker.commentOnce(7, "ask-2", "Which color?");
+	expect(await tracker.hasReply(7, "ask")).toBe(false);
 });

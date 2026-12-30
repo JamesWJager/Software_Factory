@@ -1,0 +1,106 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import {
+	emptyLedger,
+	type Ledger,
+	ledgerSchema,
+} from "../../budget/src/index.js";
+import { parseInput } from "../../contracts/src/index.js";
+import {
+	plannedOperationSchema,
+	ticketRecordSchema,
+} from "../../lifecycle/src/index.js";
+import type { Snapshot, StateStore } from "./ports.js";
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const pendingSchema = z.strictObject({
+	/** Names this step, so that repeating it has no second effect. */
+	id: z.string().regex(/^[\w.-]+$/),
+	operation: plannedOperationSchema,
+});
+export type Pending = z.infer<typeof pendingSchema>;
+
+const ticketDocumentSchema = z.strictObject({
+	version: z.literal(1),
+	record: ticketRecordSchema,
+	/** Steps that were decided and saved, but not yet known to be done. */
+	pending: z.array(pendingSchema),
+	/** The words of the ticket that somebody authorized. */
+	authorizedContent: digest.optional(),
+	/** The words that were assessed and only lack an authorization. */
+	awaitingAuthorization: digest.optional(),
+});
+export type TicketDocument = z.infer<typeof ticketDocumentSchema>;
+
+const ledgerDocumentSchema = z.strictObject({
+	version: z.literal(1),
+	ledger: ledgerSchema,
+});
+
+const ledgerPath = "ledger.json";
+const ticketPath = (ticket: number) => `tickets/${ticket}.json`;
+export const ticketsIn = (snapshot: Snapshot) =>
+	snapshot.paths
+		.flatMap((path) => /^tickets\/(\d+)\.json$/.exec(path)?.[1] ?? [])
+		.map(Number)
+		.sort((x, y) => x - y);
+
+export const shortHash = (value: string) =>
+	createHash("sha256").update(value).digest("hex").slice(0, 16);
+
+export type State = { document: TicketDocument | undefined; ledger: Ledger };
+
+/** Reads one ticket and the budget ledger as they were at the same moment. */
+export async function load(snapshot: Snapshot, ticket: number): Promise<State> {
+	const [document, ledger] = await Promise.all([
+		snapshot.read(ticketPath(ticket)),
+		snapshot.read(ledgerPath),
+	]);
+	const parsed =
+		document === undefined
+			? undefined
+			: parseInput(ticketDocumentSchema, document, "ticket document");
+	if (parsed && parsed.record.ticket !== ticket)
+		throw Error("Invalid ticket document: it belongs to another ticket");
+	return {
+		document: parsed,
+		ledger:
+			ledger === undefined
+				? emptyLedger
+				: parseInput(ledgerDocumentSchema, ledger, "ledger document").ledger,
+	};
+}
+
+export type Decision<T> = { result: T; message: string } & Partial<State>;
+
+/**
+ * Reads, decides and saves as one step. When somebody else saved in between,
+ * the decision is made again from what is there now, so two processes can never
+ * both act on the same state. The ticket and the ledger change together.
+ */
+export async function change<T>(
+	store: StateStore,
+	wait: (milliseconds: number) => Promise<void>,
+	ticket: number,
+	decide: (state: State) => Decision<T>,
+): Promise<T> {
+	const attempts = 20;
+	for (let attempt = 1; attempt <= attempts; attempt++) {
+		const base = await store.snapshot();
+		const state = await load(base, ticket);
+		const next = decide(state);
+		const changes: Record<string, unknown> = {};
+		if (next.document && next.document !== state.document)
+			changes[ticketPath(ticket)] = ticketDocumentSchema.parse(next.document);
+		if (next.ledger && next.ledger !== state.ledger)
+			changes[ledgerPath] = { version: 1, ledger: next.ledger };
+		if (
+			!Object.keys(changes).length ||
+			(await store.commit(base, changes, next.message))
+		)
+			return next.result;
+		// Spread the writers out, so that they do not keep meeting.
+		await wait(Math.random() * 200 * attempt);
+	}
+	throw Error(`Ticket #${ticket} changed too often to save a decision`);
+}

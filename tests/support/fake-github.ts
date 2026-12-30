@@ -4,6 +4,8 @@ import type {
 	Transport,
 } from "../../adapters/github/src/http.js";
 
+import { blobSha, type Files, gitObject, treeSha } from "./git-objects.js";
+
 type User = { login: string; type: "User" | "Bot" };
 type Issue = {
 	id: number;
@@ -18,6 +20,7 @@ type Issue = {
 	pull_request?: object;
 };
 type Comment = { id: number; body: string; user: User };
+type Commit = { sha: string; tree: string; parents: string[]; message: string };
 type Handler = (match: string[], request: GitHubRequest) => unknown;
 
 const notFound = { status: 404, body: { message: "Not Found" } };
@@ -44,12 +47,18 @@ export class FakeGitHub {
 	readonly failures: ((
 		request: GitHubRequest,
 	) => GitHubResponse | Error | undefined)[] = [];
+	readonly blobs = new Map<string, Buffer>();
+	readonly trees = new Map<string, Files>();
+	readonly commits = new Map<string, Commit>();
+	/** Full reference names, such as `refs/heads/main`, to commits. */
+	readonly refs = new Map<string, string>();
 	pageSize = 100;
 	#nextId = 1000;
 	readonly #routes: [string, RegExp, Handler][] = [];
 
 	constructor() {
 		this.#routeIssues();
+		this.#routeGit();
 	}
 
 	/** Requests that could have changed something. */
@@ -58,7 +67,7 @@ export class FakeGitHub {
 	}
 
 	protected route(method: string, pattern: string, handler: Handler) {
-		const source = pattern.replace(/:[a-z]+/g, "([^/?]+)");
+		const source = pattern.replace(/:[a-z]+/g, "([^/?]+)").replace("*", "(.+)");
 		this.#routes.push([
 			method,
 			new RegExp(`^/repos/${this.repository}${source}$`),
@@ -69,7 +78,31 @@ export class FakeGitHub {
 		return this.#nextId++;
 	}
 
+	/** Carries out the next matching request, but the answer never arrives. */
+	loseAnswerTo(method: string, path: string) {
+		this.#lost = { method, path: `/repos/${this.repository}${path}` };
+	}
+	/** Breaks the connection before the next matching request arrives. */
+	breakNext(method: string, path: string) {
+		this.#broken = { method, path: `/repos/${this.repository}${path}` };
+	}
+	#broken: { method: string; path: string } | undefined;
+	#lost: { method: string; path: string } | undefined;
+
 	readonly transport: Transport = async (request) => {
+		const { method: brokenMethod, path: brokenPath } = this.#broken ?? {};
+		if (request.method === brokenMethod && request.path === brokenPath) {
+			this.#broken = undefined;
+			throw Error("socket hang up");
+		}
+		const response = await this.#answer(request);
+		const { method, path } = this.#lost ?? {};
+		if (request.method !== method || request.path !== path) return response;
+		this.#lost = undefined;
+		throw Error("socket hang up");
+	};
+
+	async #answer(request: GitHubRequest): Promise<GitHubResponse> {
 		this.requests.push(structuredClone({ ...request, token: undefined }));
 		const failure = this.failures.shift()?.(request);
 		if (failure instanceof Error) throw failure;
@@ -90,7 +123,7 @@ export class FakeGitHub {
 			return this.#page(body, path, new URLSearchParams(query));
 		}
 		throw Error(`Unexpected request: ${request.method} ${request.path}`);
-	};
+	}
 
 	#page(items: unknown[], path: string, query: URLSearchParams) {
 		const size = Math.min(Number(query.get("per_page") ?? 30), this.pageSize);
@@ -155,6 +188,12 @@ export class FakeGitHub {
 	#routeIssues() {
 		const issue = (number: string | undefined) =>
 			this.issues.get(Number(number));
+		this.route("GET", "/issues", (_, { path }) => {
+			if (!path.includes("state=open")) throw Error("Unexpected issue list");
+			return {
+				body: [...this.issues.values()].filter((i) => i.state === "open"),
+			};
+		});
 		this.route("GET", "/issues/:n", ([n]) => {
 			const body = issue(n);
 			return body ? { body } : notFound;
@@ -232,6 +271,117 @@ export class FakeGitHub {
 					user: { login, type: "User" },
 				},
 			};
+		});
+	}
+
+	addBlob(content: Buffer | string) {
+		const buffer = Buffer.from(content);
+		const sha = blobSha(buffer);
+		this.blobs.set(sha, buffer);
+		return sha;
+	}
+	addTree(files: Files) {
+		const sha = treeSha(files);
+		this.trees.set(sha, files);
+		return sha;
+	}
+	addCommit(tree: string, parents: string[], message: string) {
+		const text = `tree ${tree}\n${parents.map((p) => `parent ${p}\n`).join("")}\n${message}`;
+		const sha = gitObject("commit", Buffer.from(text));
+		const commit = { sha, tree, parents, message };
+		this.commits.set(sha, commit);
+		return commit;
+	}
+	isAncestor(ancestor: string, descendant: string): boolean {
+		return (
+			ancestor === descendant ||
+			(this.commits.get(descendant)?.parents ?? []).some((parent) =>
+				this.isAncestor(ancestor, parent),
+			)
+		);
+	}
+
+	#routeGit() {
+		const invalid = (message: string) => ({ status: 422, body: { message } });
+		const describe = (ref: string, sha: string) => ({
+			ref,
+			object: { type: "commit", sha },
+		});
+		this.route("GET", "/git/ref/*", ([name]) => {
+			const sha = this.refs.get(`refs/${name}`);
+			return sha ? { body: describe(`refs/${name}`, sha) } : notFound;
+		});
+		this.route("POST", "/git/refs", (_, { body }) => {
+			const { ref, sha } = body as { ref: string; sha: string };
+			if (this.refs.has(ref)) return invalid("Reference already exists");
+			if (!this.commits.has(sha)) return invalid("Object does not exist");
+			this.refs.set(ref, sha);
+			return { status: 201, body: describe(ref, sha) };
+		});
+		this.route("PATCH", "/git/refs/*", ([name], { body }) => {
+			const { sha, force } = body as { sha: string; force?: boolean };
+			const current = this.refs.get(`refs/${name}`);
+			if (!current) return invalid("Reference does not exist");
+			if (!this.commits.has(sha)) return invalid("Object does not exist");
+			if (!force && !this.isAncestor(current, sha))
+				return invalid("Update is not a fast forward");
+			this.refs.set(`refs/${name}`, sha);
+			return { body: describe(`refs/${name}`, sha) };
+		});
+		this.route("POST", "/git/trees", (_, { body }) => {
+			const { base_tree, tree } = body as {
+				base_tree?: string;
+				tree: {
+					path: string;
+					mode: string;
+					sha?: string | null;
+					content?: string;
+				}[];
+			};
+			const base = base_tree ? this.trees.get(base_tree) : new Map();
+			if (!base) return notFound;
+			const files: Files = new Map(base);
+			for (const { path, mode, sha, content } of tree)
+				if (sha === null) files.delete(path);
+				else files.set(path, { mode, sha: sha ?? this.addBlob(content ?? "") });
+			return { status: 201, body: { sha: this.addTree(files) } };
+		});
+		this.route("POST", "/git/commits", (_, { body }) => {
+			const { tree, parents, message } = body as Commit;
+			if (!this.trees.has(tree)) return invalid("Tree SHA does not exist");
+			const commit = this.addCommit(tree, parents, message);
+			return { status: 201, body: { ...commit, tree: { sha: tree } } };
+		});
+		this.route("GET", "/git/commits/:sha", ([sha = ""]) => {
+			const commit = this.commits.get(sha);
+			return commit
+				? { body: { ...commit, tree: { sha: commit.tree } } }
+				: notFound;
+		});
+		this.route("GET", "/git/trees/:sha", ([sha = ""], { path }) => {
+			const files = this.trees.get(sha);
+			if (!files) return notFound;
+			if (!path.endsWith("?recursive=1"))
+				throw Error("Unexpected tree request");
+			const tree = [...files].map(([path, entry]) => ({
+				path,
+				type: "blob",
+				...entry,
+			}));
+			return { body: { sha, tree, truncated: false } };
+		});
+		this.route("GET", "/git/blobs/:sha", ([sha = ""]) => {
+			const content = this.blobs.get(sha);
+			return content
+				? {
+						body: {
+							sha,
+							encoding: "base64",
+							// GitHub breaks the text into lines.
+							content: content.toString("base64").replace(/.{60}/g, "$&\n"),
+						},
+					}
+				: notFound;
 		});
 	}
 }

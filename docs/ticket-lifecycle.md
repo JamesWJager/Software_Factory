@@ -1,6 +1,6 @@
 # From request to verified change
 
-This document describes the agreed design. The runtime decides how events move a ticket between states. Nothing acts on those decisions yet.
+This document describes the agreed design. The runtime decides how events move a ticket between states. The coordinator saves and carries out those decisions, but no workflow uses it yet.
 
 ## Planning and eligibility
 
@@ -50,6 +50,23 @@ The runtime takes the ticket's record, one event and the project configuration. 
 A review or approval counts only for the commit it names. A new commit on a change under review returns the ticket to `in-review`. A merge is always followed by verification, even when a human merged early or merged a commit the factory had not seen. In both cases the owner is told. A blocking finding that arrives after approval still returns the change to rework.
 
 A run that fails or stops returns the ticket to `ready-for-agent`, or to `needs-rework` when a pull request exists. When attempts run out, or development verification fails, the ticket moves to `ready-for-human`. When a human hands back a ticket whose merged change failed, the fix gets a new pull request.
+
+### Claims and recovery
+
+The factory keeps [its own records](adr/0009-state-on-a-git-reference.md) of tickets and budgets on a Git reference. Labels show the state to people. The records decide.
+
+A run must claim a ticket before it implements anything. The claim checks that the authorization still stands, that the words are the ones that were authorized, that no prerequisite is open, and that the budget allows the run. If the words changed or the authorization is gone, a human has to look. The claim and the budget entry are saved together, and only one of several simultaneous claims succeeds.
+
+Every decision is saved before its effects, together with the steps still to do. The recovery pass finishes steps that were interrupted. It also:
+
+- ends runs that passed their time limit, or six hours when none is set, plus 15 minutes. A stopped run uses up no attempt, but is charged everything it was given
+- adopts a pull request whose run stopped before reporting it
+- notices pushes, merges, closed tickets and pull requests, completed prerequisites, answers and new tickets that no event reported
+- restores the state label and starts work that nothing is doing
+
+A run that lost its claim cannot change the ticket any more. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
+
+To hand a ticket back after a human took over, add `ready-for-agent` again.
 
 ## Scope and scheduling
 
