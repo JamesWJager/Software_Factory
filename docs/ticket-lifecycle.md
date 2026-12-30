@@ -68,6 +68,17 @@ A run that lost its claim cannot change the state any more, but the pull request
 
 Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent.
 
+### Pull requests and checks
+
+Trusted code publishes a change that was validated elsewhere. Each ticket has one branch, `factory/ticket-7`, and one pull request into the development branch. After a merge whose verification failed, the fix gets `factory/ticket-7-2` and a new pull request.
+
+- The published tree must be exactly the one that was validated.
+- The branch moves only from the commit the run started from. If somebody pushed meanwhile, publishing stops.
+- The commit names its run. A repeated attempt finds it and adds only what is missing, such as the pull request.
+- The pull request refers to its ticket without closing it, because a ticket closes after verification. References, mentions and factory trailers in an agent's words are broken, so that they have no effect.
+
+Decisions appear as checks named `Factory / …` on one exact commit. A new commit has none. The same evidence is published once and cannot change its conclusion, and a late retry never replaces a newer decision. Other Apps can create checks with the same name, so a branch rule must require them from the review App.
+
 ## Scope and scheduling
 
 Estimate complexity from likely files, lines changed, token use, architectural reach, technologies involved, and testing effort. Assess risk separately, including security and data integrity. A one-line permission change can be trivial to implement and still require a human.

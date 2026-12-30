@@ -1,6 +1,7 @@
 import type {
 	Prerequisite,
 	ScheduledWork,
+	TicketRecord,
 	TicketState,
 } from "../../lifecycle/src/index.js";
 
@@ -62,9 +63,12 @@ export type PullRequests = {
 		/** Set once the pull request was merged. */
 		mergeCommit?: string | undefined;
 	}>;
-	/** What this run published for the ticket, even if it never said so. */
-	publishedBy(
-		ticket: number,
+	/**
+	 * Finds what this run published for the ticket, even if it never said so. If
+	 * the run stopped before opening the pull request, this opens it.
+	 */
+	completePublication(
+		record: TicketRecord,
 		runId: string,
 	): Promise<{ pullRequest: number; head: string } | undefined>;
 };

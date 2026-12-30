@@ -21,6 +21,28 @@ type Issue = {
 };
 type Comment = { id: number; body: string; user: User };
 type Commit = { sha: string; tree: string; parents: string[]; message: string };
+type Pull = {
+	number: number;
+	title: string;
+	body: string;
+	state: "open" | "closed";
+	merged: boolean;
+	merge_commit_sha: string | null;
+	head: { ref: string; sha: string | undefined };
+	base: { ref: string };
+	user: User;
+};
+type CheckRun = {
+	id: number;
+	name: string;
+	head_sha: string;
+	external_id: string;
+	status: string;
+	conclusion: string | null;
+	completed_at: string;
+	output: object;
+	app: { id: number };
+};
 type Handler = (match: string[], request: GitHubRequest) => unknown;
 
 const notFound = { status: 404, body: { message: "Not Found" } };
@@ -52,6 +74,8 @@ export class FakeGitHub {
 	readonly commits = new Map<string, Commit>();
 	/** Full reference names, such as `refs/heads/main`, to commits. */
 	readonly refs = new Map<string, string>();
+	readonly pulls = new Map<number, Pull>();
+	readonly checkRuns: CheckRun[] = [];
 	pageSize = 100;
 	#nextId = 1000;
 	readonly #routes: [string, RegExp, Handler][] = [];
@@ -59,6 +83,8 @@ export class FakeGitHub {
 	constructor() {
 		this.#routeIssues();
 		this.#routeGit();
+		this.#routePulls();
+		this.#routeChecks();
 	}
 
 	/** Requests that could have changed something. */
@@ -131,12 +157,17 @@ export class FakeGitHub {
 			const result = handler(values, request) as {
 				status?: number;
 				body?: unknown;
+				/** Some lists come inside an object, under this name. */
+				list?: string;
 			};
 			const status = result.status ?? 200;
 			const body = structuredClone(result.body);
 			if (!Array.isArray(body) || status >= 300)
 				return { status, headers: {}, body };
-			return this.#page(body, path, new URLSearchParams(query));
+			const page = this.#page(body, path, new URLSearchParams(query));
+			if (result.list)
+				page.body = { total_count: body.length, [result.list]: page.body };
+			return page;
 		}
 		throw Error(`Unexpected request: ${request.method} ${request.path}`);
 	}
@@ -303,7 +334,8 @@ export class FakeGitHub {
 		return sha;
 	}
 	addCommit(tree: string, parents: string[], message: string) {
-		const text = `tree ${tree}\n${parents.map((p) => `parent ${p}\n`).join("")}\n${message}`;
+		// Real commits carry their time, so two of them are never the same.
+		const text = `time ${this.id()}\ntree ${tree}\n${parents.map((p) => `parent ${p}\n`).join("")}\n${message}`;
 		const sha = gitObject("commit", Buffer.from(text));
 		const commit = { sha, tree, parents, message };
 		this.commits.set(sha, commit);
@@ -323,6 +355,11 @@ export class FakeGitHub {
 		const describe = (ref: string, sha: string) => ({
 			ref,
 			object: { type: "commit", sha },
+		});
+		const describeCommit = ({ tree, parents, ...commit }: Commit) => ({
+			...commit,
+			tree: { sha: tree },
+			parents: parents.map((sha) => ({ sha })),
 		});
 		this.route("GET", "/git/ref/*", ([name]) => {
 			const sha = this.refs.get(`refs/${name}`);
@@ -359,21 +396,27 @@ export class FakeGitHub {
 			if (!base) return notFound;
 			const files: Files = new Map(base);
 			for (const { path, mode, sha, content } of tree)
-				if (sha === null) files.delete(path);
-				else files.set(path, { mode, sha: sha ?? this.addBlob(content ?? "") });
+				if (sha === null) {
+					if (!files.delete(path)) return invalid("GitRPC::BadObjectState");
+				} else
+					files.set(path, { mode, sha: sha ?? this.addBlob(content ?? "") });
 			return { status: 201, body: { sha: this.addTree(files) } };
 		});
 		this.route("POST", "/git/commits", (_, { body }) => {
 			const { tree, parents, message } = body as Commit;
 			if (!this.trees.has(tree)) return invalid("Tree SHA does not exist");
 			const commit = this.addCommit(tree, parents, message);
-			return { status: 201, body: { ...commit, tree: { sha: tree } } };
+			return { status: 201, body: describeCommit(commit) };
 		});
 		this.route("GET", "/git/commits/:sha", ([sha = ""]) => {
 			const commit = this.commits.get(sha);
-			return commit
-				? { body: { ...commit, tree: { sha: commit.tree } } }
-				: notFound;
+			return commit ? { body: describeCommit(commit) } : notFound;
+		});
+		this.route("POST", "/git/blobs", (_, { body }) => {
+			const { content, encoding } = body as Record<string, string>;
+			if (encoding !== "base64") throw Error("Unexpected encoding");
+			const sha = this.addBlob(Buffer.from(content ?? "", "base64"));
+			return { status: 201, body: { sha } };
 		});
 		this.route("GET", "/git/trees/:sha", ([sha = ""], { path }) => {
 			const files = this.trees.get(sha);
@@ -399,6 +442,96 @@ export class FakeGitHub {
 						},
 					}
 				: notFound;
+		});
+	}
+
+	/** The latest commit of a branch, or nothing when it is gone. */
+	branch(name: string) {
+		return this.refs.get(`refs/heads/${name}`);
+	}
+	#routePulls() {
+		const invalid = (message: string) => ({ status: 422, body: { message } });
+		// The last commit stays known after somebody deletes the branch.
+		const describe = (pull: Pull) => {
+			if (pull.state === "open")
+				pull.head.sha = this.branch(pull.head.ref) ?? pull.head.sha;
+			return pull;
+		};
+		// Lists leave out whether a pull request was merged.
+		const inList = (pull: Pull) => {
+			const { merged, ...rest } = describe(pull);
+			return { ...rest, merged_at: merged ? "2027-03-10T12:00:00Z" : null };
+		};
+		this.route("GET", "/pulls", (_, { path }) => {
+			const query = new URLSearchParams(path.split("?")[1]);
+			const [owner, branch] = (query.get("head") ?? "").split(":");
+			if (owner !== "acme" || query.get("state") !== "all")
+				throw Error("Unexpected pull request list");
+			return {
+				body: [...this.pulls.values()]
+					.filter((pull) => pull.head.ref === branch)
+					.reverse()
+					.map(inList),
+			};
+		});
+		this.route("GET", "/pulls/:n", ([n]) => {
+			const pull = this.pulls.get(Number(n));
+			return pull ? { body: describe(pull) } : notFound;
+		});
+		this.route("POST", "/pulls", (_, { body }) => {
+			const { title, head, base, ...rest } = body as Record<string, string>;
+			if (!title || !head || !base) return invalid("Validation Failed");
+			if (!this.branch(head) || !this.branch(base))
+				return invalid("Validation Failed");
+			if (this.branch(head) === this.branch(base))
+				return invalid(`No commits between ${base} and ${head}`);
+			const open = [...this.pulls.values()].some(
+				(pull) => pull.head.ref === head && pull.state === "open",
+			);
+			if (open) return invalid("A pull request already exists for acme.");
+			const pull: Pull = {
+				number: this.id(),
+				title,
+				body: rest.body ?? "",
+				state: "open",
+				merged: false,
+				merge_commit_sha: null,
+				head: { ref: head, sha: this.branch(head) },
+				base: { ref: base },
+				user: app,
+			};
+			this.pulls.set(pull.number, pull);
+			return { status: 201, body: describe(pull) };
+		});
+		this.route("PATCH", "/pulls/:n", ([n], { body }) => {
+			const pull = this.pulls.get(Number(n));
+			if (!pull) return notFound;
+			Object.assign(pull, body);
+			return { body: describe(pull) };
+		});
+	}
+
+	#routeChecks() {
+		this.route("GET", "/commits/:sha/check-runs", ([sha], { path }) => {
+			const query = new URLSearchParams(path.split("?")[1]);
+			const runs = this.checkRuns.filter(
+				(run) =>
+					run.head_sha === sha &&
+					(query.get("check_name") ?? run.name) === run.name,
+			);
+			if (query.get("filter") !== "all") throw Error("Unexpected check list");
+			return { list: "check_runs", body: runs };
+		});
+		this.route("POST", "/check-runs", (_, { body }) => {
+			const run = body as CheckRun;
+			if (!this.commits.has(run.head_sha))
+				return {
+					status: 422,
+					body: { message: `No commit found for SHA: ${run.head_sha}` },
+				};
+			const created = { ...run, id: this.id(), app: { id: 22 } };
+			this.checkRuns.push(created);
+			return { status: 201, body: created };
 		});
 	}
 }
