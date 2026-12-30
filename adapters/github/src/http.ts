@@ -14,6 +14,15 @@ export type GitHubResponse = {
 	headers: Record<string, string>;
 	body: unknown;
 };
+/** Splits `owner/name`, refusing anything that could change a request's path. */
+export function parseRepository(repository: string) {
+	const [, owner = "", name = ""] =
+		/^([\w.-]+)\/([\w.-]+)$/.exec(repository) ?? [];
+	if ([owner, name].some((part) => /^\.*$/.test(part)))
+		throw Error(`Not a GitHub repository: ${JSON.stringify(repository)}`);
+	return { owner, name };
+}
+
 /** The one way out to GitHub. Tests replace it with recorded answers. */
 export type Transport = (request: GitHubRequest) => Promise<GitHubResponse>;
 

@@ -5,6 +5,7 @@ import {
 	GitHubError,
 	type GitHubRequest,
 	type GitHubResponse,
+	parseRepository,
 	type Transport,
 } from "./http.js";
 
@@ -28,6 +29,7 @@ export function createClient(options: {
 		wait = (milliseconds) =>
 			new Promise((resolve) => setTimeout(resolve, milliseconds)),
 	} = options;
+	const { owner } = parseRepository(repository);
 	const attempts = 4;
 
 	async function perform<T>(request: GitHubRequest, schema: z.ZodType<T>) {
@@ -71,6 +73,7 @@ export function createClient(options: {
 
 	return {
 		repository,
+		owner,
 		async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
 			return (await perform(request("GET", root + path), schema)).data;
 		},

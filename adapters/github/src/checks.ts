@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkName } from "../../../packages/contracts/src/index.js";
 import type { GitHubClient } from "./client.js";
 import { sha } from "./git.js";
 import { inert } from "./text.js";
@@ -24,8 +25,6 @@ export type FactoryCheck = {
 	title: string;
 	summary: string;
 };
-
-export const checkName = (name: string) => `Factory / ${name}`;
 
 /**
  * Publishes decisions as checks on one exact commit. A new commit has none, so

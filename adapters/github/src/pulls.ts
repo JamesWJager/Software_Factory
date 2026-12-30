@@ -61,11 +61,10 @@ export function pullRequests(
 	client: GitHubClient,
 	{ self, baseBranch }: { self: string; baseBranch: string },
 ) {
-	const owner = client.repository.split("/")[0];
 	const commit = (id: string) => client.get(`/git/commits/${id}`, commitSchema);
 
 	async function find(branch: string) {
-		const head = encodeURIComponent(`${owner}:${branch}`);
+		const head = encodeURIComponent(`${client.owner}:${branch}`);
 		const found = await client.list(
 			`/pulls?head=${head}&state=all`,
 			listedSchema,

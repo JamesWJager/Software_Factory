@@ -29,7 +29,7 @@ beforeAll(() => {
 /** Runs the built CLI, several at a time so the suite stays quick. */
 function start(
 	args: string[],
-	{ cwd = process.cwd(), input = "" } = {},
+	{ cwd = process.cwd(), input = "", token = "" } = {},
 	nodeOptions: string[] = [],
 ) {
 	return new Promise<{ status: number; stdout: string; stderr: string }>(
@@ -37,7 +37,11 @@ function start(
 			const child = execFile(
 				process.execPath,
 				[...nodeOptions, cli, ...args],
-				{ cwd, encoding: "utf8" },
+				{
+					cwd,
+					encoding: "utf8",
+					env: { ...process.env, GITHUB_TOKEN: token },
+				},
 				(_error, stdout, stderr) =>
 					done({
 						status: child.exitCode ?? -1,
@@ -358,4 +362,47 @@ it.concurrent("simulates a ticket with no permission to write or start anything"
 	writeFileSync(join(workspace, "broken.json"), "{");
 	const broken = await run(["simulate", join(workspace, "broken.json")]);
 	expect(broken.stderr).toContain("as JSON");
+});
+
+it.concurrent("previews GitHub settings with the owner's token and changes nothing", async () => {
+	const project = join(workspace, "provision");
+	mkdirSync(join(project, ".factory"), { recursive: true });
+	writeFileSync(
+		join(project, ".factory/config.yml"),
+		"identities: {engineering: {appId: 11}, review: {appId: 22}}",
+	);
+	// Stands in for GitHub: a repository without any settings.
+	const preload = join(workspace, "github.mjs");
+	writeFileSync(
+		preload,
+		`globalThis.fetch = async (url, { method, headers }) => {
+			if (method !== "GET" || headers.authorization !== "Bearer ghp_owner")
+				throw Error("Unexpected request");
+			const { pathname } = new URL(url);
+			const name = pathname.replace("/repos/acme/shop", "");
+			const body = {
+				"": { full_name: "acme/shop", default_branch: "trunk" },
+				"/labels": [],
+				"/rulesets": [],
+				"/environments": { environments: [] },
+				"/actions/permissions": { enabled: true },
+				"/actions/workflows": { workflows: [] },
+			}[name];
+			return new Response(JSON.stringify(body));
+		};`,
+	);
+	const args = ["provision", project];
+	expect((await start(args)).stderr).toContain("--repository");
+	args.push("--repository", "acme/shop");
+	expect((await start(args)).stderr).toContain("GITHUB_TOKEN");
+	const preview = await start(args, { token: "ghp_owner" }, [
+		"--import",
+		`file://${preload}`,
+	]);
+	expect(preview.stderr).toBe("");
+	expect(preview.status).toBe(3);
+	expect(preview.stdout).toContain("environment factory-trusted");
+	expect(preview.stdout).toContain("files that setup wrote to trunk");
+	expect(preview.stdout).toMatch(/provision again with --approve [a-f0-9]{64}/);
+	expect(preview.stdout).not.toContain("ghp_owner");
 });

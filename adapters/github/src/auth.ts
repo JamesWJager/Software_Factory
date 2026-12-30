@@ -2,7 +2,12 @@ import { createPrivateKey, sign } from "node:crypto";
 import { z } from "zod";
 import type { ProjectConfig } from "../../../packages/config/src/index.js";
 import { Secret } from "../../../packages/secrets/src/index.js";
-import { exchange, GitHubError, type Transport } from "./http.js";
+import {
+	exchange,
+	GitHubError,
+	parseRepository,
+	type Transport,
+} from "./http.js";
 
 type Level = "read" | "write";
 type IdentityName = keyof ProjectConfig["identities"];
@@ -102,16 +107,9 @@ export async function authenticate(input: {
 	now: () => Date;
 }) {
 	const { transport, config, repository, purpose } = input;
-	const [owner, name, ...rest] = repository.split("/");
-	const valid = /^[\w.-]+$/;
-	if (
-		repository.toLowerCase() !== input.projectRepository.toLowerCase() ||
-		!owner ||
-		!name ||
-		rest.length ||
-		![owner, name].every((part) => valid.test(part) && !/^\.+$/.test(part))
-	)
+	if (repository.toLowerCase() !== input.projectRepository.toLowerCase())
 		throw Error(`${repository} is not the project this factory serves`);
+	const { owner, name } = parseRepository(repository);
 	const { identity, permissions } = purposes[purpose];
 	const { appId, privateKey } = loadIdentity(config, identity, input.secrets);
 	const token = appToken(appId, privateKey, input.now());
