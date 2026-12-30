@@ -1,26 +1,31 @@
 import { execFileSync } from "node:child_process";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
+	truncateSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import {
 	type ExecutionProvider,
+	type ExecutionRequest,
 	execute,
+	executionReportSchema,
 	fakeProvider,
-	type RunRequest,
-	runReportSchema,
 } from "./index.js";
 
+// Each test starts many Git processes, which take longer on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
+
 const roots: string[] = [];
-afterEach(() => {
+afterAll(() => {
 	for (const root of roots.splice(0))
 		rmSync(root, { recursive: true, force: true });
 });
@@ -68,7 +73,7 @@ function setup() {
 	);
 	const base = git(source, "rev-parse", "HEAD");
 	const output = temporary();
-	const request: RunRequest = {
+	const request: ExecutionRequest = {
 		version: 1,
 		runId: "run-1",
 		ticket: 7,
@@ -82,12 +87,16 @@ function setup() {
 	};
 	const run = (
 		provider: ExecutionProvider,
-		over: { request?: object; environment?: Record<string, string> } = {},
+		over: {
+			request?: object;
+			environment?: Record<string, string>;
+			output?: string;
+		} = {},
 	) =>
 		execute({
 			provider,
 			source,
-			output,
+			output: over.output ?? output,
 			environment: over.environment ?? { PATH: process.env.PATH ?? "" },
 			forbiddenSecrets: ["FACTORY_ENGINEERING_KEY"],
 			request: { ...request, ...over.request },
@@ -107,7 +116,7 @@ function setup() {
 	return { source, output, base, run, changed };
 }
 
-it("hands over one commit on top of the base, and a report", async () => {
+it.concurrent("hands over one commit on top of the base, and a report", async () => {
 	const { output, base, run, changed } = setup();
 	const report = await run(
 		fakeProvider([
@@ -128,7 +137,7 @@ it("hands over one commit on top of the base, and a report", async () => {
 		runId: "run-1",
 		outcome: "succeeded",
 		usage,
-		result: done,
+		answer: done,
 		hasChange: true,
 	});
 	expect(changed(base)).toEqual([
@@ -137,10 +146,10 @@ it("hands over one commit on top of the base, and a report", async () => {
 		"M\tsrc/a.ts",
 	]);
 	const saved = JSON.parse(readFileSync(join(output, "report.json"), "utf8"));
-	expect(runReportSchema.parse(saved)).toEqual(report);
+	expect(executionReportSchema.parse(saved)).toEqual(report);
 });
 
-it("leaves the source as it was and nothing else behind", async () => {
+it.concurrent("leaves the source as it was and nothing else behind", async () => {
 	const { source, run } = setup();
 	const places: string[] = [];
 	const inner = fakeProvider([
@@ -161,7 +170,7 @@ it("leaves the source as it was and nothing else behind", async () => {
 	}
 });
 
-it("gives an agent no way to write to GitHub", async () => {
+it.concurrent("gives an agent no way to write to GitHub", async () => {
 	const { source, run } = setup();
 	git(source, "remote", "add", "origin", "https://github.com/acme/shop");
 	let seen: Record<string, string> = {};
@@ -198,7 +207,7 @@ it("gives an agent no way to write to GitHub", async () => {
 	]);
 });
 
-it.each([
+it.concurrent.each([
 	"GITHUB_TOKEN",
 	"GH_TOKEN",
 	"ACTIONS_ID_TOKEN_REQUEST_TOKEN",
@@ -211,18 +220,26 @@ it.each([
 	).rejects.toThrow(`${name} must not be where agents run`);
 });
 
-it("refuses a checkout that still holds credentials", async () => {
-	const { source, run } = setup();
-	git(
-		source,
-		"config",
-		"http.https://github.com/.extraheader",
-		"AUTHORIZATION: basic x",
-	);
-	await expect(run(fakeProvider([]))).rejects.toThrow("holds credentials");
+it.concurrent("refuses a checkout that still holds credentials", async () => {
+	const header = "http.https://github.com/.extraheader";
+	for (const arrange of [
+		(source: string) => git(source, "config", header, "AUTHORIZATION: basic x"),
+		(source: string) =>
+			git(source, "remote", "add", "o", "https://x:token@github.com/a/b"),
+		// Newer checkouts keep the token in a file of its own.
+		(source: string) => {
+			const file = join(temporary(), "credentials");
+			git(source, "config", "--file", file, header, "AUTHORIZATION: basic x");
+			git(source, "config", "includeIf.gitdir:/elsewhere/.path", file);
+		},
+	]) {
+		const { source, run } = setup();
+		arrange(source);
+		await expect(run(fakeProvider([]))).rejects.toThrow("holds credentials");
+	}
 });
 
-it("ignores changes by an agent that may only read", async () => {
+it.concurrent("ignores changes by an agent that may only read", async () => {
 	const { output, run } = setup();
 	const report = await run(
 		fakeProvider([{ edit: { "src/a.ts": "b" }, output: done, usage }]),
@@ -232,7 +249,7 @@ it("ignores changes by an agent that may only read", async () => {
 	expect(readdirSync(output)).toEqual(["report.json"]);
 });
 
-it("is not misled by what an agent does to its own Git data", async () => {
+it.concurrent("is not misled by what an agent does to its own Git data", async () => {
 	const { base, run, changed } = setup();
 	await run({
 		id: "rewriter",
@@ -258,7 +275,7 @@ it("is not misled by what an agent does to its own Git data", async () => {
 	expect(changed(base)).toEqual(["M\tsrc/a.ts"]);
 });
 
-it.each([
+it.concurrent.each([
 	["an outage", { fail: "outage" }, "infrastructure-failure", "outage"],
 	["a rate limit", { fail: "rate-limited" }, "infrastructure-failure", "rate"],
 	["a crash", { fail: "crash" }, "infrastructure-failure", "crashed"],
@@ -280,12 +297,12 @@ it.each([
 	const report = await run(fakeProvider([step]));
 	expect(report).toMatchObject({ outcome, hasChange: false });
 	expect(report.reason).toContain(reason);
-	expect(report.result).toBeUndefined();
+	expect(report.answer).toBeUndefined();
 	expect(readdirSync(output)).toEqual(["report.json"]);
 	if ("fail" in step) expect(report.usage).toBe("unknown");
 });
 
-it("stops a run that takes too long, also one that ignores the signal", async () => {
+it.concurrent("stops a run that takes too long, also one that ignores the signal", async () => {
 	const { run } = setup();
 	const limits = { runtimeSeconds: 1 };
 	const stuck: ExecutionProvider = {
@@ -293,14 +310,16 @@ it("stops a run that takes too long, also one that ignores the signal", async ()
 		run: () => new Promise(() => {}),
 	};
 	for (const provider of [fakeProvider([{ fail: "hang" }]), stuck])
-		expect(await run(provider, { request: { limits } })).toMatchObject({
+		expect(
+			await run(provider, { request: { limits }, output: temporary() }),
+		).toMatchObject({
 			outcome: "rejected",
 			reason: "It did not finish within 1 seconds",
 			usage: "unknown",
 		});
 });
 
-it("repeats the same failures in the same order", async () => {
+it.concurrent("repeats the same failures in the same order", async () => {
 	const { run } = setup();
 	const provider = fakeProvider([
 		{ fail: "outage" },
@@ -308,38 +327,217 @@ it("repeats the same failures in the same order", async () => {
 		{ edit: { "src/a.ts": "b" }, output: done, usage },
 	]);
 	const outcomes = [];
-	for (let i = 0; i < 3; i++) outcomes.push((await run(provider)).outcome);
+	for (let i = 0; i < 3; i++)
+		outcomes.push((await run(provider, { output: temporary() })).outcome);
 	expect(outcomes).toEqual(["infrastructure-failure", "rejected", "succeeded"]);
 	// A provider that throws still leaves a report behind.
-	expect(await run(provider)).toMatchObject({
+	expect(await run(provider, { output: temporary() })).toMatchObject({
 		outcome: "infrastructure-failure",
-		reason: "The run crashed",
+		reason: "The run crashed: The fake provider has no step left",
 		usage: "unknown",
 	});
 });
 
-it("reports success without a change when nothing changed", async () => {
+it.concurrent("reports success without a change when nothing changed", async () => {
 	const { run } = setup();
 	const blocked = { status: "blocked", by: [12], reason: "Needs the schema" };
 	expect(await run(fakeProvider([{ output: blocked, usage }]))).toMatchObject({
 		outcome: "succeeded",
 		hasChange: false,
-		result: blocked,
+		answer: blocked,
 	});
-	expect(await run(fakeProvider([{ output: done, usage }]))).toMatchObject({
+	expect(
+		await run(fakeProvider([{ output: done, usage }]), { output: temporary() }),
+	).toMatchObject({
 		outcome: "rejected",
 		reason: expect.stringContaining("changed nothing"),
 	});
 });
 
-it("refuses a request it does not understand before running anything", async () => {
+it.concurrent("refuses a request it does not understand before running anything", async () => {
 	const { run } = setup();
 	const provider = fakeProvider([]);
 	for (const request of [{ version: 2 }, { base: "main" }, { extra: 1 }])
 		await expect(run(provider, { request })).rejects.toThrow(
-			"Invalid run request",
+			"Invalid execution request",
 		);
 	await expect(
 		run(provider, { request: { base: "f".repeat(40) } }),
 	).rejects.toThrow("Cannot prepare");
+});
+
+/** A provider that does something to its copy and says it is done. */
+const acting = (
+	act: (directory: string) => unknown,
+	over: object = {},
+): ExecutionProvider => ({
+	id: "acting",
+	run: async (_request, { directory }) => {
+		await act(directory);
+		return { status: "completed", output: done, usage, ...over };
+	},
+});
+const identity = ["-c", "user.name=x", "-c", "user.email=x"];
+
+it.concurrent("rejects work it cannot hand over whole", async () => {
+	for (const [act, reason] of [
+		[
+			(directory: string) => {
+				write(directory, "pkg/a.ts", "a");
+				git(join(directory, "pkg"), "init", "-q");
+			},
+			"another Git repository at pkg",
+		],
+		[
+			(directory: string) => {
+				write(directory, "pkg/a.ts", "a");
+				git(join(directory, "pkg"), "init", "-q");
+				git(join(directory, "pkg"), "add", "-A");
+				git(join(directory, "pkg"), ...identity, "commit", "-qm", "x");
+			},
+			"another Git repository at pkg",
+		],
+		[
+			(directory: string) => {
+				write(directory, "big.bin", "");
+				truncateSync(join(directory, "big.bin"), 3_000_000_000);
+			},
+			"more than 50 MB",
+		],
+	] as const) {
+		const { output, run } = setup();
+		expect(await run(acting(act))).toMatchObject({
+			outcome: "rejected",
+			usage,
+			reason: expect.stringContaining(reason),
+			hasChange: false,
+		});
+		expect(readdirSync(output)).toEqual(["report.json"]);
+	}
+});
+
+it.concurrent("rejects work inside a submodule, which would get lost", async () => {
+	const { source, base, run } = setup();
+	git(source, "update-index", "--add", "--cacheinfo", `160000,${base},sub`);
+	git(source, ...identity, "commit", "-qm", "Submodule");
+	const request = { base: git(source, "rev-parse", "HEAD") };
+	expect(
+		await run(
+			acting((directory) => write(directory, "sub/a.ts", "a")),
+			{
+				request,
+			},
+		),
+	).toMatchObject({
+		outcome: "rejected",
+		reason: expect.stringContaining("inside the submodule sub"),
+	});
+	expect(
+		await run(
+			acting((directory) => write(directory, "b.ts", "b")),
+			{
+				request,
+				output: temporary(),
+			},
+		),
+	).toMatchObject({ outcome: "succeeded" });
+});
+
+it.concurrent("gives an agent no path to the Git data that is used to read its work", async () => {
+	const { base, run, changed } = setup();
+	await run(
+		acting((directory) => {
+			write(directory, "hidden.ts", "h");
+			for (const folder of readdirSync(join(directory, "..")))
+				for (const place of [folder, `${folder}/.git`]) {
+					const git = join(directory, "..", place);
+					if (existsSync(join(git, "objects")))
+						write(git, "info/exclude", "hidden.ts");
+				}
+		}),
+	);
+	expect(changed(base)).toEqual(["A\thidden.ts"]);
+});
+
+it.concurrent("does not take Git's own conversions for a change", async () => {
+	const { source, run } = setup();
+	write(source, "windows.txt", "a\r\nb\r\n");
+	git(source, "add", "-A");
+	write(source, ".gitattributes", "*.txt text\n");
+	git(source, "add", ".gitattributes");
+	git(source, ...identity, "commit", "-qm", "CRLF");
+	const request = { base: git(source, "rev-parse", "HEAD") };
+	expect(
+		await run(
+			acting(() => {}),
+			{ request },
+		),
+	).toMatchObject({
+		reason: expect.stringContaining("changed nothing"),
+	});
+});
+
+it.concurrent("counts a run that stops itself when time is up as out of time", async () => {
+	const { run } = setup();
+	const obedient: ExecutionProvider = {
+		id: "obedient",
+		run: (_request, { signal }) =>
+			new Promise((_resolve, reject) =>
+				signal.addEventListener("abort", () => reject(Error("aborted"))),
+			),
+	};
+	expect(
+		await run(obedient, { request: { limits: { runtimeSeconds: 1 } } }),
+	).toMatchObject({ outcome: "rejected" });
+});
+
+it.concurrent("treats impossible use as unknown and still reports", async () => {
+	const { run } = setup();
+	const provider = acting((directory) => write(directory, "b.ts", "b"), {
+		usage: { ...usage, tokens: 1.5 },
+	});
+	expect(await run(provider)).toMatchObject({
+		outcome: "succeeded",
+		usage: "unknown",
+	});
+});
+
+it.concurrent("says why a run crashed without repeating a credential", async () => {
+	const { run } = setup();
+	const report = await run(
+		{
+			id: "leaky",
+			secrets: ["CLAUDE_KEY"],
+			run: async () => {
+				throw Error("Bad key swordfish-1234 for the API");
+			},
+		},
+		{
+			environment: {
+				PATH: process.env.PATH ?? "",
+				CLAUDE_KEY: "swordfish-1234",
+			},
+		},
+	);
+	expect(report.reason).toContain("Bad key");
+	expect(report.reason).not.toContain("swordfish");
+});
+
+it.concurrent("needs an empty output folder of its own", async () => {
+	const { output, run } = setup();
+	write(output, "change.bundle", "older");
+	await expect(run(fakeProvider([]))).rejects.toThrow("must be empty");
+});
+
+it.concurrent("deletes the copy even when an agent made it hard to delete", async () => {
+	const { run } = setup();
+	let copy = "";
+	await run(
+		acting((directory) => {
+			copy = directory;
+			write(directory, "cache/deep/file", "x");
+			chmodSync(join(directory, "cache/deep"), 0o500);
+		}),
+	);
+	expect(existsSync(copy)).toBe(false);
 });

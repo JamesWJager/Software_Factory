@@ -17,7 +17,7 @@ export const usageSchema = z.strictObject({
 export type Usage = z.infer<typeof usageSchema>;
 
 /** Caps for one run. An absent cap means the project configured none. */
-const limitsSchema = usageSchema
+export const limitsSchema = usageSchema
 	.extend({ runtimeSeconds: count })
 	.partial()
 	.strict();
@@ -40,7 +40,7 @@ const requestSchema = z.strictObject({
 });
 export type RunRequest = z.infer<typeof requestSchema>;
 
-const settlementSchema = z.strictObject({
+export const settlementSchema = z.strictObject({
 	runId: identifier,
 	outcome: z.enum(["succeeded", "rejected", "infrastructure-failure"]),
 	/** "unknown" charges everything the run was given, as after a crash. */

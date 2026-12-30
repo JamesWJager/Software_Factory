@@ -24,14 +24,11 @@ export function fakeProvider(steps: readonly FakeStep[]): ExecutionProvider {
 			if (!step) throw Error("The fake provider has no step left");
 			if ("fail" in step) {
 				if (step.fail === "hang")
-					await new Promise((_resolve, reject) =>
+					return new Promise((_resolve, reject) =>
 						signal.addEventListener("abort", () => reject(signal.reason)),
 					);
-				if (step.fail === "crash")
-					return { status: "failed", kind: "crashed", usage: "unknown" };
-				if (step.fail !== "hang")
-					return { status: "failed", kind: step.fail, usage: "unknown" };
-				throw signal.reason;
+				const kind = step.fail === "crash" ? "crashed" : step.fail;
+				return { status: "failed", kind, usage: "unknown" };
 			}
 			for (const [path, content] of Object.entries(step.edit ?? {})) {
 				const target = join(directory, path);

@@ -49,7 +49,8 @@ A run gets one request that holds everything it may know: the task, the commit, 
 - It refuses to start where a GitHub token, an App key or a checkout with credentials is present.
 - The agent's processes see only a short list of variables and the provider's own credential. Their copy of the project has no remote.
 - It ends when its time is up, whether or not the provider stops by itself.
-- It leaves a report and at most one commit on top of the base. The factory reads the changes with its own Git data, so an agent cannot hide any by changing its copy.
+- It leaves a report and at most one commit on top of the base. The factory reads the changes with Git data that it makes after the agent has stopped, so nothing the agent does to its own copy of that data counts. Files the project ignores are left out, as in any commit. Work that a commit would lose, such as another repository inside the project, is refused with a reason.
+- The provider has to stop every process it started.
 - An answer of another form, more use than it was given, or completed work without a change is a rejected attempt. An outage, a rate limit or a crash is not an attempt.
 
 The process is not a sandbox. It relies on the disposable machine of the job around it, and it can reach the network. Nothing it leaves is trusted until another job has checked it.

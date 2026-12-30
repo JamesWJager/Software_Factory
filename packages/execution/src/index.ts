@@ -1,18 +1,20 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { settlementSchema } from "../../budget/src/index.js";
 import { parseInput } from "../../contracts/src/index.js";
+import { redact, Secret } from "../../secrets/src/index.js";
 import {
+	answerSchemas,
 	changeFile,
 	type ExecutionProvider,
+	type ExecutionReport,
+	type ExecutionRequest,
+	executionReportSchema,
+	executionRequestSchema,
 	type ProviderResult,
-	type RunReport,
-	type RunRequest,
 	reportFile,
-	resultSchemas,
-	runReportSchema,
-	runRequestSchema,
 } from "./contract.js";
-import { prepareWorkspace } from "./workspace.js";
+import { prepareWorkspace, UnusableChange } from "./workspace.js";
 
 export * from "./contract.js";
 export { type FakeStep, fakeProvider } from "./fake.js";
@@ -23,9 +25,6 @@ const failures = {
 	crashed: "The run crashed",
 };
 
-/** Marks the end of the time a run was given. */
-class TimeUp extends Error {}
-
 /**
  * Runs an agent on a copy of the project and leaves a report, and the change if
  * there is one, in `output`. It holds no credential that could write to GitHub,
@@ -34,17 +33,25 @@ class TimeUp extends Error {}
  */
 export async function execute(options: {
 	provider: ExecutionProvider;
-	request: RunRequest;
+	request: ExecutionRequest;
 	/** A checkout of the project that contains the base commit. */
 	source: string;
 	/** An empty directory for the report and the change. */
 	output: string;
 	environment: Record<string, string | undefined>;
 	forbiddenSecrets: readonly string[];
-}): Promise<RunReport> {
-	const { provider, source, output, environment, forbiddenSecrets } = options;
-	const request = parseInput(runRequestSchema, options.request, "run request");
+}): Promise<ExecutionReport> {
+	const { provider, environment, forbiddenSecrets } = options;
+	const [source, output] = [options.source, options.output].map((path) =>
+		resolve(path),
+	) as [string, string];
+	const request = parseInput(
+		executionRequestSchema,
+		options.request,
+		"execution request",
+	);
 	const { runId, limits } = request;
+	if (readdirSync(output).length) throw Error(`${output} must be empty`);
 	const workspace = await prepareWorkspace({
 		source,
 		base: request.base,
@@ -52,8 +59,20 @@ export async function execute(options: {
 		allowed: provider.secrets ?? [],
 		forbiddenSecrets,
 	});
-	const finish = (report: Omit<RunReport, "version" | "runId">) => {
-		const complete = runReportSchema.parse({ version: 1, runId, ...report });
+	/** What went wrong, without the credentials the run was given. */
+	const explain = ({ kind, detail }: Failure) => {
+		if (!detail) return failures[kind];
+		const secrets = (provider.secrets ?? []).flatMap((name) =>
+			environment[name] ? [new Secret(environment[name])] : [],
+		);
+		return `${failures[kind]}: ${redact(detail, secrets)}`.slice(0, 500);
+	};
+	const finish = (report: Omit<ExecutionReport, "version" | "runId">) => {
+		const complete = executionReportSchema.parse({
+			version: 1,
+			runId,
+			...report,
+		});
 		writeFileSync(join(output, reportFile), `${JSON.stringify(complete)}\n`);
 		return complete;
 	};
@@ -65,9 +84,14 @@ export async function execute(options: {
 				environment: workspace.environment,
 				signal,
 			}),
-		).catch((): ProviderResult => {
-			return { status: "failed", kind: "crashed", usage: "unknown" };
-		});
+		).catch(
+			(error): ProviderResult => ({
+				status: "failed",
+				kind: "crashed",
+				detail: error instanceof Error ? error.message : String(error),
+				usage: "unknown",
+			}),
+		);
 		if (answer === undefined)
 			return finish({
 				outcome: "rejected",
@@ -78,31 +102,52 @@ export async function execute(options: {
 		if (answer.status === "failed")
 			return finish({
 				outcome: "infrastructure-failure",
-				reason: failures[answer.kind],
-				usage: answer.usage,
+				reason: explain(answer),
+				usage: plausible(answer.usage),
 				hasChange: false,
 			});
-		const { usage, estimated } = answer;
+		const usage = plausible(answer.usage);
+		const { estimated } = answer;
 		const spent = { usage, ...(estimated && { estimated }) };
 		const reject = (reason: string) =>
 			finish({ outcome: "rejected", reason, ...spent, hasChange: false });
-		const exceeded = exceededLimit(answer, limits);
+		const exceeded = exceededLimit(usage, limits);
 		if (exceeded) return reject(`It used more ${exceeded} than it was given`);
-		const parsed = resultSchemas[request.task].safeParse(answer.output);
+		const parsed = answerSchemas[request.task].safeParse(answer.output);
 		if (!parsed.success)
 			return reject("Its output does not have the agreed form");
 		const result = parsed.data;
-		const hasChange =
-			request.canEdit &&
-			result.status === "completed" &&
-			(await workspace.collect(join(output, changeFile)));
-		if (request.canEdit && result.status === "completed" && !hasChange)
-			return reject("It reports completed work but changed nothing");
-		return finish({ outcome: "succeeded", ...spent, result, hasChange });
+		if (!request.canEdit || result.status !== "completed")
+			return finish({
+				outcome: "succeeded",
+				...spent,
+				answer: result,
+				hasChange: false,
+			});
+		let hasChange: boolean;
+		try {
+			hasChange = await workspace.collect(join(output, changeFile));
+		} catch (error) {
+			return reject(
+				error instanceof UnusableChange
+					? error.message
+					: "Its change could not be read",
+			);
+		}
+		return hasChange
+			? finish({ outcome: "succeeded", ...spent, answer: result, hasChange })
+			: reject("It reports completed work but changed nothing");
 	} finally {
 		workspace.dispose();
 	}
 }
+
+type Failure = Extract<ProviderResult, { status: "failed" }>;
+type Reported = ExecutionReport["usage"];
+
+/** Numbers that cannot be right are charged like numbers that are missing. */
+const plausible = (usage: Reported): Reported =>
+	settlementSchema.shape.usage.safeParse(usage).data ?? "unknown";
 
 /** Answers nothing when time ran out, whether or not the work stops by itself. */
 async function withinTime<T>(
@@ -110,28 +155,23 @@ async function withinTime<T>(
 	work: (signal: AbortSignal) => Promise<T>,
 ): Promise<T | undefined> {
 	const controller = new AbortController();
-	const timeUp = new TimeUp();
-	let timer: NodeJS.Timeout | undefined;
-	const limit = new Promise<never>((_resolve, reject) => {
-		timer = setTimeout(() => {
-			controller.abort(timeUp);
-			reject(timeUp);
-		}, seconds * 1000);
-	});
+	const { signal } = controller;
+	const timer = setTimeout(() => controller.abort(), seconds * 1000);
+	const timeUp = new Promise<undefined>((done) =>
+		signal.addEventListener("abort", () => done(undefined)),
+	);
 	try {
-		return await Promise.race([work(controller.signal), limit]);
+		return await Promise.race([work(signal), timeUp]);
 	} catch (error) {
-		if (error === timeUp) return undefined;
+		// Stopping can end the work with an error of its own.
+		if (signal.aborted) return undefined;
 		throw error;
 	} finally {
 		clearTimeout(timer);
 	}
 }
 
-function exceededLimit(
-	{ usage }: Extract<ProviderResult, { status: "completed" }>,
-	limits: RunRequest["limits"],
-) {
+function exceededLimit(usage: Reported, limits: ExecutionRequest["limits"]) {
 	if (usage === "unknown") return undefined;
 	for (const name of ["tokens", "requests", "aiCost"] as const) {
 		const limit = limits[name];
