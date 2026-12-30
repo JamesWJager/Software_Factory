@@ -7,6 +7,7 @@ import {
 	parseProjectConfig,
 } from "../../config/src/index.js";
 import { discoverRepository } from "../../discovery/src/index.js";
+import { ticketStates } from "../../lifecycle/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { lineDiff } from "./diff.js";
 import { digest, readProjectFile, temporarySuffix } from "./files.js";
@@ -184,22 +185,6 @@ function lockfile(
 	return `${JSON.stringify(lock, null, 2)}\n`;
 }
 
-/** Ticket states from docs/ticket-lifecycle.md, tracked as labels. */
-const labels: [string, string][] = [
-	["needs-triage", "Assess scope and eligibility"],
-	["needs-info", "Await clarification"],
-	["ready-for-agent", "Eligible for scheduling"],
-	["blocked", "Await a prerequisite"],
-	["in-progress", "A lead owns implementation or active rework"],
-	["in-review", "Check the proposed change and review it"],
-	["needs-rework", "Return findings to the lead"],
-	["needs-approval", "Await required human approval"],
-	["ready-to-merge", "All applicable gates passed for the current revision"],
-	["verifying", "Verify the merged change on the development branch"],
-	["completed", "Development verification passed"],
-	["ready-for-human", "A human must take over or resolve an escalation"],
-];
-
 function planResources(
 	config: ProjectConfig,
 	current: CurrentResources | undefined,
@@ -211,14 +196,16 @@ function planResources(
 		[config.credentials.providerSecret, "Execution provider credential"],
 	];
 	return [
-		...labels.map(([name, description]): ResourceChange => {
-			const change = { kind: "label" as const, name, description };
-			if (!existing)
-				return { ...change, owner: "factory", action: "unverified" };
-			return existing.includes(name)
-				? { ...change, owner: "project", action: "unchanged" }
-				: { ...change, owner: "factory", action: "create" };
-		}),
+		...Object.entries(ticketStates).map(
+			([name, description]): ResourceChange => {
+				const change = { kind: "label" as const, name, description };
+				if (!existing)
+					return { ...change, owner: "factory", action: "unverified" };
+				return existing.includes(name)
+					? { ...change, owner: "project", action: "unchanged" }
+					: { ...change, owner: "factory", action: "create" };
+			},
+		),
 		...secrets.flatMap(([name, description]): ResourceChange[] =>
 			name
 				? [
