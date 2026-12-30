@@ -38,8 +38,12 @@ function start(
 				process.execPath,
 				[...nodeOptions, cli, ...args],
 				{ cwd, encoding: "utf8" },
-				(error, stdout, stderr) =>
-					done({ status: error ? Number(error.code) : 0, stdout, stderr }),
+				(_error, stdout, stderr) =>
+					done({
+						status: child.exitCode ?? -1,
+						stdout,
+						stderr,
+					}),
 			);
 			child.stdin?.end(input);
 		},

@@ -42,8 +42,10 @@ it("projects the whole path of a ticket without doing any of it", async () => {
 		routing: { kind: "assigned", lead: "react", complexity: "medium" },
 		reviewers: ["reviewer", "nextjs"],
 		checks: ["npm run test"],
+		uncoveredExpertise: [],
 		humanActions: ["Merge the pull request"],
 		outcome: "completed",
+		usageSimulated: false,
 	});
 	expect(states(report)).toEqual([
 		"ready-for-agent",
@@ -101,6 +103,34 @@ it("replays rework and stops when attempts run out", async () => {
 	});
 });
 
+it("applies budgets to the usage a scenario supplies", async () => {
+	const yaml = "{autonomyLevel: 3, budgets: {maxCostPerTicket: 5}}";
+	const usage = { implementation: { aiCost: 2 }, review: { aiCost: 0.5 } };
+	expect(await run({ usage }, yaml)).toMatchObject({
+		outcome: "completed",
+		usageSimulated: true,
+		// One implementation and two reviewers.
+		usage: { aiCost: 3 },
+	});
+	expect(
+		await run({ usage, reviews: ["changes-requested"] }, yaml),
+	).toMatchObject({
+		outcome: "in-review",
+		usage: { aiCost: 5 },
+		stoppedBecause: "Over budget: ticket-cost",
+		humanActions: ["Raise the budget or take over"],
+	});
+});
+
+it("reports expertise nobody else on the team can review", async () => {
+	const body = ticket().body.replace("list.tsx", "report.sql");
+	expect(await run({}, undefined, { body })).toMatchObject({
+		routing: { lead: "database" },
+		reviewers: ["reviewer"],
+		uncoveredExpertise: ["database"],
+	});
+});
+
 it("does not count an outage as an attempt", async () => {
 	const report = await run({
 		runs: ["infrastructure-failure", "infrastructure-failure"],
@@ -120,11 +150,22 @@ it("projects a failed verification", async () => {
 });
 
 it.each([
-	["nobody authorized", {}, { authorizedBy: undefined }, "needs-triage"],
-	["is blocked", {}, { blockedBy: [3] }, "blocked"],
-	["is unclear", {}, { body: "Make it nicer" }, "needs-info"],
-])("stops at a ticket that %s", async (_case, scenario, over, outcome) => {
-	const report = await run(scenario, undefined, over as Partial<TicketInput>);
+	[
+		"nobody authorized",
+		{ authorizedBy: undefined },
+		"needs-triage",
+		["Authorize the work"],
+	],
+	["is blocked", { blockedBy: [3] }, "blocked", ["Complete #3"]],
+	[
+		"is unclear",
+		{ body: "Make it nicer" },
+		"needs-info",
+		[expect.stringMatching(/^Get an answer from reporter: What should/)],
+	],
+])("stops at a ticket that %s", async (_case, over, outcome, actions) => {
+	const report = await run({}, undefined, over as Partial<TicketInput>);
+	expect(report.humanActions).toEqual(actions);
 	expect(report.outcome).toBe(outcome);
 	expect(report.stoppedBecause).toBeTruthy();
 	expect(states(report)).not.toContain("in-progress");
@@ -134,11 +175,12 @@ it("says when the autonomy level leaves the work to people", async () => {
 	expect(await run({}, "autonomyLevel: 1")).toMatchObject({
 		outcome: "ready-for-agent",
 		stoppedBecause: "Autonomy level 1 does not implement tickets",
+		humanActions: ["Implement the ticket"],
 	});
-	expect((await run({}, "autonomyLevel: 2")).humanActions).toEqual([
-		"Review the pull request",
-		"Merge the pull request",
-	]);
+	expect(await run({}, "autonomyLevel: 2")).toMatchObject({
+		reviewers: [],
+		humanActions: ["Review the pull request", "Merge the pull request"],
+	});
 });
 
 it("uses a supplied assessment and still applies the rules to it", async () => {
@@ -178,32 +220,33 @@ it("uses a supplied assessment and still applies the rules to it", async () => {
 
 it("asks a live provider only with authorization for this very ticket", async () => {
 	let calls = 0;
-	const live = (authorization?: { ticket: number; authorizedBy: string }) =>
-		run(
-			{},
-			undefined,
-			{},
-			{
-				assessment: {
-					kind: "live",
-					...(authorization && { authorization }),
-					assess: async () => {
-						calls++;
-						return undefined;
-					},
+	const live = (
+		authorization?: { ticket: number },
+		over: Partial<TicketInput> = {},
+	) =>
+		run({}, undefined, over, {
+			assessment: {
+				kind: "live",
+				...(authorization && { authorization }),
+				assess: async () => {
+					calls++;
+					return undefined;
 				},
 			},
-		);
+		});
 	const refusal = "A live assessment of ticket 7 needs explicit authorization";
 	await expect(live()).rejects.toThrow(refusal);
-	await expect(live({ ticket: 8, authorizedBy: "owner" })).rejects.toThrow(
-		refusal,
-	);
-	await expect(live({ ticket: 7, authorizedBy: " " })).rejects.toThrow(refusal);
+	await expect(live({ ticket: 8 })).rejects.toThrow(refusal);
+	for (const over of [
+		{ authorizedBy: undefined },
+		{ blockedBy: [3] },
+		{ body: "Unclear" },
+	])
+		await live({ ticket: 7 }, over as Partial<TicketInput>);
 	expect(calls).toBe(0);
-	await expect(
-		live({ ticket: 7, authorizedBy: "owner" }),
-	).resolves.toMatchObject({ assessment: "rules" });
+	await expect(live({ ticket: 7 })).resolves.toMatchObject({
+		assessment: "rules",
+	});
 	expect(calls).toBe(1);
 });
 

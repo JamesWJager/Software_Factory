@@ -1,12 +1,13 @@
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
+import { parseInput } from "../../contracts/src/index.js";
 import type { Role } from "../../policy/src/index.js";
 
 const count = z.number().int().nonnegative();
 const cost = z.number().nonnegative();
 const identifier = z.string().trim().min(1);
 
-const usageSchema = z.strictObject({
+export const usageSchema = z.strictObject({
 	tokens: count,
 	requests: count,
 	aiCost: cost,
@@ -116,15 +117,8 @@ const used = (run: LedgerRun, meter: Meter) => {
 const reserved = (run: LedgerRun, meter: Meter) =>
 	run.settled ? 0 : (run.limits[meter] ?? 0);
 
-function parse<T>(schema: z.ZodType<T>, input: unknown, name: string): T {
-	const result = schema.safeParse(input);
-	if (result.success) return result.data;
-	const fields = result.error.issues.map((i) => i.path.join(".") || "root");
-	throw Error(`Invalid ${name}: ${[...new Set(fields)].join(", ")}`);
-}
-
 export function ticketUsage(input: Ledger, ticket: number) {
-	const { runs } = parse(ledgerSchema, input, "ledger");
+	const { runs } = parseInput(ledgerSchema, input, "ledger");
 	return usageOf(runs.filter((run) => run.ticket === ticket));
 }
 
@@ -178,8 +172,8 @@ export function admitRun(
 	stored: Ledger,
 	input: RunRequest,
 ): Admission {
-	const ledger = parse(ledgerSchema, stored, "ledger");
-	const { atMost = {}, ...request } = parse(
+	const ledger = parseInput(ledgerSchema, stored, "ledger");
+	const { atMost = {}, ...request } = parseInput(
 		requestSchema,
 		input,
 		"run request",
@@ -261,8 +255,8 @@ const replaceRun = (ledger: Ledger, next: LedgerRun): Ledger => ({
 
 /** Records what a run used. Delivering the same result again changes nothing. */
 export function settleRun(stored: Ledger, input: Settlement): Ledger {
-	const ledger = parse(ledgerSchema, stored, "ledger");
-	const { runId, ...settled } = parse(
+	const ledger = parseInput(ledgerSchema, stored, "ledger");
+	const { runId, ...settled } = parseInput(
 		settlementSchema,
 		input,
 		"run settlement",
@@ -279,7 +273,7 @@ export function settleRun(stored: Ledger, input: Settlement): Ledger {
 
 /** Counts a completed implementation as unsuccessful once review rejects it. */
 export function rejectAttempt(stored: Ledger, runId: string): Ledger {
-	const ledger = parse(ledgerSchema, stored, "ledger");
+	const ledger = parseInput(ledgerSchema, stored, "ledger");
 	const run = ledger.runs.find((r) => r.runId === runId);
 	if (
 		run?.role !== "implementer" ||

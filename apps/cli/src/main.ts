@@ -299,6 +299,8 @@ const commands: Record<
 			if (ticketPath === undefined) throw Error("Name a ticket file");
 			if (values.live && values.assessment !== undefined)
 				throw Error("Use either --live or --assessment, not both");
+			if (values.authorize !== undefined && !values.live)
+				throw Error("--authorize only applies to --live");
 			const ticket = readJson(ticketPath);
 			const config = loadProjectConfig(join(root, configPath));
 			print(
@@ -319,10 +321,7 @@ const commands: Record<
 					...(values.live && {
 						assessment: {
 							kind: "live",
-							authorization: {
-								ticket: Number(values.authorize),
-								authorizedBy: "the person running this command",
-							},
+							authorization: { ticket: Number(values.authorize) },
 							assess: () => {
 								throw Error(
 									"This version has no provider for live assessments",

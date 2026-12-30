@@ -5,10 +5,13 @@ import {
 	type Ledger,
 	type RunLimits,
 	rejectAttempt,
+	type Settlement,
 	settleRun,
 	ticketUsage,
+	usageSchema,
 } from "../../budget/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
+import { parseInput } from "../../contracts/src/index.js";
 import {
 	newTicket,
 	type PlannedOperation,
@@ -16,11 +19,13 @@ import {
 	type TicketState,
 	transition,
 } from "../../lifecycle/src/index.js";
+import { authorize } from "../../policy/src/index.js";
 import type { resolveProjectTeam } from "../../registry/src/index.js";
 import {
+	coverReview,
 	type Routing,
-	recommendationSchema,
 	routeTicket,
+	triageTicket,
 } from "../../routing/src/index.js";
 
 const text = z.string().trim().min(1);
@@ -44,15 +49,22 @@ export const scenarioSchema = z.strictObject({
 		.default([]),
 	reviews: z.array(z.enum(["approved", "changes-requested"])).default([]),
 	verification: z.enum(["passed", "failed"]).default("passed"),
+	/** What each run uses. Leave this out to follow the path without costs. */
+	usage: z
+		.strictObject({
+			implementation: usageSchema.partial().default({}),
+			review: usageSchema.partial().default({}),
+		})
+		.optional(),
 });
-export type Scenario = z.infer<typeof scenarioSchema>;
+export type Scenario = z.input<typeof scenarioSchema>;
 
 type Assessment =
 	| { kind: "supplied"; value: unknown }
 	| {
 			kind: "live";
-			/** Must name this ticket and the person who agreed to the call. */
-			authorization?: { ticket: number; authorizedBy: string };
+			/** Must name this ticket: agreeing to one call agrees to no other. */
+			authorization?: { ticket: number };
 			assess: (ticket: TicketInput) => Promise<unknown>;
 	  };
 
@@ -71,7 +83,10 @@ export type SimulationReport = {
 	/** Where the size estimate came from. */
 	assessment: "rules" | "supplied" | "live";
 	routing: Routing;
+	/** Empty when the autonomy level leaves reviews to people. */
 	reviewers: string[];
+	/** Expertise a review needs that no other agent on the team has. */
+	uncoveredExpertise: string[];
 	checks: string[];
 	/** What the first run could use. An absent limit means none is configured. */
 	runLimits?: RunLimits;
@@ -84,53 +99,25 @@ export type SimulationReport = {
 	humanActions: string[];
 	outcome: TicketState;
 	stoppedBecause?: string;
+	/** Whether the scenario said what runs use. Otherwise costs mean nothing. */
+	usageSimulated: boolean;
 	usage: ReturnType<typeof ticketUsage>;
 };
 
-function parse<T>(schema: z.ZodType<T>, input: unknown, name: string): T {
-	const result = schema.safeParse(input);
-	if (result.success) return result.data;
-	const fields = result.error.issues.map((i) => i.path.join(".") || "root");
-	throw Error(`Invalid ${name}: ${[...new Set(fields)].join(", ")}`);
-}
-
-async function recommendationFor(
-	ticket: TicketInput,
-	assessment: Assessment | undefined,
-) {
-	if (assessment?.kind !== "live") return assessment?.value;
-	const { authorization, assess } = assessment;
-	if (
-		authorization?.ticket !== ticket.number ||
-		!authorization.authorizedBy.trim()
-	)
-		throw Error(
-			`A live assessment of ticket ${ticket.number} needs explicit authorization`,
-		);
-	return assess(ticket);
-}
-
-/** Who would review, as far as the ticket alone can tell. */
-function projectReviewers(
+/** Specialists cover medium work. Critical risk always gets a security review. */
+function neededExpertise(
 	team: SimulationInput["team"],
 	routing: Extract<Routing, { kind: "assigned" }>,
+	workers: string[],
 ) {
-	const workers = [routing.lead, ...routing.collaborators];
 	const expertise = team.agents
 		.filter((agent) => workers.includes(agent.id) && agent.id !== "general")
 		.flatMap((agent) => agent.capabilities);
-	// Nobody reviews their own work.
-	const reviewers = team.agents.filter(
-		(agent) => agent.tasks.includes("review") && !workers.includes(agent.id),
-	);
-	const needed = [
+	return [
 		"reviewer",
 		...(routing.risk === "critical" ? ["security"] : []),
 		...(routing.complexity === "medium" ? expertise : []),
 	];
-	const covering = (capability: string) =>
-		reviewers.find((agent) => agent.capabilities.includes(capability));
-	return [...new Set(needed.flatMap((c) => covering(c)?.id ?? []))];
 }
 
 /** Stand-in for a commit: the same step always gets the same one. */
@@ -146,11 +133,38 @@ export async function simulate(
 	input: SimulationInput,
 ): Promise<SimulationReport> {
 	const { config, team, checks, assessment } = input;
-	const ticket = parse(ticketInputSchema, input.ticket, "ticket");
-	const scenario = parse(scenarioSchema, input.scenario ?? {}, "scenario");
-	const recommendation = await recommendationFor(ticket, assessment);
-	const usable = recommendationSchema.safeParse(recommendation);
+	const ticket = parseInput(ticketInputSchema, input.ticket, "ticket");
+	const scenario = parseInput(scenarioSchema, input.scenario ?? {}, "scenario");
+	if (assessment?.kind === "live") {
+		if (assessment.authorization?.ticket !== ticket.number)
+			throw Error(
+				`A live assessment of ticket ${ticket.number} needs explicit authorization`,
+			);
+	}
+	const byRules = routeTicket(config, team.agents, ticket);
+	const triage = triageTicket(ticket, byRules);
+	// Spend nothing on a ticket that cannot go ahead whatever the answer is.
+	const isWaiting =
+		triage.kind === "unauthorized" ||
+		(triage.event.type === "triaged" && triage.event.outcome !== "ready");
+	const recommendation =
+		assessment?.kind === "live"
+			? isWaiting
+				? undefined
+				: await assessment.assess(ticket)
+			: assessment?.value;
 	const routing = routeTicket(config, team.agents, ticket, recommendation);
+	const workers =
+		routing.kind === "assigned" ? [routing.lead, ...routing.collaborators] : [];
+	const canReview = authorize(config, "reviewer", "recommend-approval").allowed;
+	const { reviewers, uncovered } =
+		routing.kind === "assigned" && canReview
+			? coverReview(
+					team.agents,
+					workers,
+					neededExpertise(team, routing, workers),
+				)
+			: { reviewers: [], uncovered: [] };
 
 	let record = newTicket(ticket.number);
 	let ledger: Ledger = emptyLedger;
@@ -164,12 +178,20 @@ export async function simulate(
 			? Omit<E, "id">
 			: never
 		: never;
-	/** Applies an event with the real lifecycle. Returns why it cannot go on. */
-	function send(body: Body): string | undefined {
+	type Next = { kind: "continue" } | { kind: "stop"; because?: string };
+	const stop = (because: string, action?: string): Next => {
+		if (action) humanActions.push(action);
+		return { kind: "stop", because };
+	};
+	/** Applies an event with the real lifecycle. */
+	function send(body: Body): Next {
 		const event = { id: `event-${++step}`, ...body } as TicketEvent;
 		const result = transition(config, record, event);
 		if (result.kind === "rejected" && result.reason === "not-permitted")
-			return `Autonomy level ${config.autonomyLevel} does not implement tickets`;
+			return stop(
+				`Autonomy level ${config.autonomyLevel} does not implement tickets`,
+				"Implement the ticket",
+			);
 		if (result.kind !== "applied")
 			throw Error(`Simulation cannot apply ${event.type}: ${result.kind}`);
 		const { plan } = result;
@@ -179,78 +201,95 @@ export async function simulate(
 		for (const operation of plan)
 			if (operation.type === "request-approval")
 				humanActions.push("Approve the change");
+			else if (operation.type === "ask-reporter")
+				humanActions.push(
+					`Get an answer from ${ticket.author}: ${operation.question}`,
+				);
 			else if (operation.type === "notify-owner")
 				humanActions.push(
 					operation.reason === "review-needed"
 						? "Review the pull request"
-						: `Take over: ${operation.reason === "escalated" ? operation.detail : operation.reason}`,
+						: operation.reason === "escalated"
+							? `Take over: ${operation.detail}`
+							: `Take over: ${operation.reason}`,
 				);
-		return undefined;
+		return { kind: "continue" };
 	}
 
-	const attemptsLeft = () =>
-		ticketUsage(ledger, ticket.number).attempts < config.budgets.maxAttempts;
-
-	function triage(): string | undefined {
-		if (ticket.blockedBy?.length) {
-			send({ type: "triaged", outcome: "blocked", by: ticket.blockedBy });
-			return `Waiting for ${ticket.blockedBy.map((n) => `#${n}`).join(", ")}`;
-		}
-		if (routing.kind === "unclear") {
-			const { question } = routing;
-			send({ type: "triaged", outcome: "unclear", question });
-			return `Waiting for an answer from ${routing.returnTo}`;
-		}
-		if (routing.kind === "decompose") {
-			send({ type: "escalated", reason: "split the ticket" });
-			return "The work is too large for one ticket";
-		}
-		if (routing.kind === "human") {
-			send({ type: "escalated", reason: "no fitting agent" });
-			return routing.reason;
-		}
-		const { authorizedBy } = ticket;
-		if (authorizedBy === undefined)
-			return "Nobody with authority has approved this work";
-		return send({ type: "triaged", outcome: "ready", authorizedBy });
-	}
-
-	function implement(): string | undefined {
-		const runId = `run-${step}`;
-		const request = { runId, ticket: ticket.number, at } as const;
-		const admission = admitRun(config, ledger, {
-			...request,
-			role: "implementer",
-		});
-		if (!admission.admitted)
-			return `Over budget: ${admission.reasons.join(", ")}`;
-		const stopped = send({ type: "claimed", runId });
-		if (stopped) return stopped;
-		ledger = admission.ledger;
+	/** Runs a fake provider under the real budget rules. */
+	function spend(
+		role: "implementer" | "reviewer",
+		runId: string,
+		outcome: Settlement["outcome"],
+	): string[] {
+		const request = { runId, ticket: ticket.number, role, at };
+		const admission = admitRun(config, ledger, request);
+		if (!admission.admitted) return admission.reasons;
 		runLimits ??= admission.limits;
-		const outcome = scenario.runs.shift() ?? "succeeded";
+		const used =
+			scenario.usage?.[role === "implementer" ? "implementation" : "review"];
 		const usage = {
 			tokens: 0,
 			requests: 0,
 			aiCost: 0,
 			infrastructureCost: 0,
 			generatedTickets: 0,
+			...used,
 		};
-		ledger = settleRun(ledger, { runId, outcome, usage });
+		ledger = settleRun(admission.ledger, { runId, outcome, usage });
+		return [];
+	}
+	const overBudget = (reasons: string[]) =>
+		stop(`Over budget: ${reasons.join(", ")}`, "Raise the budget or take over");
+
+	const attemptsLeft = () =>
+		ticketUsage(ledger, ticket.number).attempts < config.budgets.maxAttempts;
+
+	function triageAgain(): Next {
+		const decision = triageTicket(ticket, routing);
+		if (decision.kind === "unauthorized")
+			return stop(
+				"Nobody with authority has approved this work",
+				"Authorize the work",
+			);
+		const { event, reason } = decision;
+		const sent = send(event);
+		if (event.type === "triaged" && event.outcome === "blocked")
+			humanActions.push(
+				...event.by.map((prerequisite) => `Complete #${prerequisite}`),
+			);
+		return reason ? { kind: "stop", because: reason } : sent;
+	}
+
+	let implementation = "";
+	function implement(): Next {
+		const runId = `run-${step}`;
+		const claimed = send({ type: "claimed", runId });
+		if (claimed.kind === "stop") return claimed;
+		const outcome = scenario.runs.shift() ?? "succeeded";
+		const denied = spend("implementer", runId, outcome);
+		if (denied.length) {
+			send({ type: "released", runId });
+			return overBudget(denied);
+		}
 		if (outcome === "infrastructure-failure")
 			return send({ type: "released", runId });
 		if (outcome === "rejected")
 			return send({ type: "failed", runId, attemptsLeft: attemptsLeft() });
+		implementation = runId;
 		const head = fakeCommit(step + 1);
 		const previous = record.head === undefined ? {} : { previous: record.head };
 		return send({ type: "published", runId, pullRequest, head, ...previous });
 	}
 
-	function review(head: string): string | undefined {
+	function review(head: string): Next {
+		for (const reviewer of reviewers) {
+			const denied = spend("reviewer", `${reviewer}-${step}`, "succeeded");
+			if (denied.length) return overBudget(denied);
+		}
 		const verdict = scenario.reviews.shift() ?? "approved";
-		const last = ledger.runs.at(-1);
-		if (verdict === "changes-requested" && last)
-			ledger = rejectAttempt(ledger, last.runId);
+		if (verdict === "changes-requested")
+			ledger = rejectAttempt(ledger, implementation);
 		return send({
 			type: "reviewed",
 			head,
@@ -261,57 +300,49 @@ export async function simulate(
 		});
 	}
 
-	/** Plays the part of whoever acts next, or says why nobody will. */
-	function advance(): string | undefined {
-		const { head, mergeCommit } = record;
-		switch (record.state) {
-			case "needs-triage":
-				return triage();
-			case "ready-for-agent":
-			case "needs-rework":
-				return implement();
-			case "in-review":
-				return head === undefined ? "Nothing to review" : review(head);
-			case "needs-approval":
-				return head === undefined
-					? "Nothing to approve"
-					: send({ type: "approved", head, approvedBy: "a human" });
-			case "ready-to-merge":
-				if (head === undefined) return "Nothing to merge";
-				humanActions.push("Merge the pull request");
-				return send({
-					type: "merged",
-					pullRequest,
-					head,
-					mergeCommit: fakeCommit(step + 1),
-				});
-			case "verifying":
-				return mergeCommit === undefined
-					? "Nothing to verify"
-					: send({
-							type: "verified",
-							mergeCommit,
-							passed: scenario.verification === "passed",
-						});
-			default:
-				return "";
+	/** Plays the part of whoever acts next. */
+	function advance(): Next {
+		const { state, head, mergeCommit } = record;
+		if (state === "needs-triage") return triageAgain();
+		if (state === "ready-for-agent" || state === "needs-rework")
+			return implement();
+		if (state === "verifying" && mergeCommit !== undefined)
+			return send({
+				type: "verified",
+				mergeCommit,
+				passed: scenario.verification === "passed",
+			});
+		if (head === undefined) return { kind: "stop" };
+		if (state === "in-review") return review(head);
+		if (state === "needs-approval")
+			return send({ type: "approved", head, approvedBy: "a human" });
+		if (state === "ready-to-merge") {
+			humanActions.push("Merge the pull request");
+			return send({
+				type: "merged",
+				pullRequest,
+				head,
+				mergeCommit: fakeCommit(step + 1),
+			});
 		}
+		return { kind: "stop" };
 	}
-	let stoppedBecause: string | undefined;
-	while (stoppedBecause === undefined) stoppedBecause = advance();
+	let next: Next = { kind: "continue" };
+	while (next.kind === "continue") next = advance();
 
 	return {
 		ticket: ticket.number,
-		assessment: usable.success ? (assessment?.kind ?? "rules") : "rules",
+		assessment: (routing.assessed && assessment?.kind) || "rules",
 		routing,
-		reviewers:
-			routing.kind === "assigned" ? projectReviewers(team, routing) : [],
+		reviewers,
+		uncoveredExpertise: uncovered,
 		checks,
 		...(runLimits && { runLimits }),
 		transitions,
 		humanActions,
 		outcome: record.state,
-		...(stoppedBecause && { stoppedBecause }),
+		...(next.because && { stoppedBecause: next.because }),
+		usageSimulated: scenario.usage !== undefined,
 		usage: ticketUsage(ledger, ticket.number),
 	};
 }
