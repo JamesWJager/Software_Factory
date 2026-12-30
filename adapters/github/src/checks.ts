@@ -1,12 +1,13 @@
 import { z } from "zod";
 import type { GitHubClient } from "./client.js";
+import { sha } from "./git.js";
 import { inert } from "./text.js";
 
-const conclusions = ["success", "failure", "action_required"] as const;
 const runSchema = z.object({
 	id: z.number(),
 	external_id: z.string().nullish(),
 	conclusion: z.string().nullable(),
+	completed_at: z.string().nullable(),
 	app: z.object({ id: z.number() }).nullable(),
 });
 
@@ -17,7 +18,9 @@ export type FactoryCheck = {
 	name: string;
 	/** Identifies the evidence, so that publishing it again adds nothing. */
 	evidence: string;
-	conclusion: (typeof conclusions)[number];
+	/** When it was decided. An older decision never replaces a newer one. */
+	decidedAt: string;
+	conclusion: "success" | "failure" | "action_required";
 	title: string;
 	summary: string;
 };
@@ -36,7 +39,7 @@ export function checkPublisher(
 	return {
 		async publish(check: FactoryCheck) {
 			const { head, evidence, conclusion } = check;
-			if (!/^[a-f0-9]{40}$/.test(head))
+			if (!sha.safeParse(head).success)
 				throw Error("A check needs the exact commit it is about");
 			const name = checkName(check.name);
 			const existing = await client.list(
@@ -44,14 +47,17 @@ export function checkPublisher(
 				runSchema,
 				"check_runs",
 			);
-			const same = existing.find(
-				(run) => run.app?.id === appId && run.external_id === evidence,
-			);
+			const own = existing.filter((run) => run.app?.id === appId);
+			const same = own.find((run) => run.external_id === evidence);
 			if (same) {
 				if (same.conclusion !== conclusion)
 					throw Error(`${evidence} already concluded ${same.conclusion}`);
 				return;
 			}
+			const decidedAt = new Date(check.decidedAt);
+			// GitHub goes by the check that was created last.
+			if (own.some((run) => new Date(run.completed_at ?? 0) > decidedAt))
+				return;
 			await client.send(
 				"POST",
 				"/check-runs",
@@ -61,6 +67,7 @@ export function checkPublisher(
 					external_id: evidence,
 					status: "completed",
 					conclusion,
+					completed_at: decidedAt.toISOString(),
 					output: {
 						title: inert(check.title).slice(0, 200),
 						summary: inert(check.summary).slice(0, 60_000),

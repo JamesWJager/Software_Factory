@@ -75,9 +75,9 @@ Trusted code publishes a change that was validated elsewhere. Each ticket has on
 - The published tree must be exactly the one that was validated.
 - The branch moves only from the commit the run started from. If somebody pushed meanwhile, publishing stops.
 - The commit names its run. A repeated attempt finds it and adds only what is missing, such as the pull request.
-- The pull request refers to its ticket without closing it, because a ticket closes after verification. Closing keywords, mentions and factory trailers in an agent's words have no effect.
+- The pull request refers to its ticket without closing it, because a ticket closes after verification. References, mentions and factory trailers in an agent's words are broken, so that they have no effect.
 
-Decisions appear as checks named `Factory / …` on one exact commit. A new commit has none. The same evidence is published once and cannot change its conclusion. Other Apps can create checks with the same name, so a branch rule must require them from the review App.
+Decisions appear as checks named `Factory / …` on one exact commit. A new commit has none. The same evidence is published once and cannot change its conclusion, and a late retry never replaces a newer decision. Other Apps can create checks with the same name, so a branch rule must require them from the review App.
 
 ## Scope and scheduling
 

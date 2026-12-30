@@ -602,7 +602,7 @@ export function ticketOrchestrator(options: {
 				continue;
 			}
 			// It may have published its work and stopped before saying so.
-			const published = await pulls.publishedBy(
+			const published = await pulls.completePublication(
 				known(state, ticket).record,
 				runId,
 			);

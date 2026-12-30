@@ -18,6 +18,7 @@ function setup() {
 		head,
 		name: "review",
 		evidence: "review-1",
+		decidedAt: "2027-03-10T12:00:00Z",
 		conclusion: "success",
 		title: "Approved",
 		summary: "No findings",
@@ -64,6 +65,7 @@ it("keeps earlier evidence and shows the newer result", async () => {
 	await checks.publish({
 		...check,
 		evidence: "review-2",
+		decidedAt: "2027-03-10T13:00:00Z",
 		conclusion: "failure",
 	});
 	expect(github.checkRuns.map((run) => run.conclusion)).toEqual([
@@ -89,4 +91,18 @@ it("refuses to change what a piece of evidence concluded", async () => {
 	await expect(
 		checks.publish({ ...check, conclusion: "failure" }),
 	).rejects.toThrow("review-1 already concluded success");
+});
+
+it("does not let a late retry hide a newer decision", async () => {
+	const { github, checks, check } = setup();
+	github.breakNext("POST", "/check-runs");
+	await expect(checks.publish(check)).rejects.toThrow();
+	await checks.publish({
+		...check,
+		evidence: "review-2",
+		decidedAt: "2027-03-10T13:00:00Z",
+		conclusion: "failure",
+	});
+	await checks.publish(check);
+	expect(github.checkRuns.map((run) => run.conclusion)).toEqual(["failure"]);
 });

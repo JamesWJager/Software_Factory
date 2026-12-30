@@ -28,7 +28,7 @@ type Pull = {
 	state: "open" | "closed";
 	merged: boolean;
 	merge_commit_sha: string | null;
-	head: { ref: string };
+	head: { ref: string; sha: string | undefined };
 	base: { ref: string };
 	user: User;
 };
@@ -39,6 +39,7 @@ type CheckRun = {
 	external_id: string;
 	status: string;
 	conclusion: string | null;
+	completed_at: string;
 	output: object;
 	app: { id: number };
 };
@@ -333,7 +334,8 @@ export class FakeGitHub {
 		return sha;
 	}
 	addCommit(tree: string, parents: string[], message: string) {
-		const text = `tree ${tree}\n${parents.map((p) => `parent ${p}\n`).join("")}\n${message}`;
+		// Real commits carry their time, so two of them are never the same.
+		const text = `time ${this.id()}\ntree ${tree}\n${parents.map((p) => `parent ${p}\n`).join("")}\n${message}`;
 		const sha = gitObject("commit", Buffer.from(text));
 		const commit = { sha, tree, parents, message };
 		this.commits.set(sha, commit);
@@ -449,14 +451,12 @@ export class FakeGitHub {
 	}
 	#routePulls() {
 		const invalid = (message: string) => ({ status: 422, body: { message } });
-		const describe = (pull: Pull) => ({
-			...pull,
-			head: {
-				...pull.head,
-				sha: this.branch(pull.head.ref),
-				repo: { full_name: this.repository },
-			},
-		});
+		// The last commit stays known after somebody deletes the branch.
+		const describe = (pull: Pull) => {
+			if (pull.state === "open")
+				pull.head.sha = this.branch(pull.head.ref) ?? pull.head.sha;
+			return pull;
+		};
 		// Lists leave out whether a pull request was merged.
 		const inList = (pull: Pull) => {
 			const { merged, ...rest } = describe(pull);
@@ -496,7 +496,7 @@ export class FakeGitHub {
 				state: "open",
 				merged: false,
 				merge_commit_sha: null,
-				head: { ref: head },
+				head: { ref: head, sha: this.branch(head) },
 				base: { ref: base },
 				user: app,
 			};
@@ -532,14 +532,6 @@ export class FakeGitHub {
 			const created = { ...run, id: this.id(), app: { id: 22 } };
 			this.checkRuns.push(created);
 			return { status: 201, body: created };
-		});
-		this.route("PATCH", "/check-runs/:id", ([id], { body }) => {
-			const run = this.checkRuns.find((r) => r.id === Number(id));
-			if (!run) return notFound;
-			if (run.app.id !== 22)
-				return { status: 403, body: { message: "Invalid app_id" } };
-			Object.assign(run, body);
-			return { body: run };
 		});
 	}
 }

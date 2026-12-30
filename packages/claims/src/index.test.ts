@@ -44,7 +44,7 @@ function setup(settings = "autonomyLevel: 3") {
 					if (!pull) throw Error(`No pull request ${number}`);
 					return pull;
 				},
-				publishedBy: async (_, runId) => published.get(runId),
+				completePublication: async (_, runId) => published.get(runId),
 			},
 			schedule: async (ticket, work) => void scheduled.push([ticket, work]),
 			now: () => clock.now,

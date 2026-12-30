@@ -3,12 +3,10 @@ import type { PullRequests } from "../../../packages/claims/src/index.js";
 import type { Change } from "../../../packages/contracts/src/index.js";
 import type { TicketRecord } from "../../../packages/lifecycle/src/index.js";
 import type { GitHubClient } from "./client.js";
+import { createdSchema, moveRef, readRef, sha } from "./git.js";
 import { GitHubError } from "./http.js";
 import { inert } from "./text.js";
 
-const sha = z.string().regex(/^[a-f0-9]{40}$/);
-const createdSchema = z.object({ sha });
-const refSchema = z.object({ object: z.object({ sha }) });
 const commitSchema = z.object({
 	sha,
 	message: z.string(),
@@ -27,6 +25,7 @@ const listedSchema = z.object({
 	number: z.number(),
 	state: z.enum(["open", "closed"]),
 	merged_at: z.string().nullable(),
+	head: z.object({ sha }),
 	base: z.object({ ref: z.string() }),
 	user: z.object({ login: z.string() }).nullable(),
 });
@@ -45,6 +44,14 @@ const runOf = ({ message }: Commit) => {
 	return last.startsWith(trailer) ? last.slice(trailer.length) : undefined;
 };
 
+export type Publication = {
+	record: Subject & Pick<TicketRecord, "head">;
+	runId: string;
+	change: Change;
+	title: string;
+	description: string;
+};
+
 /**
  * Publishes changes as pull requests. Everything a repeated attempt needs to
  * know is on GitHub: the commit names its run, and the branch names its ticket.
@@ -55,15 +62,6 @@ export function pullRequests(
 	{ self, baseBranch }: { self: string; baseBranch: string },
 ) {
 	const owner = client.repository.split("/")[0];
-	const tip = (branch: string) =>
-		client.get(`/git/ref/heads/${branch}`, refSchema).then(
-			({ object }) => object.sha,
-			(error) => {
-				if (error instanceof GitHubError && error.kind === "not-found")
-					return undefined;
-				throw error;
-			},
-		);
 	const commit = (id: string) => client.get(`/git/commits/${id}`, commitSchema);
 
 	async function find(branch: string) {
@@ -72,13 +70,24 @@ export function pullRequests(
 			`/pulls?head=${head}&state=all`,
 			listedSchema,
 		);
-		const [pull] = found.sort((a, b) => b.number - a.number);
-		if (!pull) return undefined;
-		if (pull.user?.login !== self || pull.base.ref !== baseBranch)
-			throw Error(
-				`#${pull.number} was opened by someone else or for another branch`,
-			);
-		return pull;
+		// Somebody can open another one from the same branch.
+		const own = found.filter(
+			(pull) => pull.user?.login === self && pull.base.ref === baseBranch,
+		);
+		return own.sort((a, b) => b.number - a.number)[0];
+	}
+	type Listed = Awaited<ReturnType<typeof find>>;
+
+	/** The commit a run made, looking below what others added since. */
+	async function publishedCommit(branch: string, pull: Listed, runId: string) {
+		// The pull request remembers its last commit when the branch is gone.
+		let id = (await readRef(client, `heads/${branch}`)) ?? pull?.head.sha;
+		for (let depth = 0; id !== undefined && depth < 20; depth++) {
+			const found = await commit(id);
+			if (runOf(found) === runId) return found;
+			id = found.parents[0]?.sha;
+		}
+		return undefined;
 	}
 
 	/** The words of the pull request come from its commit, so any run can add it. */
@@ -143,75 +152,47 @@ export function pullRequests(
 		);
 	}
 
-	/** Moves the branch only from the commit it is expected to be at. */
-	async function push(
+	/** Adds the change to the branch, or finds that another attempt just did. */
+	async function add(
+		{ record, runId, change, ...words }: Publication,
 		branch: string,
-		previous: string | undefined,
-		next: string,
+		pull: Listed,
 	) {
-		try {
-			if (previous === undefined)
-				await client.send(
-					"POST",
-					"/git/refs",
-					{ ref: `refs/heads/${branch}`, sha: next },
-					z.unknown(),
-				);
-			else
-				await client.send(
-					"PATCH",
-					`/git/refs/heads/${branch}`,
-					{ sha: next, force: false },
-					z.unknown(),
-				);
-		} catch (error) {
-			if (!(error instanceof GitHubError) || (await tip(branch)) !== next)
-				throw error;
-		}
+		if (pull?.merged_at) throw Error(`#${pull.number} was already merged`);
+		if (record.head !== undefined && change.base !== record.head)
+			throw Error(`The change does not start from ${record.head}`);
+		if (!change.files.length) throw Error("The change is empty");
+		const title = inert(words.title).replace(/\s+/g, " ").trim();
+		if (!title) throw Error("The change has no title");
+		const text = inert(words.description).trim().slice(0, 50_000);
+		const next = await createCommit(
+			change,
+			[
+				title.slice(0, 200),
+				...(text ? [text] : []),
+				`Refs #${record.ticket}\n${trailer}${runId}`,
+			].join("\n\n"),
+		);
+		// Only from the commit the run started from: others may have pushed.
+		if (await moveRef(client, `heads/${branch}`, record.head, next.sha))
+			return next;
+		const other = await publishedCommit(branch, pull, runId);
+		if (!other) throw Error(`${branch} has commits this run did not see`);
+		return other;
 	}
 
 	return {
-		async publish(input: {
-			record: Subject & Pick<TicketRecord, "head">;
-			runId: string;
-			change: Change;
-			title: string;
-			description: string;
-		}): Promise<{ pullRequest: number; head: string }> {
+		async publish(
+			input: Publication,
+		): Promise<{ pullRequest: number; head: string }> {
 			const { record, runId, change } = input;
 			const branch = branchOf(record);
-			if (record.head !== undefined && change.base !== record.head)
-				throw Error(`The change does not start from ${record.head}`);
-			if (!change.files.length) throw Error("The change is empty");
 			const pull = await find(branch);
-			if (pull?.merged_at) throw Error(`#${pull.number} was already merged`);
-
-			const current = await tip(branch);
-			const latest = current ? await commit(current) : undefined;
-			let head: Commit;
-			if (
-				latest &&
-				runOf(latest) === runId &&
-				latest.tree.sha === change.tree &&
-				latest.parents[0]?.sha === change.base
-			)
-				head = latest;
-			else {
-				if (current !== record.head)
-					throw Error(`${branch} has commits this run did not see`);
-				const title = inert(input.title).replace(/\s+/g, " ").trim();
-				if (!title) throw Error("The change has no title");
-				const text = inert(input.description).trim().slice(0, 50_000);
-				head = await createCommit(
-					change,
-					[
-						title.slice(0, 200),
-						...(text ? [text] : []),
-						`Refs #${record.ticket}\n${trailer}${runId}`,
-					].join("\n\n"),
-				);
-				await push(branch, current, head.sha);
-			}
+			const earlier = await publishedCommit(branch, pull, runId);
+			const head = earlier ?? (await add(input, branch, pull));
+			if (head.tree.sha !== change.tree || head.parents[0]?.sha !== change.base)
+				throw Error(`${runId} already published another change`);
+			if (pull?.merged_at) return { pullRequest: pull.number, head: head.sha };
 			if (pull?.state === "closed")
 				await client.send(
 					"PATCH",
@@ -237,22 +218,16 @@ export function pullRequests(
 			};
 		},
 
-		async publishedBy(record: Subject, runId: string) {
+		async completePublication(record: Subject, runId: string) {
 			const branch = branchOf(record);
-			let id = await tip(branch);
-			// Somebody may have added commits on top since.
-			for (let depth = 0; id !== undefined && depth < 20; depth++) {
-				const found = await commit(id);
-				if (runOf(found) === runId) {
-					const pull = await find(branch);
-					return {
-						pullRequest: pull?.number ?? (await openPullRequest(branch, found)),
-						head: found.sha,
-					};
+			const pull = await find(branch);
+			const found = await publishedCommit(branch, pull, runId);
+			return (
+				found && {
+					pullRequest: pull?.number ?? (await openPullRequest(branch, found)),
+					head: found.sha,
 				}
-				id = found.parents[0]?.sha;
-			}
-			return undefined;
+			);
 		},
 	} satisfies PullRequests & Record<string, unknown>;
 }
