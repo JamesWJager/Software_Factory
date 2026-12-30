@@ -100,6 +100,46 @@ it.each([
 	["src/budget.ts", "security-control"],
 	[".env.production", "security-control"],
 	["scripts/deploy.sh", "delivery"],
+	["packages/config/src/index.ts", "factory-definition"],
+	["packages/registry/src/index.ts", "factory-definition"],
+	["schemas/project-config.schema.json", "factory-definition"],
+	["vendor/mattpocock/provenance.json", "factory-definition"],
+	[".mcp.json", "factory-definition"],
+	["CLAUDE.local.md", "factory-definition"],
+	["AGENTS.override.md", "factory-definition"],
+	["packages/web/skills/x/run.sh", "factory-definition"],
+	[".gitlab-ci.yml", "workflow"],
+	[".circleci/config.yml", "workflow"],
+	["Jenkinsfile", "workflow"],
+	["tools/action.yml", "workflow"],
+	["src/authenticate.ts", "security-control"],
+	["src/authorizer.ts", "security-control"],
+	["src/approve.ts", "security-control"],
+	["src/automerge.ts", "security-control"],
+	["src/merger.ts", "security-control"],
+	["src/oauth2.ts", "security-control"],
+	["src/OAuth2Client.ts", "security-control"],
+	["src/auth0.ts", "security-control"],
+	["src/session.ts", "security-control"],
+	["src/jwt.ts", "security-control"],
+	["src/password.ts", "security-control"],
+	["src/sso.ts", "security-control"],
+	["src/signin.ts", "security-control"],
+	["src/roles.ts", "security-control"],
+	["src/rbac.ts", "security-control"],
+	["src/access-control.ts", "security-control"],
+	["certs/server.pem", "security-control"],
+	["id_rsa", "security-control"],
+	["config/production.env", "security-control"],
+	["src/spending.ts", "security-control"],
+	["src/circuit-breaker.ts", "security-control"],
+	["src/ａuth.ts", "security-control"],
+	["src/deployer.ts", "delivery"],
+	["src/release.ts", "delivery"],
+	["Dockerfile", "delivery"],
+	["infra/main.tf", "delivery"],
+	["k8s/service.yaml", "delivery"],
+	["helm/values.yaml", "delivery"],
 	["src/rollback/index.ts", "delivery"],
 ])("requires human approval for %s under every profile and level", (path, category) => {
 	for (const profile of profiles)
@@ -120,6 +160,16 @@ it.each([
 	["apps/web/pnpm-lock.yaml", "dependency"],
 	["requirements-dev.txt", "dependency"],
 	["src/Api.csproj", "dependency"],
+	[".pnpmfile.cjs", "dependency"],
+	[".yarnrc.yml", "dependency"],
+	["requirements/base.txt", "dependency"],
+	["gradle/libs.versions.toml", "dependency"],
+	["deno.lock", "dependency"],
+	["setup.py", "dependency"],
+	["go.work", "dependency"],
+	["packages.config", "dependency"],
+	["alembic/versions/1.py", "database-migration"],
+	["prisma/schema.prisma", "database-migration"],
 	["db/migrations/001_users.sql", "database-migration"],
 ])("protects %s from the team profile upwards", (path, category) => {
 	const required = profiles.map(
@@ -134,7 +184,7 @@ it.each([
 });
 
 it("requires approval for ordinary changes only under the enterprise profile", () => {
-	const paths = ["src/button.ts", "src/author.ts"];
+	const paths = ["src/button.ts", "src/author.ts"]; // Not authorization.
 	for (const profile of ["sandbox", "personal", "team"])
 		expect(assessChange(project(`securityProfile: ${profile}`), paths)).toEqual(
 			{ approvalRequired: false, reasons: [] },

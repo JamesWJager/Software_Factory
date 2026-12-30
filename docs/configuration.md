@@ -40,8 +40,9 @@ Omitted optional caps do not imply authorization or unlimited spending. Budget
 enforcement is a separate future task. No universal cost limits are imposed.
 
 Use `node dist/apps/cli/src/main.js permissions [path]` to see the operations each
-role receives and the changes that need human approval. The
-[security policy](security.md) defines both.
+role receives and the categories of change that need human approval. The
+[security policy](security.md) describes both. The command explains the file it is
+given; it does not verify that the file comes from a trusted revision.
 
 Credential fields accept only uppercase GitHub Actions secret names, never values.
 The schema rejects unknown fields even inside nested sections and recognizable

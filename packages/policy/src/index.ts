@@ -11,40 +11,41 @@ export type Operation =
 export type Role = "planner" | "implementer" | "reviewer" | "release-agent";
 
 // The autonomy level at which each role starts work, and what it may then do.
-const roles: Record<Role, { fromLevel: number; operations: Operation[] }> = {
-	planner: { fromLevel: 1, operations: ["read-source", "propose-tickets"] },
-	implementer: {
-		fromLevel: 2,
-		operations: ["read-source", "edit-files", "run-tests", "propose-tickets"],
-	},
-	reviewer: {
-		fromLevel: 3,
-		operations: [
-			"read-source",
-			"run-tests",
-			"propose-tickets",
-			"recommend-approval",
-		],
-	},
-	// Project configuration cannot select level 5 in the MVP.
-	"release-agent": {
-		fromLevel: 5,
-		operations: [
-			"read-source",
-			"run-tests",
-			"propose-tickets",
-			"propose-deployment",
-		],
-	},
-};
+const roleGrants: Record<Role, { fromLevel: number; operations: Operation[] }> =
+	{
+		planner: { fromLevel: 1, operations: ["read-source", "propose-tickets"] },
+		implementer: {
+			fromLevel: 2,
+			operations: ["read-source", "edit-files", "run-tests", "propose-tickets"],
+		},
+		reviewer: {
+			fromLevel: 3,
+			operations: [
+				"read-source",
+				"run-tests",
+				"propose-tickets",
+				"recommend-approval",
+			],
+		},
+		// Project configuration cannot select level 5 in the MVP.
+		"release-agent": {
+			fromLevel: 5,
+			operations: [
+				"read-source",
+				"run-tests",
+				"propose-tickets",
+				"propose-deployment",
+			],
+		},
+	};
 
 /** `config` must come from the trusted revision, never from the proposed change. */
 export function effectivePermissions(
 	config: ProjectConfig,
 ): Record<Role, Operation[]> {
 	const granted = (role: Role) =>
-		config.autonomyLevel >= roles[role].fromLevel
-			? [...roles[role].operations]
+		config.autonomyLevel >= roleGrants[role].fromLevel
+			? [...roleGrants[role].operations]
 			: [];
 	return {
 		planner: granted("planner"),
@@ -94,49 +95,66 @@ const baseline: ProtectedCategory[] = [
 	"delivery",
 	"unverifiable-path",
 ];
+const teamProtected: ProtectedCategory[] = [
+	...baseline,
+	"dependency",
+	"database-migration",
+];
 const protectedCategories: Record<
 	ProjectConfig["securityProfile"],
 	ProtectedCategory[]
 > = {
 	sandbox: baseline,
 	personal: baseline,
-	team: [...baseline, "dependency", "database-migration"],
-	enterprise: [...baseline, "dependency", "database-migration", "any-change"],
+	team: teamProtected,
+	enterprise: [...teamProtected, "any-change"],
 };
 
+// These lists deliberately over-match: a needless approval is safer than a miss.
 const securityWords =
-	/^(auth|authn|authz|authentication|authorization|oauth|login|credentials?|secrets?|permissions?|security|polic(y|ies)|approvals?|merge|budgets?)$/;
-const deliveryWords = /^(deploy|deployments?|rollbacks?)$/;
-const migrationWords = /^(migrate|migrations?)$/;
-const dependencyFiles =
-	/^(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|requirements.*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|pipfile(\.lock)?|.*\.csproj|directory\.packages\.props|packages\.lock\.json|go\.(mod|sum)|cargo\.(toml|lock)|pom\.xml|build\.gradle(\.kts)?|gradle\.lockfile|gemfile(\.lock)?|composer\.(json|lock))$/;
+	/^(auth|authn|authz|authenticat\w*|authori[sz]\w*|oauth|login|signin|sso|jwt|rbac|acl|access|roles?|sessions?|tokens?|passwords?|credentials?|secrets?|permissions?|security|polic(y|ies)|approv\w*|(auto)?merg(e|er|ing)|budgets?|spend|spending|quotas?|circuit)$/;
+const secretFiles =
+	/^(\.env.*|.*\.(env|pem|key|p12|pfx)|id_(rsa|dsa|ecdsa|ed25519))$/;
+const deliveryWords =
+	/^(deploy\w*|rollbacks?|releases?|dockerfile|terraform|helm|kubernetes)$/;
+const deliveryPaths = /(^|\/)k8s\/|\.tf$/;
+const migrationWords = /^(migrat(e|ions?)|alembic)$/;
+const workflowPaths =
+	/^\.(github|circleci|buildkite)\/|(^|\/)(codeowners|\.gitlab-ci\.yml|jenkinsfile|azure-pipelines\.yml|action\.ya?ml)$/;
+// Includes the factory's own configuration and registry, which define trust.
+const factoryPaths =
+	/^(teams|packages\/(config|registry)|vendor\/mattpocock)\/|(^|\/)(agents|skills|\.(factory|agents|claude|codex))\/|(^|\/)(\.mcp\.json|project-config\.schema\.json|(agents?|claude|skill)(\.[^/]+)?\.md)$/;
+const dependencyPaths =
+	/(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.pnpmfile\.c?js|yarn\.lock|\.yarnrc(\.yml)?|bun\.lockb?|deno\.lock|\.npmrc|requirements[^/]*\.txt|requirements\/[^/]+\.txt|pyproject\.toml|setup\.(py|cfg)|poetry\.lock|uv\.lock|pipfile(\.lock)?|[^/]+\.csproj|directory\.packages\.props|packages\.(lock\.json|config)|go\.(mod|sum|work)|cargo\.(toml|lock)|pom\.xml|build\.gradle(\.kts)?|[^/]+\.versions\.toml|gradle\.lockfile|gemfile(\.lock)?|composer\.(json|lock))$/;
 
 function categorize(path: string): ProtectedCategory[] {
-	const segments = path.toLowerCase().split("/");
+	// Fold full-width and similar compatibility characters into plain ones.
+	const normalized = path.normalize("NFKC");
+	const lower = normalized.toLowerCase();
+	const segments = lower.split("/");
 	if (
-		/[\\\p{Cc}]/u.test(path) ||
+		/[\\\p{Cc}]/u.test(normalized) ||
 		segments.some((segment) => ["", ".", ".."].includes(segment))
 	)
 		return ["unverifiable-path"];
 	const file = segments.at(-1) ?? "";
-	const words = path
-		.replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, "$1$3 $2")
-		.toLowerCase()
-		.split(/[^a-z0-9]+/);
+	const words = [
+		lower,
+		normalized
+			.replace(/([a-z0-9])([A-Z])|([A-Z])(?=[A-Z][a-z])/g, "$1$3 $2")
+			.toLowerCase(),
+	].flatMap((text) => text.split(/[^a-z]+/));
+	const hasWord = (pattern: RegExp) => words.some((word) => pattern.test(word));
 	const matches: Record<
 		Exclude<ProtectedCategory, "unverifiable-path">,
 		boolean
 	> = {
-		"factory-definition":
-			/^(agents|skills|teams)$/.test(segments[0] ?? "") ||
-			segments.some((s) => /^\.(factory|agents|claude|codex)$/.test(s)) ||
-			/^(agents?|claude|skill)\.md$/.test(file),
-		workflow: segments[0] === ".github" || file === "codeowners",
-		"security-control":
-			file.startsWith(".env") || words.some((w) => securityWords.test(w)),
-		delivery: words.some((w) => deliveryWords.test(w)),
-		dependency: dependencyFiles.test(file),
-		"database-migration": words.some((w) => migrationWords.test(w)),
+		"factory-definition": factoryPaths.test(lower),
+		workflow: workflowPaths.test(lower),
+		"security-control": secretFiles.test(file) || hasWord(securityWords),
+		delivery: deliveryPaths.test(lower) || hasWord(deliveryWords),
+		dependency: dependencyPaths.test(lower),
+		"database-migration": file === "schema.prisma" || hasWord(migrationWords),
 		"any-change": true,
 	};
 	return (Object.keys(matches) as (keyof typeof matches)[]).filter(
