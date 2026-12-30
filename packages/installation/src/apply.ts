@@ -1,13 +1,13 @@
 import { digest, readProjectFile, writeProjectFile } from "./files.js";
+import { readManifest, writeManifest } from "./manifest.js";
 import { planInstallation } from "./plan.js";
-import { readRecord, writeRecord } from "./record.js";
 
 /**
  * Applies an installation the owner approved. It plans again from the same input
  * and requires `approval` to be the digest of that plan, so nothing is written
  * if the project, the choices or the factory changed after the preview.
  *
- * The manifest records every intended write first. After an interruption, a new
+ * The manifest names every intended write first. After an interruption, a new
  * plan can tell a finished write from a missing one and from an owner's edit.
  */
 export function applyInstallation(
@@ -20,31 +20,35 @@ export function applyInstallation(
 	if (plan.conflicts.length)
 		throw Error(`Resolve conflicts first: ${plan.conflicts.join(", ")}`);
 	const { projectRoot } = input;
-	const record = readRecord(projectRoot);
-	for (const file of plan.files) {
-		const recorded = record.get(file.path);
-		const current = readProjectFile(projectRoot, file.path);
-		if (file.action === "create" || file.action === "update")
-			record.set(file.path, {
-				digest: null,
-				previous: current ?? null,
-				...recorded,
-				pending: digest(file.content),
-			});
-		else if (file.owner === "factory" && !recorded && current !== undefined)
-			record.set(file.path, { digest: digest(current), previous: current });
+	const manifest = readManifest(projectRoot);
+	// Settle writes an earlier run did not confirm, by looking at what is there.
+	for (const [path, { pending, ...recorded }] of manifest) {
+		const current = readProjectFile(projectRoot, path);
+		const written = current !== undefined && digest(current) === pending;
+		manifest.set(path, written ? { ...recorded, digest: pending } : recorded);
 	}
-	writeRecord(projectRoot, record);
-	for (const file of plan.files)
-		if (file.action === "create" || file.action === "update")
-			writeProjectFile(
-				projectRoot,
-				file.path,
-				file.content,
-				file.action === "create",
-			);
-	for (const [path, { pending, ...recorded }] of record)
-		if (pending) record.set(path, { ...recorded, digest: pending });
-	writeRecord(projectRoot, record);
+	const writes = plan.files.filter((file) => "diff" in file);
+	for (const { path, content } of writes)
+		manifest.set(path, {
+			digest: null,
+			previous: readProjectFile(projectRoot, path) ?? null,
+			...manifest.get(path),
+			pending: digest(content),
+		});
+	for (const { path, owner, action } of plan.files) {
+		const current = readProjectFile(projectRoot, path);
+		const adopted = action === "unchanged" && owner === "factory";
+		if (adopted && !manifest.has(path) && current !== undefined)
+			manifest.set(path, { digest: digest(current), previous: current });
+	}
+	writeManifest(projectRoot, manifest);
+	for (const { path, content, action } of writes) {
+		writeProjectFile(projectRoot, path, content, action === "create");
+		const { pending: _, ...recorded } = manifest.get(path) ?? {
+			previous: null,
+		};
+		manifest.set(path, { ...recorded, digest: digest(content) });
+	}
+	writeManifest(projectRoot, manifest);
 	return plan;
 }

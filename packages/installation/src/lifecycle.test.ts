@@ -5,6 +5,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,7 +22,7 @@ import {
 
 const configPath = ".factory/config.yml";
 const lockPath = ".factory/factory.lock";
-const recordPath = ".factory/installation.json";
+const manifestPath = ".factory/installation.json";
 const roots: string[] = [];
 function project(files: Record<string, string> = {}) {
 	const root = mkdtempSync(join(tmpdir(), "factory-lifecycle-"));
@@ -58,10 +59,10 @@ const uninstall = (root: string) =>
 const actions = (files: { path: string; action: string }[]) =>
 	Object.fromEntries(files.map((file) => [file.path, file.action]));
 /** Makes the write of one file fail, as a crash or full disk would. */
-function interrupt(root: string, path: string) {
+function interrupt(root: string, path: string, yaml?: string) {
 	const obstacle = join(root, `${path}.factory-tmp`);
 	mkdirSync(join(obstacle, "in-the-way"), { recursive: true });
-	expect(() => install(root)).toThrow();
+	expect(() => install(root, yaml)).toThrow();
 	rmSync(obstacle, { recursive: true });
 }
 
@@ -69,10 +70,10 @@ function interrupt(root: string, path: string) {
 function installWithoutConventions(root: string) {
 	install(root);
 	rmSync(join(root, "AGENTS.md"));
-	const record = JSON.parse(read(root, recordPath));
+	const record = JSON.parse(read(root, manifestPath));
 	const { digest, previous } = record.files["AGENTS.md"];
 	record.files["AGENTS.md"] = { digest: null, previous, pending: digest };
-	write(root, recordPath, JSON.stringify(record));
+	write(root, manifestPath, JSON.stringify(record));
 }
 
 it("resumes an interrupted setup and completes only what is missing", () => {
@@ -87,7 +88,7 @@ it("resumes an interrupted setup and completes only what is missing", () => {
 	expect(read(root, "AGENTS.md")).toContain("Engineering conventions");
 	const whole = project();
 	install(whole);
-	expect(read(root, recordPath)).toBe(read(whole, recordPath));
+	expect(read(root, manifestPath)).toBe(read(whole, manifestPath));
 });
 
 it("lets a resumed setup use different choices", () => {
@@ -102,6 +103,52 @@ it("does not overwrite an edit made while setup was interrupted", () => {
 	interrupt(root, lockPath);
 	write(root, configPath, "autonomyLevel: 1");
 	expect(planInstallation(input(root)).conflicts).toEqual([configPath]);
+});
+
+it("still recognizes its own file after resuming with the choices on disk", () => {
+	const root = project({ "main.go": "" });
+	install(root);
+	interrupt(root, configPath, "autonomyLevel: 3");
+	install(root);
+	expect(planRemoval(root).files.every((f) => f.action === "delete")).toBe(
+		true,
+	);
+	expect(planInstallation(input(root, "autonomyLevel: 3")).conflicts).toEqual(
+		[],
+	);
+});
+
+it("still recognizes its own file after two interruptions", () => {
+	const root = project({ "main.go": "" });
+	interrupt(root, lockPath, "autonomyLevel: 1");
+	interrupt(root, configPath, "autonomyLevel: 3");
+	expect(planInstallation(input(root)).conflicts).toEqual([]);
+	expect(actions(planRemoval(root).files)).toEqual({
+		[configPath]: "delete",
+		[lockPath]: "gone",
+	});
+});
+
+it("cleans up after a write that was killed", () => {
+	const root = project();
+	write(root, `${manifestPath}.factory-tmp`, "half");
+	expect(planInstallation(input(root)).mode).toBe("new");
+	install(root);
+	write(root, `${lockPath}.factory-tmp`, "half");
+	uninstall(root);
+	expect(readdirSync(root)).toEqual([]);
+});
+
+it("keeps a file the owner replaced with a link, and removes the rest", () => {
+	const root = project();
+	install(root);
+	rmSync(join(root, "AGENTS.md"));
+	write(root, "CLAUDE.md", "ours");
+	symlinkSync("CLAUDE.md", join(root, "AGENTS.md"));
+	expect(actions(planRemoval(root).files)["AGENTS.md"]).toBe("keep");
+	uninstall(root);
+	expect(readdirSync(root).sort()).toEqual(["AGENTS.md", "CLAUDE.md"]);
+	expect(read(root, "CLAUDE.md")).toBe("ours");
 });
 
 it("removes what it installed and nothing else", () => {
@@ -170,16 +217,16 @@ it("removes nothing without approval of the current removal plan", () => {
 		"Approval does not match the current plan",
 	);
 	expect(existsSync(join(root, lockPath))).toBe(true);
-	expect(() => planRemoval(project())).toThrow("No installation record");
+	expect(() => planRemoval(project())).toThrow("No installation manifest");
 });
 
 it("refuses a record that claims files the factory never installs", () => {
 	const root = project({ "main.go": "" });
 	install(root);
-	const record = JSON.parse(read(root, recordPath));
+	const record = JSON.parse(read(root, manifestPath));
 	for (const path of ["main.go", "../outside", "/etc/passwd"]) {
 		const files = { [path]: record.files[lockPath] };
-		write(root, recordPath, JSON.stringify({ ...record, files }));
+		write(root, manifestPath, JSON.stringify({ ...record, files }));
 		expect(() => planRemoval(root)).toThrow("Invalid installation manifest");
 	}
 });
@@ -197,7 +244,13 @@ it("reports a healthy installation and what it could not check", () => {
 	const root = project({ ".git/HEAD": "" });
 	install(root);
 	const results = check(root);
-	for (const name of ["configuration", "team", "installation", "files", "git"])
+	for (const name of [
+		"configuration",
+		"team",
+		"installation",
+		"lockfile",
+		"git",
+	])
 		expect(results[name]?.status, name).toBe("ok");
 	for (const name of ["github", "provider"])
 		expect(results[name]?.status, name).toBe("skipped");
@@ -211,8 +264,7 @@ it("reports each failure with what to do, without stopping at the first", () => 
 	const results = check(root);
 	expect(results.configuration).toMatchObject({ status: "failed" });
 	expect(results.team).toMatchObject({ status: "skipped" });
-	expect(results.files).toMatchObject({ status: "warning" });
-	expect(results.files?.detail).toContain(lockPath);
+	expect(results.lockfile).toMatchObject({ status: "failed" });
 	expect(results.git).toMatchObject({ status: "warning" });
 	expect(JSON.stringify(results)).not.toContain("sk-ant");
 });
@@ -222,7 +274,7 @@ it("reports a missing, damaged or interrupted installation", () => {
 		status: "failed",
 		detail: "Not installed. Run setup.",
 	});
-	const damaged = project({ [recordPath]: "{" });
+	const damaged = project({ [manifestPath]: "{" });
 	expect(check(damaged).installation).toMatchObject({
 		status: "failed",
 		detail: "Invalid installation manifest",
@@ -246,6 +298,30 @@ it("reports a team override that no longer resolves", () => {
 it("reports a lockfile left behind by a newer factory", () => {
 	const root = project({ "main.go": "" });
 	install(root, undefined, "b");
-	expect(check(root).files).toMatchObject({ status: "warning" });
-	expect(check(root).files?.detail).toContain("Run setup to update");
+	expect(check(root).lockfile).toMatchObject({ status: "warning" });
+	expect(check(root).lockfile?.detail).toContain("Run setup to update");
+});
+
+it.each([
+	["damaged", "{}"],
+	["missing", undefined],
+])("gives advice that repairs a %s lockfile", (_case, content) => {
+	const root = project({ "main.go": "" });
+	install(root);
+	if (content) write(root, lockPath, content);
+	else rmSync(join(root, lockPath));
+	expect(check(root).lockfile).toMatchObject({
+		status: "failed",
+		detail: `${lockPath} was edited or deleted. Delete it if it is still there, then run setup again.`,
+	});
+	rmSync(join(root, lockPath), { force: true });
+	install(root);
+	expect(check(root).lockfile).toMatchObject({ status: "ok" });
+});
+
+it("explains what to do about a manifest from before this format", () => {
+	const root = project({ [manifestPath]: '{"version":1,"files":[]}' });
+	expect(() => planInstallation(input(root))).toThrow(
+		"Delete .factory/installation.json and run setup again",
+	);
 });

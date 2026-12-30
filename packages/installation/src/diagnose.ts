@@ -3,14 +3,14 @@ import { join } from "node:path";
 import { loadProjectConfig } from "../../config/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { readProjectFile } from "./files.js";
-import { planInstallation, printable } from "./plan.js";
 import {
 	configPath,
 	isAsWritten,
 	lockPath,
-	readRecord,
-	recordPath,
-} from "./record.js";
+	manifestPath,
+	readManifest,
+} from "./manifest.js";
+import { planInstallation, printable } from "./plan.js";
 
 export type Diagnostic = {
 	check: string;
@@ -61,38 +61,37 @@ export function diagnose(input: {
 	if (!config) report("team", "skipped", "Needs a valid configuration");
 
 	const recorded = attempt("installation", () => {
-		if (readProjectFile(projectRoot, recordPath) === undefined)
+		if (readProjectFile(projectRoot, manifestPath) === undefined)
 			throw Error("Not installed. Run setup.");
-		const files = [...readRecord(projectRoot).values()];
+		const files = [...readManifest(projectRoot).values()];
 		if (files.some((file) => file.pending))
 			throw Error("Setup was interrupted. Run setup again to finish it.");
 		report("installation", "ok", "Recorded and complete");
 		return true;
 	});
 
-	if (!recorded) report("files", "skipped", "Needs a complete installation");
+	if (!recorded) report("lockfile", "skipped", "Needs a complete installation");
 	else
-		attempt("files", () => {
+		attempt("lockfile", () => {
 			const lock = readProjectFile(projectRoot, lockPath);
 			const plan =
 				config && team
 					? planInstallation({ ...input, choices: config })
 					: undefined;
-			// Owners may edit the configuration and conventions, but not the lock.
-			if (!isAsWritten(readRecord(projectRoot).get(lockPath), lock))
-				report(
-					"files",
-					"warning",
-					`${lockPath} was edited or deleted. Restore it, or remove the installation and set it up again.`,
+			if (
+				lock === undefined ||
+				!isAsWritten(readManifest(projectRoot).get(lockPath), lock)
+			)
+				throw Error(
+					`${lockPath} was edited or deleted. Delete it if it is still there, then run setup again.`,
 				);
-			else if (plan?.files.some((file) => file.action === "update"))
+			if (plan?.files.some((file) => file.action === "update"))
 				report(
-					"files",
+					"lockfile",
 					"warning",
 					`${lockPath} pins other revisions than this factory. Run setup to update it.`,
 				);
-			else
-				report("files", "ok", "Installed files are as the factory wrote them");
+			else report("lockfile", "ok", "Unchanged since the factory wrote it");
 		});
 
 	if (existsSync(join(projectRoot, ".git")))

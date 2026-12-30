@@ -67,7 +67,7 @@ function installed(yaml: string) {
 	return {
 		...Object.fromEntries(files.map((f) => [f.path, proposed(f)])),
 		".factory/installation.json": JSON.stringify({
-			version: 1,
+			version: 2,
 			files: Object.fromEntries(
 				files.map((f) => [
 					f.path,
@@ -193,11 +193,11 @@ it("pins a disabled specialist whose guidance others still inherit", () => {
 	expect(locked("disabledAgents: [react, nextjs]")).not.toHaveProperty("react");
 });
 
-it("treats a file the owner deleted after installation as their edit", () => {
+it("offers to put back a file it needs that was deleted", () => {
 	const { [lockPath]: _, ...files } = installed("{}");
 	expect(file(plan(project(files), "{}"), lockPath)).toMatchObject({
-		action: "conflict",
-		reason: "Deleted since the factory wrote it",
+		action: "create",
+		owner: "factory",
 	});
 });
 
@@ -259,7 +259,7 @@ it("creates only missing labels and leaves existing ones to their owner", () => 
 });
 
 it("rejects an installation record it cannot trust", () => {
-	for (const record of ["{", '{"version":2,"files":[]}'])
+	for (const record of ["{", '{"version":3,"files":{}}'])
 		expect(() =>
 			plan(project({ ".factory/installation.json": record }), "{}"),
 		).toThrow("Invalid installation manifest");

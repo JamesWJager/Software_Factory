@@ -4,7 +4,7 @@ import { digest, readProjectFile, writeProjectFile } from "./files.js";
 export const configPath = ".factory/config.yml";
 export const lockPath = ".factory/factory.lock";
 export const agentsPath = "AGENTS.md";
-export const recordPath = ".factory/installation.json";
+export const manifestPath = ".factory/installation.json";
 
 export const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 
@@ -24,15 +24,15 @@ export type RecordedFile = z.infer<typeof recordedFileSchema>;
  * Otherwise a changed manifest could make removal delete unrelated files.
  */
 const manifestSchema = z.strictObject({
-	version: z.literal(1),
+	version: z.literal(2),
 	files: z.partialRecord(
 		z.enum([configPath, lockPath, agentsPath]),
 		recordedFileSchema,
 	),
 });
 
-export function readRecord(root: string): Map<string, RecordedFile> {
-	const source = readProjectFile(root, recordPath);
+export function readManifest(root: string): Map<string, RecordedFile> {
+	const source = readProjectFile(root, manifestPath);
 	if (source === undefined) return new Map();
 	let input: unknown;
 	try {
@@ -40,27 +40,30 @@ export function readRecord(root: string): Map<string, RecordedFile> {
 	} catch {
 		throw Error("Invalid installation manifest");
 	}
+	// Version 1 never left development and lacks what removal needs to know.
+	if (z.object({ version: z.literal(1) }).safeParse(input).success)
+		throw Error(
+			`An unreleased factory wrote this installation manifest. Delete ${manifestPath} and run setup again.`,
+		);
 	const result = manifestSchema.safeParse(input);
 	if (!result.success) throw Error("Invalid installation manifest");
 	return new Map(Object.entries(result.data.files));
 }
 
-export function writeRecord(root: string, record: Map<string, RecordedFile>) {
-	const manifest = { version: 1, files: Object.fromEntries(record) };
+export function writeManifest(root: string, files: Map<string, RecordedFile>) {
+	const manifest = { version: 2, files: Object.fromEntries(files) };
 	const content = `${JSON.stringify(manifest, null, 2)}\n`;
-	const current = readProjectFile(root, recordPath);
+	const current = readProjectFile(root, manifestPath);
 	if (current !== content)
-		writeProjectFile(root, recordPath, content, current === undefined);
+		writeProjectFile(root, manifestPath, content, current === undefined);
 }
 
-/** Whether the factory left the file this way, so that nobody's edit is lost. */
+/** Whether writing the file loses nobody's edit. A missing file has none. */
 export function isAsWritten(
 	recorded: RecordedFile | undefined,
 	current: string | undefined,
 ) {
-	const found = current === undefined ? null : digest(current);
-	return (
-		found === (recorded?.digest ?? null) ||
-		(found !== null && found === recorded?.pending)
-	);
+	if (current === undefined) return true;
+	const found = digest(current);
+	return found === recorded?.digest || found === recorded?.pending;
 }

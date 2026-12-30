@@ -9,17 +9,17 @@ import {
 import { discoverRepository } from "../../discovery/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { lineDiff } from "./diff.js";
-import { digest, readProjectFile } from "./files.js";
+import { digest, readProjectFile, temporarySuffix } from "./files.js";
 import {
 	agentsPath,
 	configPath,
 	isAsWritten,
 	lockPath,
+	manifestPath,
 	type RecordedFile,
-	readRecord,
-	recordPath,
+	readManifest,
 	sha256,
-} from "./record.js";
+} from "./manifest.js";
 
 const digests = z.record(z.string(), sha256);
 /**
@@ -73,12 +73,20 @@ export const modes = ["new", "existing", "adoption", "installed"] as const;
 export type Mode = (typeof modes)[number];
 
 export function detectMode(root: string): Mode {
-	if (readProjectFile(root, recordPath) !== undefined) return "installed";
+	if (readProjectFile(root, manifestPath) !== undefined) return "installed";
 	if ([configPath, lockPath].some((path) => readProjectFile(root, path)))
 		return "adoption";
 	const boilerplate =
 		/^(\.git|\.gitignore|\.gitattributes|(readme|license)(\..+)?)$/i;
-	return readdirSync(root).every((name) => boilerplate.test(name))
+	// An interrupted first write can leave a folder holding only its own traces.
+	const hasTracesOnly = (name: string) =>
+		name === ".factory" &&
+		readdirSync(join(root, name)).every((file) =>
+			file.endsWith(temporarySuffix),
+		);
+	return readdirSync(root).every(
+		(name) => boilerplate.test(name) || hasTracesOnly(name),
+	)
 		? "new"
 		: "existing";
 }
@@ -97,7 +105,7 @@ export function hasOwnConfig(root: string) {
 	const current = readProjectFile(root, configPath);
 	return (
 		current !== undefined &&
-		!isAsWritten(readRecord(root).get(configPath), current)
+		!isAsWritten(readManifest(root).get(configPath), current)
 	);
 }
 
@@ -128,9 +136,7 @@ function compareFile(
 			? "You wrote or edited this file. Edit it to change your choices"
 			: installed === undefined
 				? "Exists and was not created by the factory"
-				: current === undefined
-					? "Deleted since the factory wrote it"
-					: "Edited since the factory wrote it";
+				: "Edited since the factory wrote it";
 	return { ...change, action: "conflict", content, reason };
 }
 
@@ -244,7 +250,7 @@ export function planInstallation(input: {
 	resources?: CurrentResources;
 }) {
 	const { factoryRoot, factoryRevision, projectRoot, choices } = input;
-	const installed = readRecord(projectRoot);
+	const installed = readManifest(projectRoot);
 	const currentConfig = readProjectFile(projectRoot, configPath);
 	const currentLock = readProjectFile(projectRoot, lockPath);
 	const team = resolveProjectTeam(factoryRoot, projectRoot, choices);

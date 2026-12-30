@@ -37,10 +37,10 @@ Each file has an owner and an action:
 
 | Action | When |
 | --- | --- |
-| `create` | The file does not exist. |
+| `create` | The file does not exist, or was deleted after setup. |
 | `update` | The factory wrote it and nobody has edited it. |
 | `unchanged` | It already matches. An owner's formatting and comments stay. |
-| `conflict` | Someone else created it, or the owner edited or deleted it. |
+| `conflict` | Someone else created it, or the owner edited it. |
 
 The command exits with 2 when there is a conflict. The preview shows what the factory would write but never existing content, which could hold a secret. GitHub labels read `unverified` because the preview does not contact GitHub, and secrets are always a manual step. The plan ends with a digest that changes when a proposed change does, or when a file it would touch does.
 
@@ -54,7 +54,7 @@ Setup writes files only after you approve that exact plan: answer `yes`, or run 
 
 ### Diagnose and remove
 
-Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation record and installed files. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
+Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest and lockfile. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
 
 Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write.
 

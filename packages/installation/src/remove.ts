@@ -1,7 +1,12 @@
-import { readdirSync, rmdirSync, rmSync } from "node:fs";
+import { lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { digest, readProjectFile, writeProjectFile } from "./files.js";
-import { isAsWritten, readRecord, recordPath } from "./record.js";
+import {
+	digest,
+	readProjectFile,
+	temporarySuffix,
+	writeProjectFile,
+} from "./files.js";
+import { isAsWritten, manifestPath, readManifest } from "./manifest.js";
 
 export type Removal = {
 	path: string;
@@ -11,26 +16,27 @@ export type Removal = {
 
 /** Proposes how to undo an installation without losing anyone's edits. */
 export function planRemoval(projectRoot: string) {
-	const source = readProjectFile(projectRoot, recordPath);
-	if (source === undefined) throw Error("No installation record");
-	const record = readRecord(projectRoot);
-	const files = [...record].map(([path, recorded]): Removal => {
-		const current = readProjectFile(projectRoot, path);
-		if (current === undefined) return { path, action: "gone" };
-		if (!isAsWritten(recorded, current)) return { path, action: "keep" };
-		return {
-			path,
-			action: recorded.previous === null ? "delete" : "restore",
-		};
-	});
-	const current = [...record.keys()].map((path) => {
-		const content = readProjectFile(projectRoot, path);
-		return content === undefined ? null : digest(content);
-	});
-	return {
-		files,
-		digest: digest(JSON.stringify([files, source, current])),
-	};
+	const source = readProjectFile(projectRoot, manifestPath);
+	if (source === undefined) throw Error("No installation manifest");
+	const current: (string | null)[] = [];
+	const files = [...readManifest(projectRoot)].map(
+		([path, recorded]): Removal => {
+			const found = lstatSync(join(projectRoot, path), {
+				throwIfNoEntry: false,
+			});
+			// An owner may have replaced the file with a link or a folder.
+			if (found && !found.isFile()) return { path, action: "keep" };
+			const content = readProjectFile(projectRoot, path);
+			current.push(content === undefined ? null : digest(content));
+			if (content === undefined) return { path, action: "gone" };
+			if (!isAsWritten(recorded, content)) return { path, action: "keep" };
+			return {
+				path,
+				action: recorded.previous === null ? "delete" : "restore",
+			};
+		},
+	);
+	return { files, digest: digest(JSON.stringify([files, source, current])) };
 }
 
 /**
@@ -41,14 +47,16 @@ export function removeInstallation(projectRoot: string, approval: string) {
 	const plan = planRemoval(projectRoot);
 	if (approval !== plan.digest)
 		throw Error("Approval does not match the current plan");
-	const record = readRecord(projectRoot);
+	const manifest = readManifest(projectRoot);
 	for (const { path, action } of plan.files) {
-		const previous = record.get(path)?.previous;
+		const previous = manifest.get(path)?.previous;
 		if (action === "delete") rmSync(join(projectRoot, path));
 		else if (action === "restore" && typeof previous === "string")
 			writeProjectFile(projectRoot, path, previous, false);
 	}
-	rmSync(join(projectRoot, recordPath));
+	for (const path of [...manifest.keys(), manifestPath])
+		rmSync(join(projectRoot, path + temporarySuffix), { force: true });
+	rmSync(join(projectRoot, manifestPath));
 	const directory = join(projectRoot, ".factory");
 	if (!readdirSync(directory).length) rmdirSync(directory);
 	return plan;

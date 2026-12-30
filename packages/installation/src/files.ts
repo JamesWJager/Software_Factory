@@ -31,6 +31,8 @@ export function readProjectFile(
 	return readFileSync(join(root, path), "utf8");
 }
 
+export const temporarySuffix = ".factory-tmp";
+
 /** Writes beside the target and moves into place, so no partial file is seen. */
 export function writeProjectFile(
 	root: string,
@@ -39,7 +41,7 @@ export function writeProjectFile(
 	isNew: boolean,
 ) {
 	const target = join(root, path);
-	const temporary = `${target}.factory-tmp`;
+	const temporary = target + temporarySuffix;
 	mkdirSync(dirname(target), { recursive: true });
 	// An interrupted write may have left one behind.
 	rmSync(temporary, { force: true });
