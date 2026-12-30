@@ -1,4 +1,13 @@
-import { expect, it } from "vitest";
+import {
+	cpSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
 import { registry, resolve } from "./index.js";
 
 it("loads the reference team and resolves planning dependencies", () => {
@@ -21,3 +30,88 @@ it("rejects a cycle", () =>
 	expect(() => resolve(["a"], new Set(["a"]), { a: ["a"] })).toThrow(
 		"Circular",
 	));
+
+it("rejects duplicate pinned skills", () => {
+	const root = fixture();
+	const lock = JSON.parse(
+		readFileSync(join(root, ".factory/factory.lock"), "utf8"),
+	);
+	lock.skills.push(lock.skills[0]);
+	writeFileSync(join(root, ".factory/factory.lock"), JSON.stringify(lock));
+	expect(() => registry(root)).toThrow(/duplicate/i);
+});
+
+const roots: string[] = [];
+function fixture() {
+	const root = mkdtempSync(join(tmpdir(), "factory-registry-"));
+	roots.push(root);
+	for (const dir of [".factory", ".agents", "agents", "teams"]) {
+		cpSync(dir, join(root, dir), { recursive: true });
+	}
+	return root;
+}
+afterEach(() => {
+	for (const root of roots.splice(0))
+		rmSync(root, { recursive: true, force: true });
+});
+
+it.each([
+	{ source: "untrusted/library" },
+	{ revision: "main" },
+	{ unexpected: true },
+])("rejects invalid lock metadata %j", (change) => {
+	const root = fixture();
+	const path = join(root, ".factory/factory.lock");
+	writeFileSync(
+		path,
+		JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), ...change }),
+	);
+	expect(() => registry(root)).toThrow();
+});
+
+it.each([
+	[".agents/skills/tdd/SKILL.md", "description: ", "description: '' # "],
+	[
+		".agents/skills/implement/SKILL.md",
+		"disable-model-invocation: true",
+		"disable-model-invocation: invalid",
+	],
+	["agents/react/AGENT.md", "name: React Engineer", "name: '   '"],
+	[
+		"agents/react/AGENT.md",
+		"tasks: [implement,review]",
+		"tasks: [implement,implement]",
+	],
+	[
+		"teams/fullstack-typescript/team.yml",
+		"id: fullstack-typescript",
+		"id: other",
+	],
+])("rejects malformed manifest %s", (file, from, to) => {
+	const root = fixture();
+	const path = join(root, file);
+	writeFileSync(path, readFileSync(path, "utf8").replace(from, to));
+	expect(() => registry(root)).toThrow();
+});
+
+it("resolves a diamond in declared dependency order, once", () => {
+	expect(
+		resolve(["a", "c", "a"], new Set(["a", "b", "c", "d"]), {
+			a: ["b", "c"],
+			b: ["d"],
+			c: ["d"],
+		}),
+	).toEqual(["d", "b", "c", "a"]);
+});
+
+it("rejects indirect cycles", () => {
+	expect(() =>
+		resolve(["a"], new Set(["a", "b", "c"]), { a: ["b"], b: ["c"], c: ["a"] }),
+	).toThrow(/Circular/);
+});
+
+it("does not mistake a prototype property for a dependency", () => {
+	expect(resolve(["constructor"], new Set(["constructor"]), {})).toEqual([
+		"constructor",
+	]);
+});
