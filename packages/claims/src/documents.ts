@@ -20,7 +20,7 @@ const pendingSchema = z.strictObject({
 });
 export type Pending = z.infer<typeof pendingSchema>;
 
-const ticketDocumentSchema = z.strictObject({
+export const ticketDocumentSchema = z.strictObject({
 	version: z.literal(1),
 	record: ticketRecordSchema,
 	/** Steps that were decided and saved, but not yet known to be done. */

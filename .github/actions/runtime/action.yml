@@ -1,0 +1,32 @@
+name: Software Factory runtime
+description: Builds the runtime of the pinned factory revision and checks that it fits the project.
+inputs:
+  revision:
+    description: The factory commit this action was pinned to.
+    required: true
+  entry-point:
+    description: The version of the interface the workflow was written for.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24
+    # GitHub downloaded this action's whole repository at the pinned commit, so
+    # the runtime is built from exactly that revision.
+    - name: Build the runtime
+      shell: bash
+      env:
+        NX_NO_CLOUD: 'true'
+      run: |
+        cd "$GITHUB_ACTION_PATH/../../.."
+        npx --yes pnpm@10.28.2 install --frozen-lockfile --ignore-scripts
+        node node_modules/typescript/bin/tsc -p tsconfig.json
+    - name: Check that the runtime fits the project
+      shell: bash
+      env:
+        REVISION: ${{ inputs.revision }}
+        ENTRY_POINT: ${{ inputs.entry-point }}
+      run: |
+        node "$GITHUB_ACTION_PATH/../../../dist/apps/cli/src/main.js" verify-runtime "$GITHUB_WORKSPACE" --revision "$REVISION" --entry-point "$ENTRY_POINT"

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workflowPath } from "../../distribution/src/index.js";
 import { digest, readProjectFile, writeProjectFile } from "./files.js";
 
 export const configPath = ".factory/config.yml";
@@ -23,10 +24,10 @@ export type RecordedFile = z.infer<typeof recordedFileSchema>;
  * The project can edit it, so it may only name paths the factory installs.
  * Otherwise a changed manifest could make removal delete unrelated files.
  */
-const manifestSchema = z.strictObject({
+export const manifestSchema = z.strictObject({
 	version: z.literal(2),
 	files: z.partialRecord(
-		z.enum([configPath, lockPath, agentsPath]),
+		z.enum([configPath, lockPath, workflowPath, agentsPath]),
 		recordedFileSchema,
 	),
 });

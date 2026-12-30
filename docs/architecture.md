@@ -43,9 +43,9 @@ Use Markdown with YAML frontmatter for AGENT.md, the SKILL.md convention for ins
 
 ## Distribute compatible releases
 
-Publish one installable npm CLI including its runtime. Keep internal workspace packages private initially. Use semantic versioning. Each release includes a compatibility manifest identifying CLI and runtime versions, workflow commit, agent and skill registry revisions, and schema version.
+Publish one installable npm CLI including its runtime. Keep internal workspace packages private initially. Use semantic versioning. Each release includes a [compatibility manifest](../compatibility.json) identifying the runtime version, the version of the interface with a project's workflow, the formats it reads and writes, and the skill revision. The commit that holds it identifies everything else.
 
-Consumers own their configuration, approved customizations, and short workflow entry points. Pin reusable workflows to full commit SHAs and explicitly obtain the matching runtime. Load versioned agent and skill libraries from pinned Git revisions. Keep upgrades reviewable through the [installation process](installation.md).
+Consumers own their configuration, approved customizations, and short workflow entry points. [Entry points](adr/0010-thin-entry-points.md) pin an action to a full commit SHA, and it builds the runtime from that same commit. Before anything else runs, `verify-runtime` compares the runtime with the project's lockfile, configuration and workflow. Load versioned agent and skill libraries from pinned Git revisions. Keep upgrades reviewable through the [installation process](installation.md).
 
 ## Simulate and verify
 

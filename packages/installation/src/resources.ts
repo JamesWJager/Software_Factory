@@ -1,14 +1,15 @@
 import type { ProjectConfig } from "../../config/src/index.js";
 import { mergeCheck } from "../../contracts/src/index.js";
+import {
+	agentEnvironment,
+	credentialsOf,
+	trustedEnvironment,
+	workflowPath,
+} from "../../distribution/src/index.js";
 import { ticketStates } from "../../lifecycle/src/index.js";
 import { digest } from "./files.js";
 
-/** Holds the App keys. Only trusted jobs, which run no agent's code, use it. */
-export const trustedEnvironment = "factory-trusted";
-/** Holds what agents need, which is never a GitHub credential. */
-export const agentEnvironment = "factory-agents";
 export const rulesetName = "Software Factory";
-export const workflowPath = ".github/workflows/software-factory.yml";
 
 /** The project's current GitHub settings, as read by an adapter. */
 export type CurrentResources = {
@@ -114,23 +115,6 @@ export function planResources(
 	current: CurrentResources | undefined,
 ): ResourceChange[] {
 	const { engineering, review } = config.identities;
-	const secrets: [string | undefined, string, string][] = [
-		[
-			engineering?.privateKeySecret,
-			"Private key of the engineering App",
-			trustedEnvironment,
-		],
-		[
-			review?.privateKeySecret,
-			"Private key of the review App",
-			trustedEnvironment,
-		],
-		[
-			config.credentials.providerSecret,
-			"Execution provider credential",
-			agentEnvironment,
-		],
-	];
 	return [
 		planApp("engineering", engineering?.appId),
 		planApp("review", review?.appId),
@@ -145,8 +129,8 @@ export function planResources(
 		planEnvironment(agentEnvironment, "What agents need to run", current),
 		planRuleset(review?.appId, current),
 		planWorkflow(current),
-		...secrets.flatMap(([name, description, environment]) =>
-			name ? [planSecret(name, description, environment, current)] : [],
+		...credentialsOf(config).map(({ name, description, environment }) =>
+			planSecret(name, description, environment, current),
 		),
 	];
 }

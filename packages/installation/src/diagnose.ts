@@ -10,7 +10,8 @@ import {
 	manifestPath,
 	readManifest,
 } from "./manifest.js";
-import { planInstallation, printable } from "./plan.js";
+import { planInstallation, printable, projectLockSchema } from "./plan.js";
+import { assessWorkflow } from "./workflow.js";
 
 export type Diagnostic = {
 	check: string;
@@ -93,6 +94,25 @@ export function diagnose(input: {
 				);
 			else report("lockfile", "ok", "Unchanged since the factory wrote it");
 		});
+
+	if (recorded)
+		attempt("workflow", () => {
+			const lock = projectLockSchema.safeParse(
+				JSON.parse(readProjectFile(projectRoot, lockPath) ?? "null"),
+			);
+			if (!lock.success) throw Error(`Needs a valid ${lockPath}`);
+			const { factory } = lock.data;
+			if (factory !== input.factoryRevision)
+				return report(
+					"workflow",
+					"warning",
+					"Belongs to another factory revision. Run setup to update it.",
+				);
+			const problem = assessWorkflow(factoryRoot, projectRoot, factory);
+			if (problem) throw Error(problem);
+			report("workflow", "ok", "What setup wrote, apart from your time limits");
+		});
+	else report("workflow", "skipped", "Needs a complete installation");
 
 	if (existsSync(join(projectRoot, ".git")))
 		report("git", "ok", "This is a Git repository");

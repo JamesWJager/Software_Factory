@@ -21,6 +21,7 @@ import {
 } from "./index.js";
 
 const configPath = ".factory/config.yml";
+const workflowPath = ".github/workflows/software-factory.yml";
 const lockPath = ".factory/factory.lock";
 const manifestPath = ".factory/installation.json";
 const roots: string[] = [];
@@ -82,6 +83,7 @@ it("resumes an interrupted setup and completes only what is missing", () => {
 	expect(actions(planInstallation(input(root)).files)).toEqual({
 		[configPath]: "unchanged",
 		[lockPath]: "unchanged",
+		[workflowPath]: "unchanged",
 		"AGENTS.md": "create",
 	});
 	install(root);
@@ -126,6 +128,7 @@ it("still recognizes its own file after two interruptions", () => {
 	expect(actions(planRemoval(root).files)).toEqual({
 		[configPath]: "delete",
 		[lockPath]: "gone",
+		[workflowPath]: "gone",
 	});
 });
 
@@ -170,6 +173,13 @@ it("removes what it installed and nothing else", () => {
 	expect(readdirSync(empty)).toEqual([]);
 });
 
+it("keeps the owner's other workflows when it removes its own", () => {
+	const root = project({ ".github/workflows/ci.yml": "ours" });
+	install(root);
+	uninstall(root);
+	expect(readdirSync(join(root, ".github/workflows"))).toEqual(["ci.yml"]);
+});
+
 it("keeps the owner's edits on removal and says so", () => {
 	const root = project();
 	install(root);
@@ -178,6 +188,7 @@ it("keeps the owner's edits on removal and says so", () => {
 	expect(actions(plan.files)).toEqual({
 		[configPath]: "keep",
 		[lockPath]: "delete",
+		[workflowPath]: "delete",
 		"AGENTS.md": "delete",
 	});
 	uninstall(root);

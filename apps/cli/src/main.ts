@@ -25,11 +25,13 @@ import {
 	planInstallation,
 	planProvisioning,
 	planRemoval,
+	printable,
 	removeInstallation,
 	renderPlan,
 	renderProject,
 	renderProvisioning,
 	renderRemoval,
+	verifyRuntime,
 } from "../../../packages/installation/src/index.js";
 import {
 	askChoices,
@@ -434,6 +436,26 @@ const commands: Record<
 					console.log(`${status.padEnd(9)}${check}: ${detail}`);
 			if (results.some((result) => result.status === "failed"))
 				process.exitCode = 1;
+		},
+	},
+	"verify-runtime": {
+		usage:
+			"verify-runtime [project] --revision <commit> --entry-point <version>",
+		run: (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				options: { revision: text, "entry-point": text },
+			});
+			const problems = verifyRuntime({
+				factoryRoot: factoryRoot(),
+				projectRoot: positionals[0] ?? process.cwd(),
+				revision: values.revision ?? "",
+				entryPoint: Number(values["entry-point"]),
+			});
+			if (!problems.length) return console.log("This runtime fits the project");
+			for (const problem of problems) console.error(printable(problem));
+			process.exitCode = 1;
 		},
 	},
 	discover: {

@@ -7,6 +7,7 @@ import {
 	parseProjectConfig,
 } from "../../config/src/index.js";
 import { discoverRepository } from "../../discovery/src/index.js";
+import { workflowPath } from "../../distribution/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { lineDiff } from "./diff.js";
 import { digest, readProjectFile, temporarySuffix } from "./files.js";
@@ -25,6 +26,7 @@ import {
 	planResources,
 	resourceRow,
 } from "./resources.js";
+import { proposeWorkflow } from "./workflow.js";
 
 const digests = z.record(z.string(), sha256);
 /**
@@ -194,6 +196,7 @@ export function planInstallation(input: {
 	const installed = readManifest(projectRoot);
 	const currentConfig = readProjectFile(projectRoot, configPath);
 	const currentLock = readProjectFile(projectRoot, lockPath);
+	const currentWorkflow = readProjectFile(projectRoot, workflowPath);
 	const team = resolveProjectTeam(factoryRoot, projectRoot, choices);
 	const mode = detectMode(projectRoot);
 	if (mode === "adoption" && currentLock && isFactoryLock(currentLock))
@@ -201,6 +204,11 @@ export function planInstallation(input: {
 			digest: digest(currentLock),
 			previous: currentLock,
 		});
+	const workflow = proposeWorkflow(
+		factoryRoot,
+		factoryRevision,
+		currentWorkflow,
+	);
 	const files = [
 		planConfig(choices, currentConfig, installed.get(configPath)),
 		compareFile(
@@ -208,6 +216,14 @@ export function planInstallation(input: {
 			lockfile(factoryRevision, team),
 			currentLock,
 			installed.get(lockPath),
+		),
+		compareFile(
+			workflowPath,
+			workflow.content,
+			currentWorkflow,
+			workflow.isOurs && currentWorkflow !== undefined
+				? { digest: digest(currentWorkflow), previous: null }
+				: installed.get(workflowPath),
 		),
 		...(mode === "new" || installed.get(agentsPath)?.pending
 			? [
@@ -239,7 +255,7 @@ export function planInstallation(input: {
 			.map((file) => file.path),
 	};
 	// Covers what is there now, so an approval lapses when that changes.
-	const current = [currentConfig, currentLock].map((text) =>
+	const current = [currentConfig, currentLock, currentWorkflow].map((text) =>
 		text === undefined ? null : digest(text),
 	);
 	return { ...plan, digest: digest(JSON.stringify([plan, current])) };

@@ -27,7 +27,7 @@ Pass `--mode` to stop if the project is not what you expected.
 
 Inspect manifests, frameworks, databases, test commands, documentation, existing agent guidance, CI, deployment configuration, and safeguards. Offer an optional AI assessment of architecture and gaps. Obtain explicit authorization before sending repository contents to a provider. Present the proposed team, configuration, and documentation needs for review.
 
-Keep the minimal project configuration in `.factory/config.yml` and exact revisions in `.factory/factory.lock`. Projects can add local `agents/`, `skills/`, `policies/`, and `environments/` under `.factory/`. Keep secret values out of these files.
+Keep the minimal project configuration in `.factory/config.yml` and exact revisions in `.factory/factory.lock`. Setup also writes `.github/workflows/software-factory.yml`, a [thin workflow](adr/0010-thin-entry-points.md) that runs the pinned factory. For now it only checks that the runtime fits the project when you start it by hand. Projects can add local `agents/`, `skills/`, `policies/`, and `environments/` under `.factory/`. Keep secret values out of these files.
 
 ### Preview the plan
 
@@ -71,7 +71,7 @@ The installation manifest does not record these settings yet. Once created they 
 
 ### Diagnose and remove
 
-Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest and lockfile. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
+Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may change the time limits, comments and formatting of the workflow, and later updates keep your time limits. Any other edit fails the check and stops setup, because small changes can let a credential out. Undo it, or delete the file and run setup again. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
 
 Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write.
 

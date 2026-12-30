@@ -87,6 +87,7 @@ it("proposes the files a new project needs and writes nothing", () => {
 	expect(result.files.map((f) => [f.path, f.action, f.owner])).toEqual([
 		[configPath, "create", "project"],
 		[lockPath, "create", "factory"],
+		[".github/workflows/software-factory.yml", "create", "factory"],
 	]);
 	expect(parseProjectConfig(proposed(file(result, configPath)))).toEqual(
 		parseProjectConfig("autonomyLevel: 2"),
@@ -124,6 +125,7 @@ it("produces the same plan and digest for the same project and choices", () => {
 it("finds nothing to change after its own installation", () => {
 	const root = project(installed("autonomyLevel: 2"));
 	expect(plan(root).files.map((f) => f.action)).toEqual([
+		"unchanged",
 		"unchanged",
 		"unchanged",
 	]);
