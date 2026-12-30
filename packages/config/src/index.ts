@@ -1,0 +1,76 @@
+import { readFileSync } from "node:fs";
+import { parseDocument } from "yaml";
+import { z } from "zod";
+
+const positiveInteger = z.number().int().positive();
+const slug = z
+	.string()
+	.regex(/^(?!(?:sk-|ghp-|gho-|github-pat-|xox[baprs]-))[a-z][a-z0-9-]*$/);
+const reference = z
+	.string()
+	.regex(/^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$/);
+
+export const projectConfigSchema = z.strictObject({
+	version: z.literal(1).default(1),
+	team: slug.default("fullstack-typescript"),
+	securityProfile: z
+		.enum(["sandbox", "personal", "team", "enterprise"])
+		.default("team"),
+	autonomyLevel: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+	execution: z
+		.strictObject({
+			provider: z.literal("claude-code").default("claude-code"),
+			model: slug.optional(),
+		})
+		.prefault({}),
+	budgets: z
+		.strictObject({
+			maxAttempts: positiveInteger.default(3),
+			maxConcurrentImplementers: positiveInteger.optional(),
+			maxConcurrentReviewers: positiveInteger.optional(),
+			maxRuntimeSeconds: positiveInteger.optional(),
+			maxTokensPerTicket: positiveInteger.optional(),
+			maxCostPerTicket: z.number().positive().optional(),
+			maxDisagreementRounds: positiveInteger.optional(),
+			maxGeneratedTickets: positiveInteger.optional(),
+			maxRequestsPerTicket: positiveInteger.optional(),
+			maxMonthlyAiCost: z.number().positive().optional(),
+			maxMonthlyInfrastructureCost: z.number().positive().optional(),
+		})
+		.prefault({}),
+	credentials: z
+		.strictObject({
+			providerSecret: reference.optional(),
+			appPrivateKeySecret: reference.optional(),
+		})
+		.default({}),
+});
+
+export function parseProjectConfig(source: string) {
+	let input: unknown;
+	try {
+		const document = parseDocument(source);
+		if (document.errors.length || document.warnings.length) throw Error();
+		input = document.toJS({ maxAliasCount: 0 });
+	} catch {
+		throw Error("Invalid project configuration YAML");
+	}
+	const result = projectConfigSchema.safeParse(input);
+	if (!result.success) {
+		const paths = [
+			...new Set(
+				result.error.issues.map((issue) => issue.path.join(".") || "root"),
+			),
+		];
+		throw Error(`Invalid project configuration at ${paths.join(", ")}`);
+	}
+	return result.data;
+}
+
+export function loadProjectConfig(path: string) {
+	return parseProjectConfig(readFileSync(path, "utf8"));
+}
+
+export function projectConfigJsonSchema() {
+	return z.toJSONSchema(projectConfigSchema, { io: "input" });
+}

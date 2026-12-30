@@ -62,3 +62,16 @@ Human review is the default. Owners explicitly enable further automation. Protec
 - [Repository ownership and GitHub integration](docs/adr/0001-repository-owned-factory.md)
 - [Agent identity and execution](docs/adr/0002-portable-agents.md)
 - [MIT license](LICENSE)
+
+## Configuration and discovery
+
+- [Project configuration](docs/configuration.md): validate YAML and generate the editor schema.
+- [Repository discovery](docs/discovery.md): inspect technology and CI evidence without executing project code.
+
+The registry checks bundled skill files against the local
+[vendor provenance manifest](vendor/mattpocock/provenance.json). This records the
+snapshot at the existing pinned revision, including SHA-256 digests of supporting
+files. It detects local drift without contacting the upstream repository. Trust
+the manifest and lock from the reviewed factory revision; it is not an upstream
+signature. A future explicit skill upgrade must update the recorded snapshot
+along with the lock. Existing vendored skills remain unchanged.
