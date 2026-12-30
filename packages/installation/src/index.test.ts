@@ -38,22 +38,27 @@ const contents = (root: string) =>
 const plan = (projectRoot: string, yaml?: string, resources?: object) =>
 	planInstallation({
 		factoryRoot: process.cwd(),
+		factoryRevision: "a".repeat(40),
 		projectRoot,
 		...(yaml === undefined ? {} : { choices: parseProjectConfig(yaml) }),
 		...(resources ? { resources: resources as never } : {}),
 	});
 const file = (result: ReturnType<typeof plan>, path: string) =>
 	result.files.find((f) => f.path === path);
+function proposed(change: ReturnType<typeof file>) {
+	if (!change || change.action === "unchanged") throw Error("No content");
+	return change.content;
+}
 const configPath = ".factory/config.yml";
 const lockPath = ".factory/factory.lock";
 /** What applying the plan would leave behind, with the factory's record of it. */
 function installed(yaml: string) {
 	const files = plan(project(), yaml).files;
 	return {
-		...Object.fromEntries(files.map((f) => [f.path, f.content])),
+		...Object.fromEntries(files.map((f) => [f.path, proposed(f)])),
 		".factory/installation.json": JSON.stringify({
 			version: 1,
-			files: files.map((f) => ({ path: f.path, digest: digest(f.content) })),
+			files: files.map((f) => ({ path: f.path, digest: digest(proposed(f)) })),
 		}),
 	};
 }
@@ -67,7 +72,7 @@ it("proposes the files a new project needs and writes nothing", () => {
 		[configPath, "create", "project"],
 		[lockPath, "create", "factory"],
 	]);
-	expect(parseProjectConfig(file(result, configPath)?.content ?? "")).toEqual(
+	expect(parseProjectConfig(proposed(file(result, configPath)))).toEqual(
 		parseProjectConfig("autonomyLevel: 2"),
 	);
 	expect(result.conflicts).toEqual([]);
@@ -75,9 +80,10 @@ it("proposes the files a new project needs and writes nothing", () => {
 });
 
 it("pins the exact team, agent and skill revisions it selected", () => {
-	const lock = JSON.parse(file(plan(project(), "{}"), lockPath)?.content ?? "");
+	const lock = JSON.parse(proposed(file(plan(project(), "{}"), lockPath)));
 	expect(lock).toMatchObject({
 		version: 1,
+		factory: "a".repeat(40),
 		team: { id: "fullstack-typescript" },
 		skills: {
 			source: "mattpocock/skills",
@@ -110,18 +116,21 @@ it("finds nothing to change after its own installation", () => {
 it("updates files the factory wrote and nobody edited", () => {
 	const result = plan(project(installed("{}")), "autonomyLevel: 3");
 	expect(file(result, configPath)).toMatchObject({ action: "update" });
-	expect(file(result, configPath)?.diff).toContain("-autonomyLevel: 1");
-	expect(file(result, configPath)?.diff).toContain("+autonomyLevel: 3");
+	expect(renderPlan(result)).toContain("-autonomyLevel: 1");
+	expect(renderPlan(result)).toContain("+autonomyLevel: 3");
 });
 
 it("keeps an owner's edited configuration unless other choices are given", () => {
 	const files = installed("{}");
-	const edited = "# Ours\nautonomyLevel: 2\n";
+	const edited = "# Ours: sk-ant-synthetic\nautonomyLevel: 2\n";
 	const root = project({ ...files, [configPath]: edited });
-	expect(file(plan(root), configPath)).toMatchObject({
+	const kept = plan(root);
+	expect(file(kept, configPath)).toEqual({
+		path: configPath,
+		owner: "project",
 		action: "unchanged",
-		content: edited,
 	});
+	expect(JSON.stringify(kept)).not.toContain("sk-ant");
 	const other = plan(root, "autonomyLevel: 3");
 	expect(file(other, configPath)).toMatchObject({
 		action: "conflict",
@@ -145,6 +154,30 @@ it.each([
 	const result = plan(project(files), "{}");
 	expect(file(result, lockPath)).toMatchObject({ action: "conflict", reason });
 	expect(JSON.stringify(result)).not.toContain("someone else's");
+});
+
+it("attributes a file to the factory only when the factory recorded it", () => {
+	const files = installed("{}");
+	const owner = (result: ReturnType<typeof plan>) =>
+		file(result, lockPath)?.owner;
+	expect(owner(plan(project(files)))).toBe("factory");
+	const { ".factory/installation.json": _, ...unrecorded } = files;
+	expect(owner(plan(project(unrecorded)))).toBe("project");
+	expect(owner(plan(project({ [lockPath]: "theirs" })))).toBe("project");
+});
+
+it("changes the plan digest when a conflicting file changes", () => {
+	const conflicting = (content: string) =>
+		plan(project({ [lockPath]: content }), "{}").digest;
+	expect(conflicting("a")).toBe(conflicting("a"));
+	expect(conflicting("a")).not.toBe(conflicting("b"));
+});
+
+it("pins a disabled specialist whose guidance others still inherit", () => {
+	const locked = (yaml: string) =>
+		JSON.parse(proposed(file(plan(project(), yaml), lockPath))).agents;
+	expect(locked("disabledAgents: [react]")).toHaveProperty("react");
+	expect(locked("disabledAgents: [react, nextjs]")).not.toHaveProperty("react");
 });
 
 it("treats a file the owner deleted after installation as their edit", () => {
@@ -219,6 +252,27 @@ it("rejects an installation record it cannot trust", () => {
 		).toThrow("Invalid installation manifest");
 });
 
+it("tracks exactly the ticket states the lifecycle documents", () => {
+	const documented = [
+		...readFileSync("docs/ticket-lifecycle.md", "utf8").matchAll(
+			/^\| `([a-z-]+)` \|/gm,
+		),
+	].map((match) => match[1]);
+	expect(
+		plan(project())
+			.resources.filter((r) => r.kind === "label")
+			.map((r) => r.name),
+	).toEqual(documented);
+});
+
+it("prints untrusted file names without control characters", () => {
+	const name = `.github/workflows/a\u001b[2J\nPlan 0000.yml`;
+	const preview = renderPlan(plan(project({ [name]: "" })));
+	expect(preview).toContain("a\\u001b[2J\\u000aPlan 0000.yml");
+	expect(preview).not.toContain("\u001b");
+	expect(preview.match(/^Plan /gm)).toHaveLength(1);
+});
+
 it("renders a preview naming each change, its owner and conflicts", () => {
 	const preview = renderPlan(
 		plan(project({ [lockPath]: "theirs" }), "autonomyLevel: 2"),
@@ -226,7 +280,9 @@ it("renders a preview naming each change, its owner and conflicts", () => {
 	expect(preview).toContain("create    .factory/config.yml (project)");
 	expect(preview).toContain("+autonomyLevel: 2");
 	expect(preview).toContain(
-		"conflict  .factory/factory.lock: Exists and was not created by the factory",
+		"conflict  .factory/factory.lock (project): Exists and was not created by the factory",
 	);
+	expect(preview).toContain('"revision": "558baad');
+	expect(preview).not.toContain("theirs");
 	expect(preview).toContain("1 conflict to resolve before applying");
 });

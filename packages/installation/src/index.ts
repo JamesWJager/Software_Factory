@@ -15,12 +15,33 @@ export const configPath = ".factory/config.yml";
 export const lockPath = ".factory/factory.lock";
 export const manifestPath = ".factory/installation.json";
 
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+const digests = z.record(z.string(), sha256);
+/**
+ * The revisions a project selected. The factory's own repository keeps a
+ * different file at this path, which pins only the skills it bundles.
+ */
+export const projectLockSchema = z.strictObject({
+	version: z.literal(1),
+	factory: z.string().regex(/^[a-f0-9]{40}$/),
+	team: z.strictObject({ id: z.string(), digest: sha256, bundles: sha256 }),
+	agents: z.record(
+		z.string(),
+		z.strictObject({ version: z.string(), digest: sha256 }),
+	),
+	skills: z.strictObject({
+		source: z.literal("mattpocock/skills"),
+		revision: z.string(),
+	}),
+	local: z.strictObject({ agents: digests, skills: digests }),
+});
+
 const manifestSchema = z.strictObject({
 	version: z.literal(1),
 	files: z.array(
 		z.strictObject({
 			path: z.string().min(1),
-			digest: z.string().regex(/^[a-f0-9]{64}$/),
+			digest: sha256,
 		}),
 	),
 });
@@ -28,15 +49,12 @@ const manifestSchema = z.strictObject({
 /** Who may change a resource after installation: its owner, or the factory. */
 type Owner = "project" | "factory";
 
-export type FileChange = {
-	path: string;
-	owner: Owner;
-	action: "create" | "update" | "unchanged" | "conflict";
-	/** What the file should contain, or already does when unchanged. */
-	content: string;
-	diff?: string;
-	reason?: string;
-};
+/** Never includes existing content the factory did not write: it may be secret. */
+export type FileChange = { path: string; owner: Owner } & (
+	| { action: "unchanged" }
+	| { action: "create" | "update"; content: string; diff: string }
+	| { action: "conflict"; content: string; reason: string }
+);
 export type ResourceChange = {
 	kind: "label" | "secret";
 	name: string;
@@ -84,24 +102,31 @@ function installedDigests(root: string) {
 
 function compareFile(
 	path: string,
-	owner: Owner,
 	content: string,
 	current: string | undefined,
 	installed: string | undefined,
 ): FileChange {
-	const change = { path, owner, content };
+	const untouched = installed === (current && digest(current));
+	const owner =
+		path !== configPath && (current === undefined || installed !== undefined)
+			? "factory"
+			: "project";
+	const change = { path, owner } as const;
 	if (current === content) return { ...change, action: "unchanged" };
-	if (current === undefined && installed === undefined)
-		return { ...change, action: "create", diff: lineDiff("", content) };
-	if (current !== undefined && installed === digest(current))
-		return { ...change, action: "update", diff: lineDiff(current, content) };
+	if (untouched)
+		return {
+			...change,
+			action: current === undefined ? "create" : "update",
+			content,
+			diff: lineDiff(current ?? "", content),
+		};
 	const reason =
 		installed === undefined
 			? "Exists and was not created by the factory"
 			: current === undefined
 				? "Deleted since the factory wrote it"
 				: "Edited since the factory wrote it";
-	return { ...change, action: "conflict", reason };
+	return { ...change, action: "conflict", content, reason };
 }
 
 /** An owner's own formatting and comments stay when the choices are the same. */
@@ -114,49 +139,40 @@ function planConfig(
 	if (current !== undefined) {
 		try {
 			if (stringify(parseProjectConfig(current)) === content)
-				return compareFile(configPath, "project", current, current, installed);
+				return { path: configPath, owner: "project", action: "unchanged" };
 		} catch {
 			// An invalid configuration differs from any valid choices.
 		}
 	}
-	return compareFile(configPath, "project", content, current, installed);
+	return compareFile(configPath, content, current, installed);
 }
 
-/** The exact factory, team, agent and skill revisions the project selected. */
 function lockfile(
 	factoryRoot: string,
+	factoryRevision: string,
 	projectRoot: string,
 	config: ProjectConfig,
 ) {
 	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	const local = (entries: { name: string; digest: string }[]) =>
 		Object.fromEntries(entries.map((entry) => [entry.name, entry.digest]));
-	const shipped = (path: string) =>
-		digest(readFileSync(join(factoryRoot, path), "utf8"));
-	const lock = {
+	const lock = projectLockSchema.parse({
 		version: 1,
+		factory: factoryRevision,
 		team: {
 			id: team.team,
-			digest: shipped(`teams/${team.team}/team.yml`),
-			bundles: shipped("skills/bundles.yml"),
+			digest: team.teamDigest,
+			bundles: team.bundlesDigest,
 		},
 		agents: Object.fromEntries(
-			team.agents
-				.filter((agent) => agent.source === "factory")
-				.map((agent) => [
-					agent.id,
-					{
-						version: agent.version,
-						digest: shipped(`agents/${agent.id}/AGENT.md`),
-					},
-				]),
+			team.pinnedAgents.map(({ id, ...pin }) => [id, pin]),
 		),
 		skills: { source: "mattpocock/skills", revision: team.revision },
 		local: {
 			agents: local(team.localAgents),
 			skills: local(team.localSkills),
 		},
-	};
+	});
 	return `${JSON.stringify(lock, null, 2)}\n`;
 }
 
@@ -218,23 +234,25 @@ function planResources(
  */
 export function planInstallation(input: {
 	factoryRoot: string;
+	/** The commit `factoryRoot` was checked out from. */
+	factoryRevision: string;
 	projectRoot: string;
 	/** Defaults to the project's existing configuration, then to the defaults. */
 	choices?: ProjectConfig;
 	/** Omit when GitHub was not consulted. */
 	resources?: CurrentResources;
 }) {
-	const { factoryRoot, projectRoot } = input;
+	const { factoryRoot, factoryRevision, projectRoot } = input;
 	const installed = installedDigests(projectRoot);
 	const currentConfig = readProjectFile(projectRoot, configPath);
+	const currentLock = readProjectFile(projectRoot, lockPath);
 	const config = input.choices ?? parseProjectConfig(currentConfig ?? "{}");
 	const files = [
 		planConfig(config, currentConfig, installed.get(configPath)),
 		compareFile(
 			lockPath,
-			"factory",
-			lockfile(factoryRoot, projectRoot, config),
-			readProjectFile(projectRoot, lockPath),
+			lockfile(factoryRoot, factoryRevision, projectRoot, config),
+			currentLock,
 			installed.get(lockPath),
 		),
 	];
@@ -249,24 +267,48 @@ export function planInstallation(input: {
 			.filter((file) => file.action === "conflict")
 			.map((file) => file.path),
 	};
-	return { ...plan, digest: digest(JSON.stringify(plan)) };
+	// Covers what is there now, so an approval lapses when that changes.
+	const current = [currentConfig, currentLock].map((text) =>
+		text === undefined ? null : digest(text),
+	);
+	return { ...plan, digest: digest(JSON.stringify([plan, current])) };
 }
 export type InstallationPlan = ReturnType<typeof planInstallation>;
+
+/** Shows names from the project as text, never as terminal instructions. */
+const printable = (text: string) =>
+	text.replace(
+		/[\p{Cc}\p{Cf}\u2028\u2029]/gu,
+		(character) =>
+			`\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
 
 /** A preview for people. Automation should read the plan itself. */
 export function renderPlan(plan: InstallationPlan): string {
 	const row = (action: string, text: string) => `${action.padEnd(10)}${text}`;
+	const indent = (text: string) => text.split("\n").map((line) => `  ${line}`);
 	const lines = ["Files"];
-	for (const { action, path, owner, reason, diff } of plan.files) {
-		lines.push(row(action, `${path}${reason ? `: ${reason}` : ` (${owner})`}`));
-		if (diff) lines.push(...diff.split("\n").map((line) => `  ${line}`));
+	for (const file of plan.files) {
+		const name = `${file.path} (${file.owner})`;
+		if (file.action === "conflict")
+			lines.push(
+				row(file.action, `${name}: ${file.reason}`),
+				"  The factory would write:",
+				...indent(lineDiff("", file.content)),
+			);
+		else lines.push(row(file.action, name));
+		if ("diff" in file) lines.push(...indent(file.diff));
 	}
 	lines.push("", "GitHub resources");
-	for (const { action, kind, name, description } of plan.resources)
-		lines.push(row(action, ` ${kind} ${name}: ${description}`));
+	for (const { action, kind, name, owner, description } of plan.resources)
+		lines.push(row(action, ` ${kind} ${name} (${owner}): ${description}`));
 	const { ciWorkflows } = plan.project;
 	if (ciWorkflows.length)
-		lines.push("", `Existing CI stays as it is: ${ciWorkflows.join(", ")}`);
+		lines.push(
+			"",
+			"Existing CI stays as it is:",
+			...ciWorkflows.map((name) => `  ${printable(name)}`),
+		);
 	const count = plan.conflicts.length;
 	if (count)
 		lines.push(

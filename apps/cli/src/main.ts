@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,7 @@ import {
 } from "../../../packages/config/src/index.js";
 import { discoverRepository } from "../../../packages/discovery/src/index.js";
 import {
+	configPath,
 	planInstallation,
 	renderPlan,
 } from "../../../packages/installation/src/index.js";
@@ -20,7 +22,6 @@ import {
 	resolveProjectTeam,
 } from "../../../packages/registry/src/index.js";
 
-const configPath = ".factory/config.yml";
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
 /** The factory revision this CLI was built from, wherever it is run. */
@@ -32,6 +33,14 @@ function factoryRoot() {
 		directory = parent;
 	}
 	return directory;
+}
+
+/** Known only for a Git checkout until releases carry their own revision. */
+function factoryRevision() {
+	return execFileSync("git", ["rev-parse", "HEAD"], {
+		cwd: factoryRoot(),
+		encoding: "utf8",
+	}).trim();
 }
 
 const commands: Record<
@@ -108,8 +117,11 @@ const commands: Record<
 			});
 			const plan = planInstallation({
 				factoryRoot: factoryRoot(),
+				factoryRevision: factoryRevision(),
 				projectRoot: positionals[0] ?? process.cwd(),
-				...(values.config && { choices: loadProjectConfig(values.config) }),
+				...(values.config !== undefined && {
+					choices: loadProjectConfig(values.config),
+				}),
 			});
 			if (values.json) print(plan);
 			else console.log(renderPlan(plan));

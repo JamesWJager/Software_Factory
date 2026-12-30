@@ -31,7 +31,7 @@ Each file has an owner and an action:
 | `unchanged` | It already matches. An owner's formatting and comments stay. |
 | `conflict` | Someone else created it, or the owner edited or deleted it. |
 
-The command exits with 2 when there is a conflict. A conflict never shows the existing content, which could hold a secret. GitHub labels read `unverified` because the preview does not contact GitHub, and secrets are always a manual step. The plan ends with a digest that changes when any proposed change does.
+The command exits with 2 when there is a conflict. The preview shows what the factory would write but never existing content, which could hold a secret. GitHub labels read `unverified` because the preview does not contact GitHub, and secrets are always a manual step. The plan ends with a digest that changes when a proposed change does, or when a file it would touch does.
 
 ## Resolve skills and teams
 
