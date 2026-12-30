@@ -12,3 +12,4 @@ agents:
   - security
   - reviewer
   - simplification
+required: [reviewer, security]

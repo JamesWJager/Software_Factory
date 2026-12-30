@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { parseDocument } from "yaml";
 import { z } from "zod";
+import { defaultTeam, type ProjectConfig } from "../../config/src/index.js";
 
 const id = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const ids = z
@@ -10,11 +11,15 @@ const ids = z
 	.min(1)
 	.refine((values) => new Set(values).size === values.length, "Duplicate ID");
 const nonblank = z.string().trim().min(1);
+const tasks = z
+	.array(z.enum(["plan", "implement", "review", "diagnose"]))
+	.min(1)
+	.refine((values) => new Set(values).size === values.length, "Duplicate ID");
 const agent = z.strictObject({
 	id,
 	name: nonblank,
 	version: z.string().regex(/^\d+\.\d+\.\d+$/),
-	tasks: ids,
+	tasks,
 	extends: ids.optional(),
 	bundles: ids.optional(),
 	skills: ids.optional(),
@@ -38,20 +43,27 @@ const provenanceSchema = z.strictObject({
 	skills: z.record(id, z.record(z.string(), digest)),
 });
 
-function skillFiles(root: string, directory = ""): Record<string, string> {
+/** The SHA-256 digest of every file below a folder of guidance. */
+function guidanceFiles(root: string, directory = ""): Record<string, string> {
 	const hashes: Record<string, string> = Object.create(null);
 	for (const entry of readdirSync(join(root, directory), {
 		withFileTypes: true,
 	})) {
 		const path = posix.join(directory, entry.name);
-		if (entry.isDirectory()) Object.assign(hashes, skillFiles(root, path));
+		if (entry.isDirectory()) Object.assign(hashes, guidanceFiles(root, path));
 		else if (entry.isFile())
 			hashes[path] = createHash("sha256")
 				.update(readFileSync(join(root, path)))
 				.digest("hex");
-		else throw Error(`Invalid pinned skill file: ${path}`);
+		else throw Error(`Invalid guidance file: ${path}`);
 	}
 	return hashes;
+}
+
+function guidanceDigest(files: Record<string, string>) {
+	return createHash("sha256")
+		.update(JSON.stringify(Object.entries(files).sort()))
+		.digest("hex");
 }
 
 const dependencies: Record<string, string[]> = {
@@ -94,44 +106,73 @@ export function resolve(
 	for (const name of names) visit(name);
 	return [...done];
 }
-export function registry(root: string) {
+type AgentDefinition = z.infer<typeof agent>;
+
+const skillSchema = z.strictObject({
+	name: id,
+	description: nonblank,
+	"disable-model-invocation": z.boolean().optional(),
+	metadata: z
+		.record(z.string(), z.union([nonblank, z.record(z.string(), nonblank)]))
+		.optional(),
+});
+const teamSchema = z.strictObject({ id, agents: ids, required: ids });
+const lockSchema = z.strictObject({
+	source: z.literal("mattpocock/skills"),
+	revision: z.string().regex(/^[a-f0-9]{40}$/),
+	skills: ids,
+});
+
+function validate<T>(schema: z.ZodType<T>, input: unknown, path: string): T {
+	const result = schema.safeParse(input);
+	if (!result.success) {
+		const fields = result.error.issues.map(
+			(issue) =>
+				`${issue.path.join(".") || "root"} (${issue.code === "custom" ? "Duplicate ID" : issue.code})`,
+		);
+		throw Error(`Invalid manifest ${path}: ${fields.join(", ")}`);
+	}
+	return result.data;
+}
+
+function metadata(root: string, path: string) {
+	if (!lstatSync(join(root, path)).isFile())
+		throw Error(`Invalid manifest: ${path}`);
+	const text = readFileSync(join(root, path), "utf8");
+	const header = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1];
+	if (!header) throw Error(`Missing frontmatter: ${path}`);
+	return parseManifest(header, path);
+}
+
+function readAgent(root: string, directory: string, name: string) {
+	const path = posix.join(directory, name, "AGENT.md");
+	const member = validate(agent, metadata(root, path), path);
+	if (member.id !== name) throw Error(`Agent ID mismatch: ${name}`);
+	return member;
+}
+
+/** Validates a skill folder and returns the SHA-256 digest of each file. */
+function readSkill(root: string, directory: string, name: string) {
+	const path = posix.join(directory, name, "SKILL.md");
+	const data = validate(skillSchema, metadata(root, path), path);
+	if (data.name !== name) throw Error(`Skill name mismatch: ${name}`);
+	return guidanceFiles(join(root, directory, name));
+}
+
+function loadPinnedSkills(root: string) {
 	const read = (path: string) => readFileSync(join(root, path), "utf8");
-	function metadata(path: string) {
-		if (!lstatSync(join(root, path)).isFile())
-			throw Error(`Invalid manifest: ${path}`);
-		const header = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(read(path))?.[1];
-		if (!header) throw Error(`Missing frontmatter: ${path}`);
-		return parseManifest(header, path);
-	}
-	function validate<T>(schema: z.ZodType<T>, input: unknown, path: string): T {
-		const result = schema.safeParse(input);
-		if (!result.success) {
-			const fields = result.error.issues.map(
-				(issue) =>
-					`${issue.path.join(".") || "root"} (${issue.code === "custom" ? "Duplicate ID" : issue.code})`,
-			);
-			throw Error(`Invalid manifest ${path}: ${fields.join(", ")}`);
-		}
-		return result.data;
-	}
-	const lockSchema = z.strictObject({
-		source: z.literal("mattpocock/skills"),
-		revision: z.string().regex(/^[a-f0-9]{40}$/),
-		skills: ids,
-	});
 	const lock = validate(
 		lockSchema,
 		JSON.parse(read(".factory/factory.lock")),
 		".factory/factory.lock",
 	);
-	const skills = new Set(lock.skills);
 	const provenance = provenanceSchema.parse(
 		JSON.parse(read("vendor/mattpocock/provenance.json")),
 	);
 	if (provenance.revision !== lock.revision)
 		throw Error("Pinned revision does not match vendored snapshot");
 	if (
-		Object.keys(provenance.skills).length !== skills.size ||
+		Object.keys(provenance.skills).length !== lock.skills.length ||
 		lock.skills.some((name) => !Object.hasOwn(provenance.skills, name))
 	)
 		throw Error("Pinned skills do not match vendored snapshot");
@@ -139,22 +180,10 @@ export function registry(root: string) {
 		if (!lstatSync(join(root, path)).isDirectory())
 			throw Error("Invalid pinned skill directory");
 	}
-	for (const name of skills) {
-		const directory = join(root, ".agents/skills", name);
-		if (!lstatSync(directory).isDirectory())
+	for (const name of lock.skills) {
+		if (!lstatSync(join(root, ".agents/skills", name)).isDirectory())
 			throw Error(`Invalid pinned skill directory: ${name}`);
-		const skillPath = `.agents/skills/${name}/SKILL.md`;
-		const skillSchema = z.strictObject({
-			name: id,
-			description: nonblank,
-			"disable-model-invocation": z.boolean().optional(),
-			metadata: z
-				.record(z.string(), z.union([nonblank, z.record(z.string(), nonblank)]))
-				.optional(),
-		});
-		const data = validate(skillSchema, metadata(skillPath), skillPath);
-		if (data.name !== name) throw Error(`Skill name mismatch: ${name}`);
-		const actual = skillFiles(directory);
+		const actual = readSkill(root, ".agents/skills", name);
 		const expected = provenance.skills[name] ?? {};
 		if (
 			Object.keys(actual).length !== Object.keys(expected).length ||
@@ -165,55 +194,87 @@ export function registry(root: string) {
 		)
 			throw Error(`Pinned skill integrity mismatch: ${name}`);
 	}
+	const skills = new Set(lock.skills);
 	resolve(lock.skills, skills);
-	const bundlePath = "skills/bundles.yml";
+	return { skills, revision: lock.revision };
+}
+
+function loadBundles(root: string, skills: Set<string>) {
+	const path = "skills/bundles.yml";
 	const bundles = new Map(
 		Object.entries(
 			validate(
 				bundlesSchema,
-				parseManifest(read(bundlePath), bundlePath),
-				bundlePath,
+				parseManifest(readFileSync(join(root, path), "utf8"), path),
+				path,
 			),
 		),
 	);
-	const bundleRequirements = Object.fromEntries(
+	const requirements = Object.fromEntries(
 		[...bundles].map(([name, bundle]) => [name, bundle.requires ?? []]),
 	);
 	const bundleSkills = (names: string[]) =>
 		resolve(
 			names,
 			new Set(bundles.keys()),
-			bundleRequirements,
+			requirements,
 			"skill bundle",
 		).flatMap((name) => bundles.get(name)?.skills ?? []);
 	// Validate every bundle, including those no agent uses yet.
 	resolve(bundleSkills([...bundles.keys()]), skills);
-	const teamPath = "teams/fullstack-typescript/team.yml";
+	return bundleSkills;
+}
+
+function loadTeam(root: string, name: string) {
+	const path = `teams/${name}/team.yml`;
 	const team = validate(
-		z.strictObject({ id, agents: ids }),
-		parseManifest(read(teamPath), teamPath),
-		teamPath,
+		teamSchema,
+		parseManifest(readFileSync(join(root, path), "utf8"), path),
+		path,
 	);
-	if (team.id !== "fullstack-typescript") throw Error("Team ID mismatch");
-	const definitions = team.agents.map((name) => {
-		const path = `agents/${name}/AGENT.md`;
-		const member = validate(agent, metadata(path), path);
-		if (member.id !== name) throw Error(`Agent ID mismatch: ${name}`);
-		return member;
-	});
-	const definitionById = new Map(definitions.map((a) => [a.id, a]));
+	if (team.id !== name) throw Error("Team ID mismatch");
+	for (const required of team.required)
+		if (!team.agents.includes(required))
+			throw Error(`Required agent is not in the team: ${required}`);
+	return team;
+}
+
+/** Everything the factory ships, read and validated from its own revision. */
+function loadFactory(root: string) {
+	const { skills, revision } = loadPinnedSkills(root);
+	const bundleSkills = loadBundles(root, skills);
+	const teams = new Map(
+		readdirSync(join(root, "teams")).map((name) => [
+			name,
+			loadTeam(root, name),
+		]),
+	);
+	const registered = new Set([...teams.values()].flatMap((t) => t.agents));
+	const definitions = new Map(
+		[...registered].map((name) => [name, readAgent(root, "agents", name)]),
+	);
+	for (const name of readdirSync(join(root, "agents")))
+		if (!registered.has(name)) throw Error(`Unregistered agent: ${name}`);
+	return { skills, revision, bundleSkills, teams, definitions };
+}
+
+function resolveAgents(
+	members: string[],
+	definitions: Map<string, AgentDefinition>,
+	skills: Set<string>,
+	bundleSkills: (names: string[]) => string[],
+) {
 	const parents = Object.fromEntries(
-		definitions.map((a) => [a.id, a.extends ?? []]),
+		[...definitions].map(([name, a]) => [name, a.extends ?? []]),
 	);
-	const agents = definitions.map((member) => {
+	const available = new Set(definitions.keys());
+	const define = (name: string) => definitions.get(name) ?? [];
+	return members.flatMap(define).map((member) => {
 		// Ancestors come first, so specialists refine the guidance they inherit.
 		// Tasks stay as declared: inherited expertise never grants extra work.
-		const lineage = resolve(
-			[member.id],
-			new Set(definitionById.keys()),
-			parents,
-			"agent",
-		).flatMap((name) => definitionById.get(name) ?? []);
+		const lineage = resolve([member.id], available, parents, "agent").flatMap(
+			define,
+		);
 		const memberSkills = resolve(
 			lineage.flatMap((a) => [
 				...bundleSkills(a.bundles ?? []),
@@ -228,12 +289,110 @@ export function registry(root: string) {
 			skills: memberSkills,
 		};
 	});
-	for (const name of readdirSync(join(root, "agents")))
-		if (!team.agents.includes(name)) throw Error(`Unregistered agent: ${name}`);
+}
+
+export function registry(root: string) {
+	const factory = loadFactory(root);
+	const team = factory.teams.get(defaultTeam);
+	if (!team) throw Error(`Unknown team: ${defaultTeam}`);
 	return {
 		team: team.id,
+		agents: resolveAgents(
+			team.agents,
+			factory.definitions,
+			factory.skills,
+			factory.bundleSkills,
+		),
+		skills: factory.skills.size,
+		revision: factory.revision,
+	};
+}
+
+/** Lists a project's own agents or skills, refusing links out of the project. */
+function localEntries(root: string, kind: "agents" | "skills") {
+	for (const path of [".factory", `.factory/${kind}`]) {
+		const found = lstatSync(join(root, path), { throwIfNoEntry: false });
+		if (!found) return [];
+		if (!found.isDirectory()) throw Error(`Invalid local directory: ${path}`);
+	}
+	const entries = readdirSync(join(root, `.factory/${kind}`), {
+		withFileTypes: true,
+	});
+	for (const entry of entries)
+		if (!entry.isDirectory())
+			throw Error(`Invalid local directory: .factory/${kind}/${entry.name}`);
+	return entries.map((entry) => entry.name).sort();
+}
+
+/**
+ * Resolves the team a project selected with its own agents and skills added.
+ * A project can only add guidance or leave optional specialists out: it cannot
+ * replace what the factory ships or drop the reviewers the team requires.
+ * Read `projectRoot` and `config` from the trusted revision, never from the
+ * proposed change.
+ */
+export function resolveProjectTeam(
+	factoryRoot: string,
+	projectRoot: string,
+	config: ProjectConfig,
+) {
+	const factory = loadFactory(factoryRoot);
+	const team = factory.teams.get(config.team);
+	if (!team) throw Error(`Unknown team: ${config.team}`);
+	const disabled = new Set(config.disabledAgents);
+	for (const name of disabled) {
+		if (!team.agents.includes(name))
+			throw Error(`Unknown agent in disabledAgents: ${name}`);
+		if (team.required.includes(name))
+			throw Error(`Cannot disable required agent: ${name}`);
+	}
+	const localSkills = localEntries(projectRoot, "skills").map((name) => {
+		if (factory.skills.has(name))
+			throw Error(`Cannot replace pinned skill: ${name}`);
+		const files = readSkill(projectRoot, ".factory/skills", name);
+		return { name, digest: guidanceDigest(files) };
+	});
+	const localDefinitions = localEntries(projectRoot, "agents").map((name) => {
+		if (factory.definitions.has(name))
+			throw Error(`Cannot replace built-in agent: ${name}`);
+		return readAgent(projectRoot, ".factory/agents", name);
+	});
+	const localAgents = localDefinitions.map(({ id: name }) => ({
+		name,
+		digest: guidanceDigest(
+			guidanceFiles(join(projectRoot, ".factory/agents", name)),
+		),
+	}));
+	const agents = resolveAgents(
+		[...team.agents, ...localDefinitions.map((a) => a.id)].filter(
+			(name) => !disabled.has(name),
+		),
+		new Map([
+			...factory.definitions,
+			...localDefinitions.map((a) => [a.id, a] as const),
+		]),
+		new Set([...factory.skills, ...localSkills.map((s) => s.name)]),
+		factory.bundleSkills,
+	).map((member) => ({
+		...member,
+		source: factory.definitions.has(member.id)
+			? ("factory" as const)
+			: ("project" as const),
+	}));
+	// Otherwise a local agent could stand in for a required reviewer.
+	const reserved = agents
+		.filter((a) => team.required.includes(a.id))
+		.flatMap((a) => a.capabilities);
+	for (const member of agents)
+		for (const capability of member.capabilities)
+			if (member.source === "project" && reserved.includes(capability))
+				throw Error(`Reserved capability for ${member.id}: ${capability}`);
+	return {
+		team: team.id,
+		required: team.required,
 		agents,
-		skills: skills.size,
-		revision: lock.revision,
+		localAgents,
+		localSkills,
+		revision: factory.revision,
 	};
 }

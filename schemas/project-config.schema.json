@@ -12,6 +12,13 @@
       "type": "string",
       "pattern": "^(?!(?:sk-|ghp-|gho-|github-pat-|xox[baprs]-))[a-z][a-z0-9-]*$"
     },
+    "disabledAgents": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!(?:sk-|ghp-|gho-|github-pat-|xox[baprs]-))[a-z][a-z0-9-]*$"
+      }
+    },
     "securityProfile": {
       "default": "team",
       "type": "string",

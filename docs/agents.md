@@ -4,7 +4,7 @@
 
 During onboarding, an interactive wizard will use Matt Pocock’s `/wizard` and `/setup-matt-pocock-skills` guidance. It will inspect dependencies, frameworks, databases, tests, automation, project documentation, and existing agent instructions. The owner reviews the proposed team and configuration before enabling automation.
 
-Projects can add specialists under `.factory/agents/`, supply skills under `.factory/skills/`, extend built-in specialists, and disable ones they do not need. Project permissions and protected change rules apply to these extensions.
+Projects can [customize the team](configuration.md#customize-the-team): add specialists under `.factory/agents/`, supply skills under `.factory/skills/`, extend built-in specialists, and disable ones they do not need. Required reviewers always stay. Project permissions and protected change rules apply to these extensions.
 
 The default identity profile groups GitHub Apps by responsibility, such as engineering and review. Owners can instead give individual specialists dedicated Apps. Each run records the specialist separately so shared identities preserve attribution.
 

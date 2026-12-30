@@ -140,3 +140,23 @@ it.each([
 	expect(result.stdout).toBe("");
 	expect(result.stderr).not.toContain("Usage");
 });
+
+it("prints the team a project resolves to from outside the factory", () => {
+	const project = join(workspace, "team-project");
+	mkdirSync(join(project, ".factory"), { recursive: true });
+	const file = join(project, ".factory/config.yml");
+	const run = () =>
+		spawnSync(process.execPath, [cli, "team"], {
+			encoding: "utf8",
+			cwd: project,
+		});
+	writeFileSync(file, "disabledAgents: [css]");
+	const resolved = run();
+	expect(resolved.status).toBe(0);
+	expect(JSON.parse(resolved.stdout).agents).toHaveLength(11);
+	writeFileSync(file, "disabledAgents: [security]");
+	const refused = run();
+	expect(refused.status).toBe(1);
+	expect(refused.stdout).toBe("");
+	expect(refused.stderr).toContain("Cannot disable required agent: security");
+});

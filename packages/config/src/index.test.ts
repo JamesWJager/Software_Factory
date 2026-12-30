@@ -1,6 +1,18 @@
-import { readFileSync } from "node:fs";
+import {
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
-import { parseProjectConfig, projectConfigJsonSchema } from "./index.js";
+import {
+	loadProjectConfig,
+	parseProjectConfig,
+	projectConfigJsonSchema,
+} from "./index.js";
 
 it("loads minimal YAML with conservative documented defaults", () => {
 	expect(parseProjectConfig("{}")).toEqual({
@@ -95,4 +107,17 @@ it("keeps the distributed editor schema in sync with canonical validation", () =
 	expect(
 		JSON.parse(readFileSync("schemas/project-config.schema.json", "utf8")),
 	).toEqual(projectConfigJsonSchema());
+});
+
+it("refuses a configuration file that is a symbolic link", () => {
+	const root = mkdtempSync(join(tmpdir(), "factory-config-"));
+	try {
+		writeFileSync(join(root, "elsewhere.yml"), "autonomyLevel: 3");
+		symlinkSync(join(root, "elsewhere.yml"), join(root, "config.yml"));
+		expect(() => loadProjectConfig(join(root, "config.yml"))).toThrow(
+			"Project configuration is not a regular file",
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

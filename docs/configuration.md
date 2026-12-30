@@ -48,5 +48,26 @@ Credential fields accept only uppercase GitHub Actions secret names, never value
 The schema rejects unknown fields even inside nested sections and recognizable
 credential formats; arbitrary strings disguised as identifiers cannot reliably be
 identified as secrets. Do not put actual credentials in any configuration field.
-Team and model names are lowercase slugs. Team existence, overrides and policy
-resolution are separate tasks.
+Team and model names are lowercase slugs.
+
+## Customize the team
+
+Set `team` to a team the factory ships and list any specialists you do not need in
+`disabledAgents`. Add your own under `.factory/agents/<id>/AGENT.md`, with local
+guidance under `.factory/skills/<name>/SKILL.md`. A local agent can
+[extend a built-in one](agents.md#compose-a-specialist), including a disabled one.
+
+Run `node dist/apps/cli/src/main.js team [project]` to see the resolved team. The
+command fails if an override:
+
+- replaces a built-in agent or a pinned skill
+- disables a reviewer listed under `required` in the shipped team definition, or
+  gives a local agent that reviewer's capability
+- refers to a missing team, agent, skill, bundle or task
+- uses a symbolic link in the configuration, local agents or local skills
+
+Local agents receive the same [role permissions](security.md#authorize-the-work) as
+built-in ones and cannot grant themselves more. The output includes a digest for
+each local agent and skill so a later run can detect a change. The command reads the
+directory it is given; it does not verify that it comes from a trusted revision. A
+project `factory.lock` and `.factory/policies/` have no effect yet.
