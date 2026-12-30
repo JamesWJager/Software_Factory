@@ -4,7 +4,8 @@ name: General Engineer
 version: 0.1.0
 capabilities: [general]
 tasks: [implement,review]
-skills: [implement,tdd,diagnosing-bugs,pr,code-review]
+bundles: [implementation]
+skills: [pr,code-review]
 ---
 
 # General Engineer

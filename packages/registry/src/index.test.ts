@@ -45,7 +45,14 @@ const roots: string[] = [];
 function fixture() {
 	const root = mkdtempSync(join(tmpdir(), "factory-registry-"));
 	roots.push(root);
-	for (const dir of [".factory", ".agents", "agents", "teams", "vendor"]) {
+	for (const dir of [
+		".factory",
+		".agents",
+		"agents",
+		"skills",
+		"teams",
+		"vendor",
+	]) {
 		cpSync(dir, join(root, dir), { recursive: true });
 	}
 	return root;
@@ -166,4 +173,139 @@ it("rejects missing vendored skill files", () => {
 	const root = fixture();
 	rmSync(join(root, ".agents/skills/tdd/tests.md"));
 	expect(() => registry(root)).toThrow(/integrity/i);
+});
+
+function defineAgent(root: string, id: string, fields: string) {
+	writeFileSync(
+		join(root, `agents/${id}/AGENT.md`),
+		`---\nid: ${id}\nname: ${id}\nversion: 0.1.0\n${fields}\n---\n\n# ${id}\n`,
+	);
+}
+function inspect(root: string, id: string) {
+	return registry(root).agents.find((a) => a.id === id);
+}
+
+it("inherits skills and capabilities from ancestors before its own, once, but never tasks", () => {
+	const root = fixture();
+	defineAgent(
+		root,
+		"typescript",
+		"capabilities: [typescript]\ntasks: [implement,review]\nskills: [grilling]",
+	);
+	defineAgent(
+		root,
+		"react",
+		"extends: [typescript]\ncapabilities: [react]\ntasks: [implement]\nskills: [pr]",
+	);
+	defineAgent(
+		root,
+		"css",
+		"extends: [typescript]\ncapabilities: [css]\ntasks: [implement]\nskills: [wizard,pr]",
+	);
+	defineAgent(
+		root,
+		"nextjs",
+		"extends: [react,css]\ncapabilities: [nextjs,react]\ntasks: [review]\nskills: [retro,grilling]",
+	);
+	expect(inspect(root, "nextjs")).toMatchObject({
+		capabilities: ["typescript", "react", "css", "nextjs"],
+		tasks: ["review"],
+		skills: ["grilling", "pr", "wizard", "writing-for-agents", "retro"],
+	});
+});
+
+const base = "capabilities: [any]\ntasks: [review]";
+
+it("rejects an agent that resolves to no skills", () => {
+	const root = fixture();
+	defineAgent(root, "react", base);
+	expect(() => registry(root)).toThrow("Agent has no skills: react");
+});
+
+it("rejects a missing parent and names the agent that requires it", () => {
+	const root = fixture();
+	defineAgent(root, "react", `${base}\nextends: [absent]\nskills: [pr]`);
+	expect(() => registry(root)).toThrow(
+		"Missing agent: absent (required by react)",
+	);
+});
+
+it("rejects circular inheritance and shows the cycle", () => {
+	const root = fixture();
+	defineAgent(root, "react", `${base}\nextends: [nextjs]\nskills: [pr]`);
+	defineAgent(root, "nextjs", `${base}\nextends: [react]\nskills: [pr]`);
+	expect(() => registry(root)).toThrow(
+		/Circular agent dependency: (react -> nextjs -> react|nextjs -> react -> nextjs)$/,
+	);
+});
+
+function defineBundles(root: string, text: string) {
+	writeFileSync(join(root, "skills/bundles.yml"), text);
+}
+
+it("expands inherited and own bundles before individual skills, once", () => {
+	const root = fixture();
+	defineBundles(
+		root,
+		`authoring:
+  requires: [shared]
+  skills: [retro]
+shared:
+  skills: [wizard, grilling]
+checking:
+  requires: [shared]
+  skills: [pr, grilling]
+`,
+	);
+	defineAgent(root, "react", `${base}\nbundles: [authoring]`);
+	defineAgent(
+		root,
+		"nextjs",
+		`${base}\nextends: [react]\nbundles: [checking]\nskills: [to-spec,wizard]`,
+	);
+	// Members of the shipped team may name bundles this fixture replaced.
+	for (const id of ["typescript", "database", "general"])
+		defineAgent(root, id, `${base}\nskills: [pr]`);
+	expect(inspect(root, "nextjs")?.skills).toEqual([
+		"wizard",
+		"grilling",
+		"writing-for-agents",
+		"retro",
+		"pr",
+		"to-spec",
+	]);
+});
+
+it("rejects an agent reference to a missing bundle", () => {
+	const root = fixture();
+	defineAgent(root, "react", `${base}\nbundles: [absent]`);
+	expect(() => registry(root)).toThrow("Missing skill bundle: absent");
+});
+
+it.each([
+	[
+		"a missing required bundle",
+		"unused: {requires: [absent], skills: [pr]}",
+		"Missing skill bundle: absent (required by unused)",
+	],
+	[
+		"a circular bundle",
+		"unused: {requires: [other], skills: [pr]}\nother: {requires: [unused], skills: [pr]}",
+		"Circular skill bundle dependency: unused -> other -> unused",
+	],
+	[
+		"an unpinned skill",
+		"unused: {skills: [not-pinned]}",
+		"Missing skill: not-pinned",
+	],
+	[
+		"an unknown field",
+		"unused: {skills: [pr], permissions: [write]}",
+		"Invalid manifest skills/bundles.yml",
+	],
+])("rejects %s even when no agent uses the bundle", (_, text, message) => {
+	const root = fixture();
+	const path = join(root, "skills/bundles.yml");
+	defineBundles(root, `${readFileSync(path, "utf8")}${text}\n`);
+	expect(() => registry(root)).toThrow(message);
 });

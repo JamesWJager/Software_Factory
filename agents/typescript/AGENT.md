@@ -4,7 +4,8 @@ name: TypeScript Engineer
 version: 0.1.0
 capabilities: [typescript]
 tasks: [implement,review]
-skills: [implement,tdd,diagnosing-bugs,code-review]
+bundles: [implementation]
+skills: [code-review]
 ---
 
 # TypeScript Engineer

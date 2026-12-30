@@ -20,7 +20,7 @@ Keep the minimal project configuration in `.factory/config.yml` and exact revisi
 
 ## Resolve skills and teams
 
-Install selected [Matt Pocock skills](https://github.com/mattpocock/skills) and their dependencies automatically at pinned revisions. Preserve attribution, detect duplicate installations, and allow additional libraries. The following bundles describe intent. Check availability at the selected upstream revision, including the in-progress factory design skill.
+Install selected [Matt Pocock skills](https://github.com/mattpocock/skills) and their dependencies automatically at pinned revisions. Preserve attribution, detect duplicate installations, and allow additional libraries. The following bundles match [skills/bundles.yml](../skills/bundles.yml), which is authoritative. Check availability at the selected upstream revision, including the in-progress factory design skill.
 
 | Bundle | Skills |
 | --- | --- |

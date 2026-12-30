@@ -4,7 +4,7 @@ Read [AGENTS.md](AGENTS.md), the [code of conduct](CODE_OF_CONDUCT.md), and the 
 
 ## Add a specialist
 
-Follow the [React example](agents/react/AGENT.md). Give the folder and id the same unique lowercase slug. Declare the version, capabilities, tasks, and available skills. Write concrete checks the specialist performs. Register it in the reference team, add a resolution test, and inspect the result from the CLI. Expertise never grants authority.
+Follow the [React example](agents/react/AGENT.md). Give the folder and id the same unique lowercase slug. Declare the version, capabilities, tasks, and available skills. Reuse existing expertise with [`extends` and `bundles`](docs/agents.md#compose-a-specialist). Write concrete checks the specialist performs. Register it in the reference team, add a resolution test, and inspect the result from the CLI. Expertise never grants authority.
 
 ## Propose a skill
 

@@ -4,7 +4,8 @@ name: Database Engineer
 version: 0.1.0
 capabilities: [database]
 tasks: [implement,review]
-skills: [implement,tdd,diagnosing-bugs,code-review]
+bundles: [implementation]
+skills: [code-review]
 ---
 
 # Database Engineer

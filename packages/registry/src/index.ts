@@ -15,9 +15,15 @@ const agent = z.strictObject({
 	name: nonblank,
 	version: z.string().regex(/^\d+\.\d+\.\d+$/),
 	tasks: ids,
-	skills: ids,
+	extends: ids.optional(),
+	bundles: ids.optional(),
+	skills: ids.optional(),
 	capabilities: ids,
 });
+const bundlesSchema = z.record(
+	id,
+	z.strictObject({ requires: ids.optional(), skills: ids }),
+);
 function parseManifest(text: string, path: string): unknown {
 	const document = parseDocument(text);
 	if (document.errors.length || document.warnings.length)
@@ -64,16 +70,24 @@ export function resolve(
 	names: string[],
 	available: Set<string>,
 	edges = dependencies,
+	kind = "skill",
 ) {
 	const done = new Set<string>(),
 		active = new Set<string>();
-	function visit(name: string) {
+	function visit(name: string, requiredBy?: string) {
 		if (done.has(name)) return;
-		if (!available.has(name)) throw Error(`Missing skill: ${name}`);
-		if (active.has(name)) throw Error(`Circular skill dependency: ${name}`);
+		if (!available.has(name))
+			throw Error(
+				`Missing ${kind}: ${name}${requiredBy ? ` (required by ${requiredBy})` : ""}`,
+			);
+		if (active.has(name)) {
+			const path = [...active];
+			const cycle = [...path.slice(path.indexOf(name)), name].join(" -> ");
+			throw Error(`Circular ${kind} dependency: ${cycle}`);
+		}
 		active.add(name);
 		for (const next of Object.hasOwn(edges, name) ? (edges[name] ?? []) : [])
-			visit(next);
+			visit(next, name);
 		active.delete(name);
 		done.add(name);
 	}
@@ -152,6 +166,28 @@ export function registry(root: string) {
 			throw Error(`Pinned skill integrity mismatch: ${name}`);
 	}
 	resolve(lock.skills, skills);
+	const bundlePath = "skills/bundles.yml";
+	const bundles = new Map(
+		Object.entries(
+			validate(
+				bundlesSchema,
+				parseManifest(read(bundlePath), bundlePath),
+				bundlePath,
+			),
+		),
+	);
+	const bundleRequirements = Object.fromEntries(
+		[...bundles].map(([name, bundle]) => [name, bundle.requires ?? []]),
+	);
+	const bundleSkills = (names: string[]) =>
+		resolve(
+			names,
+			new Set(bundles.keys()),
+			bundleRequirements,
+			"skill bundle",
+		).flatMap((name) => bundles.get(name)?.skills ?? []);
+	// Validate every bundle, including those no agent uses yet.
+	resolve(bundleSkills([...bundles.keys()]), skills);
 	const teamPath = "teams/fullstack-typescript/team.yml";
 	const team = validate(
 		z.strictObject({ id, agents: ids }),
@@ -159,11 +195,38 @@ export function registry(root: string) {
 		teamPath,
 	);
 	if (team.id !== "fullstack-typescript") throw Error("Team ID mismatch");
-	const agents = team.agents.map((name) => {
+	const definitions = team.agents.map((name) => {
 		const path = `agents/${name}/AGENT.md`;
 		const member = validate(agent, metadata(path), path);
 		if (member.id !== name) throw Error(`Agent ID mismatch: ${name}`);
-		return { ...member, skills: resolve(member.skills, skills) };
+		return member;
+	});
+	const definitionById = new Map(definitions.map((a) => [a.id, a]));
+	const parents = Object.fromEntries(
+		definitions.map((a) => [a.id, a.extends ?? []]),
+	);
+	const agents = definitions.map((member) => {
+		// Ancestors come first, so specialists refine the guidance they inherit.
+		// Tasks stay as declared: inherited expertise never grants extra work.
+		const lineage = resolve(
+			[member.id],
+			new Set(definitionById.keys()),
+			parents,
+			"agent",
+		).flatMap((name) => definitionById.get(name) ?? []);
+		const memberSkills = resolve(
+			lineage.flatMap((a) => [
+				...bundleSkills(a.bundles ?? []),
+				...(a.skills ?? []),
+			]),
+			skills,
+		);
+		if (!memberSkills.length) throw Error(`Agent has no skills: ${member.id}`);
+		return {
+			...member,
+			capabilities: [...new Set(lineage.flatMap((a) => a.capabilities))],
+			skills: memberSkills,
+		};
 	});
 	for (const name of readdirSync(join(root, "agents")))
 		if (!team.agents.includes(name)) throw Error(`Unregistered agent: ${name}`);

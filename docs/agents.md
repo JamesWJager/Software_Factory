@@ -27,6 +27,17 @@ A specialist reuses expertise across tasks. The following combinations illustrat
 | Diagnose | NestJS and bug diagnosis |
 | Review | NestJS, code review, and project architecture |
 
+## Compose a specialist
+
+The registry resolves two optional fields in `AGENT.md`:
+
+- `extends` lists agents whose skills and capabilities the specialist inherits. A specialist can extend several.
+- `bundles` lists groups from [skills/bundles.yml](../skills/bundles.yml). A bundle can name other bundles in `requires`.
+
+For example, the Next.js specialist declares `extends: [react]` and adds its own capability. Inherited entries come first, then the specialist's bundles, then its individual `skills`. Each entry appears once, and skill dependencies load before the skills that need them. Tasks are never inherited, so each specialist declares its own. An agent must resolve to at least one skill.
+
+Validation rejects missing references and cycles, including in unused bundles. Run `inspect <agent-id>` from the CLI to see the resolved result. Combining specialist guidance text into run instructions is planned separately.
+
 ## Preserve useful knowledge
 
 | Scope | What carries forward |
