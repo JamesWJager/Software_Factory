@@ -70,3 +70,29 @@ The **Agent** accountable for integrating contributions and addressing feedback 
 
 **Identity Profile**:
 An installation's mapping from **Roles** or individual **Agents** to **Identities**.
+
+## Tickets and review
+
+**Specification**:
+An agreed description of the intended outcome, constraints, and acceptance criteria for a change.
+
+**Ticket**:
+A unit of work tracked independently against a **Specification** or a reported problem.
+
+**Complexity**:
+An estimate of the effort and coordination a **Ticket** requires.
+
+**Risk**:
+The potential harm if a change fails, independent of its **Complexity**.
+
+**Blocking Finding**:
+A review finding that must be resolved before the change can merge.
+
+**Rework**:
+A follow-up **Task** assigned to the **Lead Agent** to correct an existing change.
+
+**Adjudication**:
+An independent assessment of conflicting findings against the **Specification**, project standards, and evidence.
+
+**Development Verification**:
+The checks that establish whether a merged change works on the development branch.

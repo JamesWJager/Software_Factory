@@ -29,6 +29,8 @@ Human review is the default. Owners explicitly enable further automation. Protec
 
 ## Design
 
+- [Ticket lifecycle and review policy](docs/ticket-lifecycle.md)
+- [How the factory enforces review decisions](docs/adr/0004-review-enforcement.md)
 - [Specialists, routing, and learning](docs/agents.md)
 - [Why specialists share skills](docs/adr/0003-compose-specialists.md)
 - [Glossary](GLOSSARY.md)

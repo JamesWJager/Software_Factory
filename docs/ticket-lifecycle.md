@@ -1,0 +1,54 @@
+# From request to verified change
+
+This document describes the agreed design. Automation is still pending.
+
+## Planning and eligibility
+
+A planning agent uses `/grill-with-docs` for open questions, `/to-spec` for agreed requirements, and `/to-tickets` for independently deliverable work and dependencies. A complete request can proceed unattended within the project's autonomy level. If a decision is missing, the agent asks in the ticket tracker and ends the run. An answer triggers reassessment.
+
+The orchestrator maps these states to the project's ticket tracker. Only eligible tickets can enter implementation. An explicitly trusted source may bypass manual triage under project policy. Dependency, capacity, risk, and approval rules still apply.
+
+| State | Meaning |
+| --- | --- |
+| `needs-triage` | Assess scope and eligibility. |
+| `needs-info` | Await clarification. |
+| `ready-for-agent` | Eligible for scheduling. |
+| `blocked` | Await a prerequisite. |
+| `in-progress` | A lead owns implementation or active rework. |
+| `in-review` | Check the proposed change and review it. |
+| `needs-rework` | Return findings to the lead. |
+| `needs-approval` | Await required human approval. |
+| `ready-to-merge` | All applicable gates passed for the current revision. |
+| `verifying` | Verify the merged change on the development branch. |
+| `completed` | Development verification passed. |
+| `ready-for-human` | A human must take over or resolve an escalation. |
+
+## Scope and scheduling
+
+Estimate complexity from likely files, lines changed, token use, architectural reach, technologies involved, and testing effort. Assess risk separately, including security and data integrity. A one-line permission change can be trivial to implement and still require a human.
+
+Use project-defined thresholds. Trivial work starts with one implementer and one independent reviewer. Small work follows the standard process. Medium work adds specialist coverage. Decompose large work before scheduling. Critical risk requires human involvement regardless of size.
+
+Schedule independent tickets concurrently within configured concurrency, time, and token budgets. Avoid likely file conflicts where practical and serialize merges.
+
+Fix a directly related blocker within scope when appropriate. For a missing prerequisite, create a dependency and block the original ticket. Record unrelated bugs, architectural investigations, and enhancements separately. Deduplicate proposed tickets and enforce configurable creation limits.
+
+## Review and approval
+
+Run deterministic CI first. After it passes, run independent reviews in parallel. Always require a general review. Reassess coverage from the actual diff and risk, including frontend, backend, database, security, architecture, and QA expertise where relevant.
+
+Critical and major findings block merging. Project policy determines whether minor findings block. Suggestions, informational comments, and subjective preferences alone never block. Each blocking finding must locate the affected code, explain the failure, provide evidence, and describe expected behavior.
+
+An independent adjudicator can settle conflicting findings using the specification, documented standards, and evidence. Escalate unresolved disagreements to a human. Adjudication cannot waive failed deterministic checks, mandatory security controls, or required human approval.
+
+Keep discussion and reviews on the pull request. The trusted orchestrator enforces [commit-specific review decisions](adr/0004-review-enforcement.md) through checks covering CI, implementation, review, security, approval, and merge eligibility. New commits invalidate affected decisions and require reevaluation. Missing required evidence prevents merging.
+
+Ship conservative approval defaults. Owners may configure protected changes for their project. Changes to approval policy itself always require human approval.
+
+## Rework and completion
+
+Send failed checks or blocking findings to the original lead in a fresh run on the same branch and pull request. Include the ticket, specification, implementation summary, current revision, open findings, CI failures, and prior rework. Repeat CI and review after corrections.
+
+Escalate after three unsuccessful attempts by default. Account for infrastructure failures and provider outages separately from implementation failures.
+
+Keep the ticket open after merge. Close it only after development verification succeeds. On failure, stop further merges, return the ticket to investigation, revert when safe, record an incident, and assess how to prevent recurrence.
