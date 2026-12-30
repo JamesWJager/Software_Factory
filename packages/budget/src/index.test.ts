@@ -70,6 +70,7 @@ it.each([
 	expect(admitRun(config(`${cap}: 1`), ledger, next)).toEqual({
 		admitted: false,
 		reasons: [reason],
+		waitForActiveRuns: true,
 		ledger,
 	});
 	const settled = settleRun(ledger, {
@@ -173,7 +174,6 @@ it.each([
 	["maxTokensPerTicket: 100", { tokens: 100 }, "ticket-tokens"],
 	["maxRequestsPerTicket: 5", { requests: 7 }, "ticket-requests"],
 	["maxCostPerTicket: 2.5", { aiCost: 2.5 }, "ticket-cost"],
-	["maxGeneratedTickets: 2", { generatedTickets: 2 }, "generated-tickets"],
 	["maxMonthlyAiCost: 10", { aiCost: 10 }, "monthly-ai-cost"],
 	[
 		"maxMonthlyInfrastructureCost: 3",
@@ -185,6 +185,7 @@ it.each([
 	expect(admitRun(config(budgets), ledger, request({ runId: "x" }))).toEqual({
 		admitted: false,
 		reasons: [reason],
+		waitForActiveRuns: false,
 		ledger,
 	});
 });
@@ -268,6 +269,95 @@ it("counts finished work that review later rejects as one unsuccessful attempt",
 	expect(() => rejectAttempt(failed, "run-1")).toThrow(
 		"No completed implementation to reject",
 	);
+});
+
+it("counts active implementations toward attempts until they finish", () => {
+	const two = start(start(emptyLedger, "maxAttempts: 2"), "maxAttempts: 2", {
+		runId: "run-2",
+	});
+	const third = request({ runId: "run-3" });
+	expect(admitRun(config("maxAttempts: 2"), two, third)).toMatchObject({
+		reasons: ["attempts"],
+		waitForActiveRuns: true,
+	});
+	const outage = settleRun(two, {
+		runId: "run-2",
+		outcome: "infrastructure-failure",
+		usage: usage(),
+	});
+	expect(admitRun(config("maxAttempts: 2"), outage, third).admitted).toBe(true);
+});
+
+it("stops only ticket creation once its limit is used up", () => {
+	const budgets = "maxGeneratedTickets: 2";
+	const ledger = finished(budgets, [{ used: { generatedTickets: 2 } }]);
+	expect(
+		admitRun(
+			config(budgets),
+			ledger,
+			request({ runId: "x", role: "reviewer" }),
+		),
+	).toMatchObject({ admitted: true, limits: { generatedTickets: 0 } });
+});
+
+it("tells reserved budget, which may be released, from spent budget", () => {
+	const budgets = "maxTokensPerTicket: 100";
+	const active = start(emptyLedger, budgets);
+	expect(
+		admitRun(config(budgets), active, request({ runId: "x" })),
+	).toMatchObject({ reasons: ["ticket-tokens"], waitForActiveRuns: true });
+});
+
+it("charges everything a run was given when its use is unknown", () => {
+	const ledger = settleRun(start(emptyLedger, "maxCostPerTicket: 5"), {
+		runId: "run-1",
+		outcome: "infrastructure-failure",
+		usage: "unknown",
+	});
+	expect(ticketUsage(ledger, 7)).toMatchObject({
+		aiCost: 5,
+		includesEstimates: true,
+	});
+});
+
+it("marks totals that include estimated costs", () => {
+	const settle = (estimated?: true) =>
+		settleRun(start(emptyLedger, ""), {
+			runId: "run-1",
+			outcome: "succeeded",
+			usage: usage({ aiCost: 1 }),
+			...(estimated && { estimated }),
+		});
+	expect(ticketUsage(settle(), 7).includesEstimates).toBe(false);
+	expect(ticketUsage(settle(true), 7).includesEstimates).toBe(true);
+});
+
+it("recognizes a replay after the stored ledger changed its key order", () => {
+	const settlement = {
+		runId: "run-1",
+		outcome: "succeeded",
+		usage: usage({ tokens: 3 }),
+	} as const;
+	const once = settleRun(start(emptyLedger, ""), settlement);
+	const stored = JSON.parse(JSON.stringify(once), (_key, value) =>
+		value && typeof value === "object" && !Array.isArray(value)
+			? Object.fromEntries(Object.entries(value).reverse())
+			: value,
+	);
+	expect(settleRun(stored, settlement)).toEqual(once);
+});
+
+it("rejects a stored ledger that was tampered with", () => {
+	const ledger = finished("", [{ over: { runId: "run-1" } }]);
+	const [run] = ledger.runs;
+	for (const runs of [
+		[{ ...run, limits: { aiCost: -1000 } }],
+		[{ ...run, ticket: "7" }],
+		[run, run],
+	])
+		expect(() => admitRun(config(), { runs } as Ledger, request())).toThrow(
+			"Invalid ledger",
+		);
 });
 
 it("does not lose fractions of a cent to rounding", () => {
