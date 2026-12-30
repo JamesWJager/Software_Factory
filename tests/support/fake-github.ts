@@ -14,6 +14,7 @@ type Issue = {
 	state_reason: "completed" | "not_planned" | "reopened" | null;
 	user: User;
 	labels: { name: string }[];
+	repository_url: string;
 	pull_request?: object;
 };
 type Comment = { id: number; body: string; user: User };
@@ -34,7 +35,11 @@ export class FakeGitHub {
 	readonly comments = new Map<number, Comment[]>();
 	readonly timeline = new Map<number, object[]>();
 	readonly blockers = new Map<number, number[]>();
+	/** Issues of other repositories that block a ticket here. */
+	readonly blockersElsewhere = new Map<number, Issue[]>();
 	readonly permissions = new Map<string, string>([["owner", "admin"]]);
+	/** Organizations can name roles of their own, based on a standard one. */
+	readonly customRoles = new Map<string, string>();
 	/** Answers to give before the real ones, by the order they are asked for. */
 	readonly failures: ((
 		request: GitHubRequest,
@@ -92,7 +97,8 @@ export class FakeGitHub {
 		const page = Number(query.get("page") ?? 1);
 		const more = items.length > page * size;
 		query.set("page", String(page + 1));
-		const next = `<https://api.github.com${path}?${query}>; rel="next"`;
+		const byId = path.replace(`/repos/${this.repository}`, "/repositories/42");
+		const next = `<https://api.github.com${byId}?${query}>; rel="next"`;
 		return {
 			status: 200,
 			headers: more ? { link: next } : {},
@@ -101,7 +107,12 @@ export class FakeGitHub {
 	}
 
 	addIssue(number: number, over: Partial<Issue> = {}) {
-		const issue: Issue = {
+		const issue = this.issueLike(number, over);
+		this.issues.set(number, issue);
+		return issue;
+	}
+	issueLike(number: number, over: Partial<Issue> = {}): Issue {
+		return {
 			id: 5000 + number,
 			number,
 			title: `Ticket ${number}`,
@@ -110,13 +121,21 @@ export class FakeGitHub {
 			state_reason: null,
 			user: { login: "reporter", type: "User" },
 			labels: [],
+			repository_url: `https://api.github.com/repos/${this.repository}`,
 			...over,
 		};
-		this.issues.set(number, issue);
-		return issue;
 	}
-	/** Adds or removes a label the way a person would, leaving a trace. */
-	label(number: number, name: string, by: string | User, event = "labeled") {
+	/**
+	 * Adds or removes a label the way a person would, leaving a trace. `viaApp`
+	 * is an App that acted with that person's token.
+	 */
+	label(
+		number: number,
+		name: string,
+		by: string | User,
+		event = "labeled",
+		viaApp?: string,
+	) {
 		const issue = this.issues.get(number);
 		if (!issue) throw Error(`No issue ${number}`);
 		issue.labels = issue.labels.filter((label) => label.name !== name);
@@ -124,7 +143,12 @@ export class FakeGitHub {
 		const actor = typeof by === "string" ? { login: by, type: "User" } : by;
 		this.timeline.set(number, [
 			...(this.timeline.get(number) ?? []),
-			{ event, actor, label: { name } },
+			{
+				event,
+				actor,
+				label: { name },
+				performed_via_github_app: viaApp ? { slug: viaApp } : null,
+			},
 		]);
 	}
 
@@ -138,7 +162,11 @@ export class FakeGitHub {
 		this.route("PATCH", "/issues/:n", ([n], { body }) => {
 			const found = issue(n);
 			if (!found) return notFound;
-			Object.assign(found, body);
+			const { state, state_reason, ...rest } = body as Partial<Issue>;
+			Object.assign(found, rest);
+			// GitHub ignores the reason unless the state changes with it.
+			if (state && state !== found.state)
+				Object.assign(found, { state, state_reason: state_reason ?? null });
 			return { body: found };
 		});
 		this.route("POST", "/issues/:n/labels", ([n], { body }) => {
@@ -173,9 +201,12 @@ export class FakeGitHub {
 			body: this.timeline.get(Number(n)) ?? [],
 		}));
 		this.route("GET", "/issues/:n/dependencies/blocked_by", ([n]) => ({
-			body: (this.blockers.get(Number(n)) ?? []).flatMap(
-				(number) => this.issues.get(number) ?? [],
-			),
+			body: [
+				...(this.blockersElsewhere.get(Number(n)) ?? []),
+				...(this.blockers.get(Number(n)) ?? []).flatMap(
+					(number) => this.issues.get(number) ?? [],
+				),
+			],
 		}));
 		this.route("POST", "/issues/:n/dependencies/blocked_by", ([n], request) => {
 			const { issue_id } = request.body as { issue_id: number };
@@ -194,8 +225,10 @@ export class FakeGitHub {
 			const permission = this.permissions.get(login) ?? "read";
 			return {
 				body: {
-					permission: permission === "maintain" ? "write" : permission,
-					role_name: permission,
+					// This field only knows the three oldest roles.
+					permission:
+						{ maintain: "write", triage: "read" }[permission] ?? permission,
+					role_name: this.customRoles.get(login) ?? permission,
 					user: { login, type: "User" },
 				},
 			};

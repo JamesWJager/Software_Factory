@@ -97,7 +97,10 @@ it("lists only prerequisites that are not completed", async () => {
 	github.addIssue(6);
 	github.addIssue(7, { body: "Text\n\n## Blocked by\n#3, #5\n\n## Notes\n#6" });
 	github.blockers.set(7, [3, 4]);
-	expect(await tracker.openBlockers(7)).toEqual([4, 5]);
+	expect(await tracker.openBlockers(7)).toEqual({
+		tickets: [4, 5],
+		elsewhere: [],
+	});
 });
 
 it("reads prerequisites from the text when GitHub offers no dependencies", async () => {
@@ -106,13 +109,58 @@ it("reads prerequisites from the text when GitHub offers no dependencies", async
 	github.addIssue(7, { body: "Blocked by: #3, #7" });
 	const missing = () => ({ status: 404, headers: {}, body: {} });
 	github.failures.push(missing);
-	expect(await tracker.openBlockers(7)).toEqual([3]);
+	expect(await tracker.openBlockers(7)).toEqual({
+		tickets: [3],
+		elsewhere: [],
+	});
 });
 
 it("treats a prerequisite it cannot read as open", async () => {
 	const { github, tracker } = setup();
 	github.addIssue(7, { body: "Blocked by: #404" });
-	expect(await tracker.openBlockers(7)).toEqual([404]);
+	expect(await tracker.openBlockers(7)).toEqual({
+		tickets: [404],
+		elsewhere: [],
+	});
+});
+
+it.each([
+	["Blocked by: #3 and #4", [3, 4]],
+	["- Blocked by: #3\n- Related: #5", [3]],
+	["**Blocked by:** #3,\n#4\n\nSee #5", [3, 4]],
+	["**Blocked by**\n\n- #3\n\n- #4\n\nSee #5", [3, 4]],
+	["## Blocked by\n\n- #3\n\n- #4 for its schema\n\n### Notes\n#5", [3, 4]],
+	["## Blocked by\r\n\r\nNone\r\n\r\n## See\r\n#5", []],
+	["Blocked by https://github.com/Acme/Shop/issues/3.", [3]],
+	["Blocked by: acme/shop#3, #3", [3]],
+	["Blocked by: #3\n\nLater text\n\nBlocked by: #4", [3, 4]],
+	["This was never blocked by #3", []],
+])("reads the prerequisites in %j", async (body, tickets) => {
+	const { github, tracker } = setup();
+	for (const number of [3, 4, 5]) github.addIssue(number);
+	github.addIssue(7, { body });
+	expect(await tracker.openBlockers(7)).toEqual({ tickets, elsewhere: [] });
+});
+
+it("keeps tickets of other repositories apart from its own", async () => {
+	const { github, tracker } = setup();
+	github.addIssue(3);
+	const other = (number: number, reason?: "completed") =>
+		github.issueLike(number, {
+			id: 9000 + number,
+			repository_url: "https://api.github.com/repos/acme/other",
+			...(reason && { state: "closed", state_reason: reason }),
+		});
+	github.addIssue(7, {
+		body: "Blocked by: #3, acme/other#3, acme/other#5, https://github.com/acme/third/issues/1",
+	});
+	github.blockersElsewhere.set(7, [other(3, "completed"), other(4)]);
+	expect(await tracker.openBlockers(7)).toEqual({
+		tickets: [3],
+		elsewhere: ["acme/other#4", "acme/other#5", "acme/third#1"],
+	});
+	await tracker.addBlocker(7, 3);
+	expect(github.blockers.get(7)).toEqual([3]);
 });
 
 it("adds a prerequisite once", async () => {
@@ -133,6 +181,15 @@ it.each([
 	const { github, tracker } = setup();
 	github.addIssue(7);
 	github.permissions.set("dev", permission);
+	github.label(7, "ready-for-agent", "dev");
+	expect(await tracker.authorization(7)).toEqual({ authorizedBy: "dev" });
+});
+
+it("accepts a role an organization based on write access", async () => {
+	const { github, tracker } = setup();
+	github.addIssue(7);
+	github.permissions.set("dev", "write");
+	github.customRoles.set("dev", "Senior engineer");
 	github.label(7, "ready-for-agent", "dev");
 	expect(await tracker.authorization(7)).toEqual({ authorizedBy: "dev" });
 });
@@ -161,6 +218,11 @@ it.each([
 			github.permissions.set("other[bot]", "admin");
 			github.label(7, "ready-for-agent", { login: "other[bot]", type: "Bot" });
 		},
+	],
+	[
+		"an App labeled it with the owner's token",
+		(github: FakeGitHub) =>
+			github.label(7, "ready-for-agent", "owner", "labeled", "helper"),
 	],
 	[
 		"an outsider labeled it again after the owner",
@@ -240,4 +302,13 @@ it("closes a ticket as completed, once", async () => {
 	const before = github.writes.length;
 	await tracker.close(7);
 	expect(github.writes).toHaveLength(before);
+});
+
+it("does not overrule someone who closed the ticket as not planned", async () => {
+	const { github, tracker } = setup();
+	github.addIssue(7, { state: "closed", state_reason: "not_planned" });
+	await expect(tracker.close(7)).rejects.toThrow(
+		"#7 was closed without being completed",
+	);
+	expect(github.writes).toEqual([]);
 });

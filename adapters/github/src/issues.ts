@@ -17,6 +17,7 @@ const issueSchema = z.object({
 	state_reason: z.string().nullish(),
 	user: user.nullish(),
 	labels: z.array(z.object({ name: z.string() })),
+	repository_url: z.string(),
 	pull_request: z.unknown().optional(),
 });
 type Issue = z.infer<typeof issueSchema>;
@@ -30,13 +31,19 @@ const eventSchema = z.object({
 	event: z.string().optional(),
 	actor: user.nullish(),
 	label: z.object({ name: z.string() }).optional(),
+	/** Set when an App acted with a person's token. */
+	performed_via_github_app: z.unknown().optional(),
 });
-const permissionSchema = z.object({ role_name: z.string() });
+/**
+ * GitHub reduces every role to one of these, including those an organization
+ * defines: `maintain` counts as `write` and `triage` as `read`.
+ */
+const permissionSchema = z.object({
+	permission: z.enum(["admin", "write", "read", "none"]),
+});
 
 /** The label by which someone with authority starts work on a ticket. */
 const authorizingLabel: TicketState = "ready-for-agent";
-/** Repository roles that may change code, and so may spend its budget. */
-const trustedRoles = ["admin", "maintain", "write"];
 
 const stateNames = Object.keys(ticketStates) as TicketState[];
 const asState = (label: string) =>
@@ -49,14 +56,46 @@ function readState(issue: Issue): TicketState | "conflicting" | undefined {
 	return states.size > 1 ? "conflicting" : [...states][0];
 }
 
-/** Tickets named in a "Blocked by" line or section of the text. */
-function writtenBlockers(issue: Issue) {
-	const [, section = ""] =
-		/^[\s#*_]*blocked by\b[\s:*_]*([\s\S]*)/im.exec(issue.body ?? "") ?? [];
-	const [references = ""] = section.split(/^#{1,6}\s|\n\s*\n/m);
-	return [...references.matchAll(/(?<![\w/])#(\d+)\b/g)]
-		.map((match) => Number(match[1]))
-		.filter((number) => number !== issue.number);
+/**
+ * The parts of a text that list prerequisites: everything below a "Blocked by"
+ * heading, or a "Blocked by" line with the lines or list that belong to it.
+ */
+function blockerSections(text: string) {
+	const found: string[] = [];
+	let kind: "none" | "heading" | "list" | "line" = "none";
+	for (const line of text.split(/\r?\n/)) {
+		const label =
+			/^\s*(#{1,6}\s+)?(?:[-*+]\s+)?[*_]*blocked by\b[*_:\s]*(.*)$/i.exec(line);
+		if (label) {
+			const [, heading, rest = ""] = label;
+			kind = heading ? "heading" : rest.trim() ? "line" : "list";
+			found.push(rest);
+			continue;
+		}
+		const item = /^\s*[-*+]\s/.test(line);
+		const empty = !line.trim();
+		if (
+			/^\s*#{1,6}\s/.test(line) ||
+			(kind === "line" && (item || empty)) ||
+			(kind === "list" && !item && !empty)
+		)
+			kind = "none";
+		if (kind !== "none") found.push(line);
+	}
+	return found.join("\n");
+}
+
+/** Names a ticket the way GitHub does, for example `acme/shop#7`. */
+const nameOf = (repository: string, number: number | string) =>
+	`${repository.toLowerCase()}#${number}`;
+
+function writtenBlockers(issue: Issue, repository: string) {
+	const reference =
+		/(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/|(?<![\w/.-])([\w.-]+\/[\w.-]+)?#)(\d+)\b/g;
+	return [...blockerSections(issue.body ?? "").matchAll(reference)].map(
+		([, linked, named, number = ""]) =>
+			nameOf(linked ?? named ?? repository, number),
+	);
 }
 
 /**
@@ -70,6 +109,9 @@ export function issueTracker(client: GitHubClient, self: string) {
 		if (found.pull_request) throw Error(`#${number} is a pull request`);
 		return found;
 	}
+	const own = (number: number) => nameOf(client.repository, number);
+	const fullName = (found: Issue) =>
+		nameOf(found.repository_url.split("/").slice(-2).join("/"), found.number);
 	const ignoring = (kind: GitHubError["kind"]) => (error: unknown) => {
 		if (!(error instanceof GitHubError) || error.kind !== kind) throw error;
 	};
@@ -117,31 +159,45 @@ export function issueTracker(client: GitHubClient, self: string) {
 		 * Prerequisites that still hold the ticket back. One that was closed
 		 * without being completed, or that cannot be read, does too.
 		 */
-		async openBlockers(number: number): Promise<number[]> {
+		async openBlockers(number: number) {
 			const path = `/issues/${number}/dependencies/blocked_by`;
 			// GitHub answers 404 where dependencies are not available.
 			const linked =
 				(await client.list(path, issueSchema).catch(ignoring("not-found"))) ??
 				[];
-			const known = new Map(linked.map((b) => [b.number, isCompleted(b)]));
-			for (const reference of writtenBlockers(await issue(number)))
-				if (!known.has(reference)) {
-					const found = await client
-						.get(`/issues/${reference}`, issueSchema)
-						.catch(ignoring("not-found"));
-					known.set(reference, found ? isCompleted(found) : false);
-				}
-			return [...known]
-				.filter(([, completed]) => !completed)
-				.map(([blocker]) => blocker)
-				.sort((a, b) => a - b);
+			const known = new Map(linked.map((b) => [fullName(b), isCompleted(b)]));
+			const written = writtenBlockers(await issue(number), client.repository);
+			for (const name of written) {
+				if (known.has(name) || name === own(number)) continue;
+				const [repository, reference] = name.split("#");
+				const found =
+					repository === client.repository.toLowerCase()
+						? await client
+								.get(`/issues/${reference}`, issueSchema)
+								.catch(ignoring("not-found"))
+						: undefined;
+				known.set(name, found ? isCompleted(found) : false);
+			}
+			const tickets: number[] = [];
+			const elsewhere: string[] = [];
+			for (const [name, completed] of known) {
+				const [repository, reference] = name.split("#");
+				if (completed) continue;
+				if (repository === client.repository.toLowerCase())
+					tickets.push(Number(reference));
+				else elsewhere.push(name);
+			}
+			return {
+				tickets: tickets.sort((a, b) => a - b),
+				elsewhere: elsewhere.sort(),
+			};
 		},
 
 		async addBlocker(number: number, blocker: number) {
 			if (number === blocker) throw Error(`#${number} cannot block itself`);
 			const path = `/issues/${number}/dependencies/blocked_by`;
 			const linked = await client.list(path, issueSchema);
-			if (linked.some((other) => other.number === blocker)) return;
+			if (linked.some((other) => fullName(other) === own(blocker))) return;
 			const { id } = await issue(blocker);
 			await client.send("POST", path, { issue_id: id }, z.unknown());
 		},
@@ -165,14 +221,18 @@ export function issueTracker(client: GitHubClient, self: string) {
 					label?.name.toLowerCase() === authorizingLabel &&
 					actor?.login !== self,
 			);
-			if (last?.event !== "labeled" || last.actor?.type !== "User")
+			if (
+				last?.event !== "labeled" ||
+				last.actor?.type !== "User" ||
+				last.performed_via_github_app
+			)
 				return undefined;
 			const { login } = last.actor;
-			const { role_name } = await client.get(
+			const { permission } = await client.get(
 				`/collaborators/${encodeURIComponent(login)}/permission`,
 				permissionSchema,
 			);
-			return trustedRoles.includes(role_name)
+			return permission === "admin" || permission === "write"
 				? { authorizedBy: login }
 				: undefined;
 		},
@@ -195,7 +255,11 @@ export function issueTracker(client: GitHubClient, self: string) {
 		},
 
 		async close(number: number) {
-			if (isCompleted(await issue(number))) return;
+			const found = await issue(number);
+			if (isCompleted(found)) return;
+			// GitHub ignores a new reason, and someone decided on the old one.
+			if (found.state === "closed")
+				throw Error(`#${number} was closed without being completed`);
 			await client.send(
 				"PATCH",
 				`/issues/${number}`,
@@ -205,4 +269,3 @@ export function issueTracker(client: GitHubClient, self: string) {
 		},
 	};
 }
-export type TicketTracker = ReturnType<typeof issueTracker>;

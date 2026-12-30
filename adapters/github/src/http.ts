@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type { Secret } from "../../../packages/secrets/src/index.js";
 import { redact } from "../../../packages/secrets/src/index.js";
 
@@ -56,7 +57,8 @@ export class GitHubError extends Error {
 				? `: ${String(body.message)}`
 				: "";
 		const message = `GitHub answered ${status} to ${request.method} ${request.path}${detail}`;
-		const retryAt = rateLimitEnd(response, now);
+		const limited = status === 429 || /secondary rate limit/i.test(detail);
+		const retryAt = rateLimitEnd(response, limited, now);
 		const kind = retryAt
 			? "rate-limited"
 			: status >= 500
@@ -75,7 +77,11 @@ export class GitHubError extends Error {
 }
 
 /** When GitHub accepts requests again, if a rate limit refused this one. */
-function rateLimitEnd({ status, headers }: GitHubResponse, now: Date) {
+function rateLimitEnd(
+	{ status, headers }: GitHubResponse,
+	limited: boolean,
+	now: Date,
+) {
 	if (status !== 403 && status !== 429) return undefined;
 	const seconds = Number(headers["retry-after"]);
 	if (seconds > 0) return new Date(now.getTime() + seconds * 1000);
@@ -83,7 +89,24 @@ function rateLimitEnd({ status, headers }: GitHubResponse, now: Date) {
 	if (headers["x-ratelimit-remaining"] === "0" && reset > 0)
 		return new Date(reset * 1000);
 	// GitHub asks for at least a minute when it does not say how long.
-	return status === 429 ? new Date(now.getTime() + 60_000) : undefined;
+	return limited ? new Date(now.getTime() + 60_000) : undefined;
+}
+
+/** Sends one request once and refuses anything but the expected answer. */
+export async function exchange<T>(
+	transport: Transport,
+	request: GitHubRequest,
+	schema: z.ZodType<T>,
+	now: Date,
+): Promise<{ response: GitHubResponse; data: T }> {
+	const response = await transport(request).catch((error) => {
+		throw GitHubError.unreachable(request, error);
+	});
+	if (response.status >= 300) throw GitHubError.from(response, request, now);
+	const parsed = schema.safeParse(response.body);
+	if (!parsed.success)
+		throw Error(`Unexpected answer from GitHub to ${request.path}`);
+	return { response, data: parsed.data };
 }
 
 export const fetchTransport: Transport = async (request) => {

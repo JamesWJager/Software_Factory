@@ -51,22 +51,41 @@ it("fails rather than returning part of a very long list", async () => {
 	await expect(client.list("/issues", item)).rejects.toThrow("too long");
 });
 
-it("follows a next page only on the same repository", async () => {
-	for (const link of [
-		"https://evil.example/repos/acme/shop/issues?page=2",
-		"https://api.github.com/repos/acme/other/issues?page=2",
-	]) {
-		const { client } = setup({
-			transport: async () => ({
+it.each([
+	"https://api.github.com/repositories/42/issues",
+	"https://api.github.com/repos/acme/shop/issues",
+	"https://api.github.com/repos/acme/other/pulls",
+])("stays on the same list when the next page is given as %s", async (address) => {
+	const paths: string[] = [];
+	const { client } = setup({
+		transport: async ({ path }) => {
+			paths.push(path);
+			const link = `<${address}?state=all&page=2>; rel="next"`;
+			return {
 				status: 200,
-				headers: { link: `<${link}>; rel="next"` },
+				headers: paths.length === 1 ? { link } : {},
 				body: [],
-			}),
-		});
-		await expect(client.list("/issues", item)).rejects.toThrow(
-			"Unexpected next page",
-		);
-	}
+			};
+		},
+	});
+	await client.list("/issues?state=all", item);
+	expect(paths).toEqual([
+		"/repos/acme/shop/issues?state=all&per_page=100",
+		"/repos/acme/shop/issues?state=all&page=2",
+	]);
+});
+
+it("does not follow a next page on another host", async () => {
+	const { client } = setup({
+		transport: async () => ({
+			status: 200,
+			headers: { link: '<https://evil.example/issues?page=2>; rel="next"' },
+			body: [],
+		}),
+	});
+	await expect(client.list("/issues", item)).rejects.toThrow(
+		"Unexpected next page",
+	);
 });
 
 it("retries a read after an outage or a broken connection", async () => {
@@ -126,6 +145,16 @@ it.each([
 	expect(error).toMatchObject({ kind: "rate-limited" });
 	expect(error.retryAt.toISOString()).toBe(until);
 	expect(waits).toEqual([]);
+});
+
+it("recognizes a secondary rate limit by its words", async () => {
+	const { github, client } = setup();
+	github.failures.push(
+		fail(403, {}, "You have exceeded a secondary rate limit."),
+	);
+	const error = await client.get("/issues/7", item).catch((e) => e);
+	expect(error).toMatchObject({ kind: "rate-limited" });
+	expect(error.retryAt.toISOString()).toBe("2027-03-10T12:01:00.000Z");
 });
 
 it("refuses an answer that does not have the expected shape", async () => {
