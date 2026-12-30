@@ -30,6 +30,9 @@ const nodeTechnologies: Record<string, string> = {
 	nx: "nx",
 };
 
+/** Technologies a Node manifest can show the presence or absence of. */
+export const detectableTechnologies = Object.values(nodeTechnologies);
+
 const lockManagers: Record<string, string> = {
 	"pnpm-lock.yaml": "pnpm",
 	"package-lock.json": "npm",
