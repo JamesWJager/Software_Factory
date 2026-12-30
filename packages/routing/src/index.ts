@@ -49,7 +49,11 @@ const recommendationSchema = z.strictObject({
 });
 export type Recommendation = z.infer<typeof recommendationSchema>;
 
-export type Routing =
+export { coverReview } from "./reviewers.js";
+export { type TriageDecision, triageTicket } from "./triage.js";
+
+/** `assessed` says whether the model's assessment shaped the answer. */
+export type Routing = { assessed: boolean } & (
 	| { kind: "unclear"; returnTo: string; question: string }
 	| {
 			kind: "decompose";
@@ -70,7 +74,8 @@ export type Routing =
 			/** Whether a model's choice of lead was followed. */
 			basis: "recommended" | "rules";
 			reasons: string[];
-	  };
+	  }
+);
 
 const largest = <T extends string>(order: readonly T[], values: T[]) =>
 	order[Math.max(...values.map((value) => order.indexOf(value)))] as T;
@@ -262,6 +267,7 @@ export function routeTicket(
 	if (!hasCriteria(ticket.body))
 		return {
 			kind: "unclear",
+			assessed: false,
 			returnTo: ticket.author,
 			question: defaultQuestion,
 		};
@@ -270,10 +276,12 @@ export function routeTicket(
 	if (recommendation?.question)
 		return {
 			kind: "unclear",
+			assessed: true,
 			returnTo: ticket.author,
 			question: recommendation.question,
 		};
 
+	const assessed = recommendation !== undefined;
 	const implementers = team.filter((a) => a.tasks.includes("implement"));
 	const estimate = recommendation?.estimate;
 	const named = namedFiles(ticket.body);
@@ -311,6 +319,7 @@ export function routeTicket(
 	if (size.complexity === "large")
 		return {
 			kind: "decompose",
+			assessed,
 			complexity: "large",
 			risk: risk.risk,
 			humanApproval: risk.humanApproval,
@@ -320,12 +329,14 @@ export function routeTicket(
 	if (!chosen)
 		return {
 			kind: "human",
+			assessed,
 			reason: "No agent on the team fits this work",
 		};
 	const needsHelp =
 		size.complexity === "trivial" && chosen.collaborators.length;
 	return {
 		kind: "assigned",
+		assessed,
 		complexity: needsHelp ? "small" : size.complexity,
 		risk: risk.risk,
 		humanApproval: risk.humanApproval,

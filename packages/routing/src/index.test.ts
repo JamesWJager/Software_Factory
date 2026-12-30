@@ -1,7 +1,13 @@
 import { expect, it } from "vitest";
 import { parseProjectConfig } from "../../config/src/index.js";
 import { registry } from "../../registry/src/index.js";
-import { expertiseFor, type Recommendation, routeTicket } from "./index.js";
+import {
+	coverReview,
+	expertiseFor,
+	type Recommendation,
+	routeTicket,
+	triageTicket,
+} from "./index.js";
 
 const { agents } = registry(process.cwd());
 const ticket = (body: string, title = "Improve the list") => ({
@@ -144,6 +150,7 @@ it.each([
 	const routing = route(recommendation, body);
 	expect(routing).toEqual({
 		kind: "assigned",
+		assessed: false,
 		complexity: "medium",
 		risk: "low",
 		humanApproval: false,
@@ -171,6 +178,7 @@ it.each([
 ])("returns an unclear ticket to its author with a concrete question: %j", (body) => {
 	expect(route(recommend(), body)).toEqual({
 		kind: "unclear",
+		assessed: false,
 		returnTo: "reporter",
 		question:
 			"What should be true when this is done? Please add acceptance criteria that someone could check.",
@@ -181,6 +189,7 @@ it("passes on a question the assessment raises, if it is only a question", () =>
 	const ask = (question: string) => route({ ...recommend(), question });
 	expect(ask("Should archived items count?")).toEqual({
 		kind: "unclear",
+		assessed: true,
 		returnTo: "reporter",
 		question: "Should archived items count?",
 	});
@@ -313,6 +322,44 @@ it("hands work to a human when no agent on the team can implement it", () => {
 	);
 	expect(route(recommend(), clear, "{}", reviewers)).toEqual({
 		kind: "human",
+		assessed: true,
 		reason: "No agent on the team fits this work",
 	});
+});
+
+it("covers a review with agents who did not do the work", () => {
+	expect(coverReview(agents, ["react"], ["reviewer", "react"])).toEqual({
+		reviewers: ["reviewer", "nextjs"],
+		uncovered: [],
+	});
+	expect(coverReview(agents, ["general"], ["react", "react"])).toEqual({
+		reviewers: ["react"],
+		uncovered: [],
+	});
+	expect(coverReview(agents, ["database"], ["reviewer", "database"])).toEqual({
+		reviewers: ["reviewer"],
+		uncovered: ["database"],
+	});
+});
+
+it("settles problems with a ticket before asking who authorized it", () => {
+	const assigned = route(recommend());
+	const unclear = route(recommend(), "");
+	expect(triageTicket({}, assigned)).toEqual({ kind: "unauthorized" });
+	expect(triageTicket({ authorizedBy: "owner" }, assigned)).toEqual({
+		kind: "decided",
+		event: { type: "triaged", outcome: "ready", authorizedBy: "owner" },
+	});
+	expect(triageTicket({}, unclear)).toMatchObject({
+		event: { outcome: "unclear" },
+	});
+	expect(
+		triageTicket({ blockedBy: [3], authorizedBy: "owner" }, unclear),
+	).toMatchObject({ event: { outcome: "blocked", by: [3] } });
+	expect(
+		triageTicket(
+			{ authorizedBy: "owner" },
+			route(recommend({ linesChanged: 9999 })),
+		),
+	).toMatchObject({ event: { type: "escalated" } });
 });

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -38,6 +38,7 @@ import {
 	registry,
 	resolveProjectTeam,
 } from "../../../packages/registry/src/index.js";
+import { simulate } from "../../../packages/simulation/src/index.js";
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
@@ -58,6 +59,15 @@ function factoryRevision() {
 		cwd: factoryRoot(),
 		encoding: "utf8",
 	}).trim();
+}
+
+/** Untrusted: whatever uses the value has to validate it. */
+function readJson(path: string) {
+	try {
+		return JSON.parse(readFileSync(path, "utf8"));
+	} catch {
+		throw Error(`Cannot read ${path} as JSON`);
+	}
 }
 
 const settingNames = Object.keys(settings) as SettingName[];
@@ -269,6 +279,58 @@ const commands: Record<
 					process.exitCode = 3;
 				} else apply(input, values.approve);
 			}
+		},
+	},
+	simulate: {
+		usage:
+			"simulate <ticket.json> [project] [--assessment <file>] [--scenario <file>] [--live --authorize <ticket>]",
+		run: async (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				options: {
+					assessment: text,
+					scenario: text,
+					live: flag,
+					authorize: text,
+				},
+			});
+			const [ticketPath, root = process.cwd()] = positionals;
+			if (ticketPath === undefined) throw Error("Name a ticket file");
+			if (values.live && values.assessment !== undefined)
+				throw Error("Use either --live or --assessment, not both");
+			if (values.authorize !== undefined && !values.live)
+				throw Error("--authorize only applies to --live");
+			const ticket = readJson(ticketPath);
+			const config = loadProjectConfig(join(root, configPath));
+			print(
+				await simulate({
+					config,
+					team: resolveProjectTeam(factoryRoot(), root, config),
+					checks: discoverRepository(root).testCommands.map((t) => t.command),
+					ticket,
+					...(values.scenario !== undefined && {
+						scenario: readJson(values.scenario),
+					}),
+					...(values.assessment !== undefined && {
+						assessment: {
+							kind: "supplied",
+							value: readJson(values.assessment),
+						},
+					}),
+					...(values.live && {
+						assessment: {
+							kind: "live",
+							authorization: { ticket: Number(values.authorize) },
+							assess: () => {
+								throw Error(
+									"This version has no provider for live assessments",
+								);
+							},
+						},
+					}),
+				}),
+			);
 		},
 	},
 	uninstall: {
