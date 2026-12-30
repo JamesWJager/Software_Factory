@@ -2,7 +2,23 @@
 
 An open-source project for turning a request into reviewed code and a verified release in your own repository.
 
-**Design stage.** This repository currently contains the agreed design and vocabulary. Installation and automation are still to come.
+**Pre-alpha.** The local CLI validates and inspects the bundled team. It makes no network calls. Installation into other projects, provider execution, and PR automation are planned.
+
+## Try the registry
+
+From the repository root with Node.js 24 and pnpm 10.28.2 installed, run the following.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+node dist/apps/cli/src/main.js list
+node dist/apps/cli/src/main.js inspect react
+```
+
+Read the [product specification](docs/spec.md), [roadmap](docs/roadmap.md), [reference audit](docs/extraction-audit.md), and [contributor guide](CONTRIBUTING.md). Report vulnerabilities using the [security policy](SECURITY.md).
+
+The bundled [Matt Pocock skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581) retain their [MIT notice](vendor/mattpocock/LICENSE). Codex reads .agents/skills and Claude Code shares that directory through a symlink. Use a checkout with symlink support. The team lists available guidance. Review assignments and task-specific permissions are future runtime features.
+
 
 ## How it will work
 

@@ -21,3 +21,17 @@ Read [the glossary](GLOSSARY.md) and the relevant [design documents](README.md#d
 - Use the project's pinned Matt Pocock skills when available. Start confirmed defects with a failing regression test, follow the TDD cycle, and review the diff against the specification and project standards.
 - Test meaningful behavior and failure modes. Use fake providers in ordinary CI. Live AI calls and remote end-to-end suites require explicit opt-in.
 - Report what changed, the checks actually run, their outcomes, and anything left unverified. Never infer success from the plan alone.
+
+## Agent skills
+
+### Issue tracker
+
+Use [GitHub Issues](docs/agents/issue-tracker.md) in JamesWJager/Software_Factory. The authorized GitHub connector can substitute for gh.
+
+### Triage labels
+
+Follow the [triage mapping](docs/agents/triage-labels.md). Planning parents never authorize execution.
+
+### Domain docs
+
+Use the [single project glossary and ADRs](docs/agents/domain.md).

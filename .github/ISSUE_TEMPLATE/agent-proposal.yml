@@ -1,0 +1,10 @@
+name: Agent proposal
+description: Explain the specialty, tasks, skill dependencies and expected review evidence.
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Explain the specialty, tasks, skill dependencies and expected review evidence. Omit secrets.
+    validations:
+      required: true

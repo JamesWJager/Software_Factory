@@ -1,0 +1,10 @@
+name: Feature request
+description: Describe the user problem, acceptance criteria and scope limits.
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Describe the user problem, acceptance criteria and scope limits. Omit secrets.
+    validations:
+      required: true

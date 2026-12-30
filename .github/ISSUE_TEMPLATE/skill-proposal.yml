@@ -1,0 +1,10 @@
+name: Skill proposal
+description: Include triggers, provenance, license, permissions and verification examples.
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Include triggers, provenance, license, permissions and verification examples. Omit secrets.
+    validations:
+      required: true

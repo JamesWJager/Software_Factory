@@ -1,0 +1,14 @@
+id: fullstack-typescript
+agents:
+  - architect
+  - general
+  - typescript
+  - react
+  - nextjs
+  - nestjs
+  - css
+  - database
+  - qa
+  - security
+  - reviewer
+  - simplification

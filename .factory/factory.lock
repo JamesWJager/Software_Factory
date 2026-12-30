@@ -1,0 +1,24 @@
+{
+  "source": "mattpocock/skills",
+  "revision": "558baad362af1352fb24c7998d758ba15ed8d581",
+  "skills": [
+    "code-review",
+    "codebase-design",
+    "diagnosing-bugs",
+    "domain-modeling",
+    "grill-with-docs",
+    "grilling",
+    "implement",
+    "improve-codebase-architecture",
+    "pr",
+    "retro",
+    "setup-matt-pocock-skills",
+    "software-factory",
+    "tdd",
+    "to-spec",
+    "to-tickets",
+    "triage",
+    "wizard",
+    "writing-for-agents"
+  ]
+}

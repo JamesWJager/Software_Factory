@@ -1,0 +1,10 @@
+name: Bug report
+description: Include reproduction steps, expected behavior, actual result and version.
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Include reproduction steps, expected behavior, actual result and version. Omit secrets.
+    validations:
+      required: true
