@@ -106,7 +106,7 @@ it("reports malformed and unrecognized projects without inventing technologies",
 	expect(discoverRepository(root).unknowns).toEqual([
 		{
 			path: "bad/package.json",
-			reason: "Invalid or unreadable package manifest",
+			reason: "Invalid or unreadable manifest",
 		},
 		{
 			path: "custom/package.json",
@@ -228,7 +228,7 @@ it("does not treat arbitrary workspace values as workspace evidence", () => {
 	expect(result.workspaceEvidence).toEqual([]);
 	expect(result.unknowns).toContainEqual({
 		path: "package.json",
-		reason: "Invalid or unreadable package manifest",
+		reason: "Invalid or unreadable manifest",
 	});
 });
 
@@ -255,7 +255,7 @@ it("reports an unterminated XML comment as unreadable without quadratic scanning
 	);
 	expect(result.unknowns).toContainEqual({
 		path: "App.csproj",
-		reason: "Unreadable manifest",
+		reason: "Invalid or unreadable manifest",
 	});
 }, 1000);
 

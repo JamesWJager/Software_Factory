@@ -2,7 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { parseProjectConfig } from "../../config/src/index.js";
+import {
+	type ProjectConfig,
+	parseProjectConfig,
+} from "../../config/src/index.js";
+import { resolveProjectTeam } from "../../registry/src/index.js";
 import { askChoices, configure, proposeChoices } from "./index.js";
 
 const roots: string[] = [];
@@ -138,6 +142,19 @@ it("asks again after an answer it cannot accept, without repeating it", async ()
 		"Invalid project configuration at autonomyLevel",
 	);
 	expect(shown.join("\n")).not.toContain("sk-ant");
+});
+
+it("asks again when a choice does not fit the team", async () => {
+	const base = parseProjectConfig("{}");
+	const { ask, tell, shown } = person(
+		...["", "", "", "raect", "react", "", "", "", "", ""],
+	);
+	const check = (config: ProjectConfig) =>
+		void resolveProjectTeam(process.cwd(), project(), config);
+	expect(await askChoices(base, ask, tell, check)).toMatchObject({
+		disabledAgents: ["react"],
+	});
+	expect(shown.join("\n")).toContain("Unknown agent in disabledAgents: raect");
 });
 
 it.each([

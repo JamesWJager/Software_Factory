@@ -31,7 +31,7 @@ Keep the minimal project configuration in `.factory/config.yml` and exact revisi
 
 ### Preview the plan
 
-Run `node dist/apps/cli/src/main.js plan [project] [--config <file>] [--json]`. It writes nothing and makes no network calls. Without `--config` it uses the project's existing configuration. Otherwise it uses the defaults and suggests leaving out specialists for technology the manifests do not mention.
+Run `node dist/apps/cli/src/main.js plan [project] [--config <file>] [--json]`. It writes nothing and makes no network calls. Without `--config` it starts from the project's existing configuration. Otherwise it uses the defaults and suggests leaving out specialists for technology the manifests do not mention.
 
 Each file has an owner and an action:
 
@@ -46,7 +46,7 @@ The command exits with 2 when there is a conflict. The preview shows what the fa
 
 ### Approve and apply
 
-Run `node dist/apps/cli/src/main.js setup [project]`. In a terminal it asks for each choice. Elsewhere, or with `--no-interactive`, supply the same choices as flags or with `--config`. Both routes build the same configuration, so the same answers give the same plan.
+Run `node dist/apps/cli/src/main.js setup [project]`. In a terminal it shows what it detected and the proposed team, then asks for each choice. If you wrote or edited `.factory/config.yml`, setup keeps it and asks nothing. Edit that file to change your choices. Elsewhere, or with `--no-interactive`, supply the same choices as flags or with `--config`. Both routes build the same configuration, so the same answers give the same plan.
 
 Setup writes files only after you approve that exact plan: answer `yes`, or run it again with the same choices and `--approve <digest>`. It exits with 3 when a plan is waiting for approval. Setup plans again before writing and stops if the project, the choices or the factory changed since the preview. It never writes while a conflict is open.
 

@@ -119,6 +119,15 @@ function isFactoryLock(content: string) {
 	}
 }
 
+/** The owner wrote or edited the configuration, so setup must not change it. */
+export function hasOwnConfig(root: string) {
+	const current = readProjectFile(root, configPath);
+	return (
+		current !== undefined &&
+		installedDigests(root).get(configPath) !== digest(current)
+	);
+}
+
 /** What the factory last wrote to each file it created or adopted. */
 export function installedDigests(root: string) {
 	const source = readProjectFile(root, manifestPath);
@@ -157,11 +166,13 @@ function compareFile(
 			diff: lineDiff(current ?? "", content),
 		};
 	const reason =
-		installed === undefined
-			? "Exists and was not created by the factory"
-			: current === undefined
-				? "Deleted since the factory wrote it"
-				: "Edited since the factory wrote it";
+		path === configPath && current !== undefined
+			? "You wrote or edited this file. Edit it to change your choices"
+			: installed === undefined
+				? "Exists and was not created by the factory"
+				: current === undefined
+					? "Deleted since the factory wrote it"
+					: "Edited since the factory wrote it";
 	return { ...change, action: "conflict", content, reason };
 }
 
@@ -184,12 +195,9 @@ function planConfig(
 }
 
 function lockfile(
-	factoryRoot: string,
 	factoryRevision: string,
-	projectRoot: string,
-	config: ProjectConfig,
+	team: ReturnType<typeof resolveProjectTeam>,
 ) {
-	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	const local = (entries: { name: string; digest: string }[]) =>
 		Object.fromEntries(entries.map((entry) => [entry.name, entry.digest]));
 	const lock = projectLockSchema.parse({
@@ -273,24 +281,23 @@ export function planInstallation(input: {
 	/** The commit `factoryRoot` was checked out from. */
 	factoryRevision: string;
 	projectRoot: string;
-	/** Defaults to the project's existing configuration, then to the defaults. */
-	choices?: ProjectConfig;
+	choices: ProjectConfig;
 	/** Omit when GitHub was not consulted. */
 	resources?: CurrentResources;
 }) {
-	const { factoryRoot, factoryRevision, projectRoot } = input;
+	const { factoryRoot, factoryRevision, projectRoot, choices } = input;
 	const installed = installedDigests(projectRoot);
 	const currentConfig = readProjectFile(projectRoot, configPath);
 	const currentLock = readProjectFile(projectRoot, lockPath);
+	const team = resolveProjectTeam(factoryRoot, projectRoot, choices);
 	const mode = detectMode(projectRoot);
 	if (mode === "adoption" && currentLock && isFactoryLock(currentLock))
 		installed.set(lockPath, digest(currentLock));
-	const config = input.choices ?? parseProjectConfig(currentConfig ?? "{}");
 	const files = [
-		planConfig(config, currentConfig, installed.get(configPath)),
+		planConfig(choices, currentConfig, installed.get(configPath)),
 		compareFile(
 			lockPath,
-			lockfile(factoryRoot, factoryRevision, projectRoot, config),
+			lockfile(factoryRevision, team),
 			currentLock,
 			installed.get(lockPath),
 		),
@@ -311,8 +318,14 @@ export function planInstallation(input: {
 		version: 1 as const,
 		mode,
 		project: { technologies, testCommands, ciWorkflows, unknowns },
+		team: {
+			id: team.team,
+			agents: team.agents.map((agent) => agent.id),
+			required: team.required,
+			disabled: choices.disabledAgents ?? [],
+		},
 		files,
-		resources: planResources(config, input.resources),
+		resources: planResources(choices, input.resources),
 		conflicts: files
 			.filter((file) => file.action === "conflict")
 			.map((file) => file.path),
@@ -333,11 +346,25 @@ const printable = (text: string) =>
 			`\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
 	);
 
+const listed = (names: string[]) => names.map(printable).join(", ") || "none";
+
+/** What setup found and the team it proposes, before any choice is made. */
+export function renderProject({ mode, project, team }: InstallationPlan) {
+	return [
+		`Mode: ${mode}`,
+		`Detected: ${listed(project.technologies.map((t) => t.name))}`,
+		`Test commands: ${listed(project.testCommands.map((t) => t.command))}`,
+		`Team ${team.id}: ${listed(team.agents)}`,
+		`Always included: ${listed(team.required)}`,
+		`Left out: ${listed(team.disabled)}`,
+	].join("\n");
+}
+
 /** A preview for people. Automation should read the plan itself. */
 export function renderPlan(plan: InstallationPlan): string {
 	const row = (action: string, text: string) => `${action.padEnd(10)}${text}`;
 	const indent = (text: string) => text.split("\n").map((line) => `  ${line}`);
-	const lines = [`Mode: ${plan.mode}`, "", "Files"];
+	const lines = [renderProject(plan), "", "Files"];
 	for (const file of plan.files) {
 		const name = `${file.path} (${file.owner})`;
 		if (file.action === "conflict")

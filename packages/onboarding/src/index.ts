@@ -6,6 +6,7 @@ import {
 import {
 	detectableTechnologies,
 	discoverRepository,
+	unreadableManifest,
 } from "../../discovery/src/index.js";
 import { configPath, readProjectFile } from "../../installation/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
@@ -103,11 +104,15 @@ export function configure(
 	return parseProjectConfig(stringify(next));
 }
 
-/** Asks for each choice in turn, showing the current one as the default. */
+/**
+ * Asks for each choice in turn, showing the current one as the default. An
+ * answer that `check` refuses is asked for again.
+ */
 export async function askChoices(
 	base: ProjectConfig,
 	ask: (question: string) => Promise<string>,
 	tell: (message: string) => void,
+	check: (config: ProjectConfig) => void = () => {},
 ): Promise<ProjectConfig> {
 	let config = base;
 	for (const [name, { question, path, optional }] of entries) {
@@ -117,7 +122,9 @@ export async function askChoices(
 			const hint = optional ? ", or none" : "";
 			const answer = await ask(`${question}${hint} [${shown ?? "none"}]: `);
 			try {
-				config = configure(config, { [name]: answer });
+				const next = configure(config, { [name]: answer });
+				check(next);
+				config = next;
 				break;
 			} catch (error) {
 				tell(error instanceof Error ? error.message : String(error));
@@ -139,7 +146,9 @@ export function proposeChoices(
 	if (existing !== undefined) return parseProjectConfig(existing);
 	const defaults = parseProjectConfig("{}");
 	const { manifests, technologies, unknowns } = discoverRepository(projectRoot);
-	const unreadable = unknowns.some(({ reason }) => /unreadable/i.test(reason));
+	const unreadable = unknowns.some(
+		({ reason }) => reason === unreadableManifest,
+	);
 	if (!manifests.length || unreadable) return defaults;
 	const found = new Set(technologies.map((technology) => technology.name));
 	const unused = resolveProjectTeam(factoryRoot, projectRoot, defaults)

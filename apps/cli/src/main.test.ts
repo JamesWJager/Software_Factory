@@ -235,12 +235,54 @@ it("asks the same choices interactively and writes only after a yes", () => {
 	const refused = run(["setup", "--interactive"], `${answers}no\n`);
 	expect(digestOf(refused.stdout)).toBe(supplied);
 	expect(refused.status).toBe(3);
+	expect(refused.stdout).toContain("Nothing was written");
 	const abandoned = run(["setup", "--interactive"], answers);
 	expect(abandoned.status).toBe(1);
 	expect(abandoned.stderr).toContain("Nothing was written");
 	expect(readdirSync(project)).toEqual(["package.json"]);
 	expect(run(["setup", "--interactive"], `${answers}yes\n`).status).toBe(0);
 	expect(existsSync(join(project, ".factory/installation.json"))).toBe(true);
+});
+
+it("treats a typed no as final, whatever else was passed", () => {
+	const { project, run } = setupProject("setup-no");
+	const digest = digestOf(run(["plan"]).stdout) ?? "";
+	const both = run(["setup", "--interactive", "--approve", digest], "\nno\n");
+	expect(both.status).toBe(1);
+	expect(both.stderr).toContain("either --interactive or --approve");
+	expect(readdirSync(project)).toEqual(["package.json"]);
+});
+
+it("shows the project and its team before asking anything", () => {
+	const { run } = setupProject("setup-review");
+	const { stdout } = run(["setup", "--interactive"]);
+	const intro = stdout.slice(0, stdout.indexOf("Team ["));
+	expect(intro).toContain("Mode: existing");
+	expect(intro).toContain("Detected: nodejs, react");
+	expect(intro).toContain("Always included: reviewer, security");
+	expect(intro).toContain("Left out: typescript, nextjs, nestjs");
+});
+
+it("asks nothing when the owner already wrote the configuration", () => {
+	const { project, run } = setupProject("setup-owner");
+	mkdirSync(join(project, ".factory"));
+	writeFileSync(join(project, ".factory/config.yml"), "autonomyLevel: 3");
+	const result = run(["setup", "--interactive"], "yes\n");
+	expect(result.status).toBe(0);
+	expect(result.stdout).toContain("Edit .factory/config.yml to change");
+	expect(result.stdout).not.toContain("Autonomy level (");
+	const changed = run(["setup", "--autonomy-level", "2"]);
+	expect(changed.status).toBe(2);
+	expect(changed.stdout).toContain("Edit it to change your choices");
+});
+
+it.each([
+	["plan", "--approve"],
+	["plan", "--interactive"],
+	["setup", "--json"],
+])("rejects an option %s does not use: %s", (command, option) => {
+	const { run } = setupProject(`option-${command}${option}`);
+	expect(run([command, option, "x"]).status).toBe(1);
 });
 
 it("refuses a mode that does not fit the project", () => {
