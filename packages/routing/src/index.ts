@@ -1,14 +1,15 @@
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
 import {
+	approvalCategories,
 	assessChange,
+	categorize,
 	type ProtectedCategory,
 } from "../../policy/src/index.js";
 
 /** What routing needs to know about a specialist on the project's team. */
 export type Candidate = { id: string; tasks: string[]; capabilities: string[] };
 export type TicketText = {
-	number: number;
 	title: string;
 	body: string;
 	author: string;
@@ -24,6 +25,7 @@ const name = z.string().regex(/^[a-z][a-z0-9-]*$/);
  * A model's assessment of a ticket. It is untrusted: it can add detail and raise
  * the risk, but the rules decide what it may change.
  */
+const riskSchema = z.enum(risks);
 const recommendationSchema = z.strictObject({
 	estimate: z.strictObject({
 		files: z.array(z.string().min(1)).max(500),
@@ -33,21 +35,29 @@ const recommendationSchema = z.strictObject({
 		tests: z.enum(["none", "unit", "integration"]),
 		/** Capabilities the work needs, such as `react` or `database`. */
 		expertise: z.array(name),
-		risk: z.enum(risks),
+		risk: riskSchema,
+		/** Tokens the whole ticket is likely to use. */
+		tokens: z.number().int().nonnegative().optional(),
 	}),
 	lead: name.optional(),
-	/** One plain question for the reporter, without links or mentions. */
+	/** One plain question for the reporter: no links, mentions or markup. */
 	question: z
 		.string()
 		.max(300)
-		.regex(/^(?!.*(?::\/\/|www\.|@))[^\p{Cc}\p{Cf}]+\?$/u)
+		.regex(/^(?!.*(?:\/\/|www\.))[\p{L}\p{N} .,;:'"’“”()%$€£+/–-]+\?$/u)
 		.optional(),
 });
 export type Recommendation = z.infer<typeof recommendationSchema>;
 
 export type Routing =
 	| { kind: "unclear"; returnTo: string; question: string }
-	| { kind: "decompose"; complexity: "large"; risk: Risk; reasons: string[] }
+	| {
+			kind: "decompose";
+			complexity: "large";
+			risk: Risk;
+			humanApproval: boolean;
+			reasons: string[];
+	  }
 	| { kind: "human"; reason: string }
 	| {
 			kind: "assigned";
@@ -67,7 +77,7 @@ const largest = <T extends string>(order: readonly T[], values: T[]) =>
 
 /** Most specific first: a React file needs React expertise, not just types. */
 const pathExpertise: [RegExp, string][] = [
-	[/\.(sql|prisma)$|(^|\/)migrations?\//, "database"],
+	[/\.(sql|prisma)$/, "database"],
 	[/(^|\/)next\.config\.[a-z]+$/, "nextjs"],
 	[/\.[jt]sx$/, "react"],
 	[
@@ -79,6 +89,7 @@ const pathExpertise: [RegExp, string][] = [
 ];
 /** The capability a change to this file calls for, judged by its name. */
 export function expertiseFor(path: string): string[] {
+	if (categorize(path).includes("database-migration")) return ["database"];
 	const match = pathExpertise.find(([pattern]) =>
 		pattern.test(path.toLowerCase()),
 	);
@@ -98,15 +109,21 @@ function assessRisk(
 	files: string[],
 	suggested: Risk,
 ): { risk: Risk; humanApproval: boolean; reasons: string[] } {
-	const { approvalRequired, reasons } = files.length
-		? assessChange(config, files)
-		: { approvalRequired: false, reasons: [] };
-	const critical = reasons.some((r) => criticalCategories.includes(r.category));
+	// Risk is about harm, so it does not depend on what the project protects.
+	const categories = [...new Set(files.flatMap(categorize))].filter(
+		(category) => category !== "any-change",
+	);
 	const risk = largest(risks, [
 		suggested,
-		critical ? "critical" : approvalRequired ? "elevated" : "low",
+		categories.some((category) => criticalCategories.includes(category))
+			? "critical"
+			: categories.length
+				? "elevated"
+				: "low",
 	]);
-	const categories = [...new Set(reasons.map((r) => r.category))];
+	const approvalRequired =
+		approvalCategories(config).includes("any-change") ||
+		(files.length > 0 && assessChange(config, files).approvalRequired);
 	return {
 		risk,
 		humanApproval: approvalRequired || risk === "critical",
@@ -115,8 +132,9 @@ function assessRisk(
 }
 
 function assessComplexity(
-	{ complexity }: ProjectConfig,
-	{ files, linesChanged, reach, tests }: Recommendation["estimate"],
+	{ complexity, budgets }: ProjectConfig,
+	{ linesChanged, reach, tests, tokens = 0 }: Recommendation["estimate"],
+	files: string[],
 	expertise: string[],
 ): { complexity: Complexity; reasons: string[] } {
 	const bySize =
@@ -134,6 +152,8 @@ function assessComplexity(
 		factors.push(["small", "Needs integration tests"]);
 	if (expertise.length > 2)
 		factors.push(["medium", `Needs ${expertise.join(", ")}`]);
+	if (tokens > (budgets.maxTokensPerTicket ?? Number.POSITIVE_INFINITY))
+		factors.push(["large", "Needs more tokens than a ticket may use"]);
 	return {
 		complexity: largest(
 			sizes,
@@ -166,8 +186,7 @@ function chooseTeam(
 ) {
 	const rules =
 		bestFor(expertise, implementers) ??
-		implementers.find((agent) => agent.capabilities.includes("general")) ??
-		implementers[0];
+		implementers.find((agent) => agent.capabilities.includes("general"));
 	const recommended = implementers.find(
 		(agent) =>
 			agent.id === suggested &&
@@ -190,15 +209,44 @@ function chooseTeam(
 
 const defaultQuestion =
 	"What should be true when this is done? Please add acceptance criteria that someone could check.";
-/** A heading or label for the criteria followed by at least one of them. */
-const hasCriteria = (body: string) =>
-	/acceptance criteria\b[^\n]*\n\s*\S/i.test(body);
+/** Whether the criteria section says something, up to the next heading. */
+function hasCriteria(body: string) {
+	const [, section = ""] =
+		/^[\s#*_]*acceptance criteria\b[\s:*_]*([\s\S]*)/im.exec(body) ?? [];
+	const [criteria = ""] = section.split(/^#{1,6}\s/m);
+	return criteria.split("\n").some((line) => {
+		const content = line.replace(/^\s*([-*+]|\d+[.)])?\s*(\[[ x]?\])?\s*/i, "");
+		return (
+			/\p{L}{2,}/u.test(content) &&
+			!/^[\W_]*(no response|none|n\/a|tbd|todo)[\W_]*$/i.test(content)
+		);
+	});
+}
 
-/** Files a ticket names in code formatting, such as `src/list.ts`. */
-const namedFiles = (body: string) =>
-	[...body.matchAll(/`([\w@.()[\]-]*(?:\/[\w@.()[\]-]+)*\.\w+)`/g)].map(
-		(match) => match[1] ?? "",
+/** Files and folders a ticket names, in code formatting, links or plain text. */
+function namedFiles(body: string) {
+	const quoted = [...body.matchAll(/`([^`\s]+)`/g)].map((m) => m[1] ?? "");
+	const words = body
+		.split(/[\s`"'()[\]<>,]+/)
+		.filter((word) => !word.includes("://") && /\/|\.\w+/.test(word));
+	const paths = [...quoted, ...words].map((word) =>
+		word.replace(/[.,:;!?]+$/, "").replace(/:\d+(:\d+)?$|^\.?\/|\/$/g, ""),
 	);
+	return [...new Set(paths)].filter((path) => /\w/.test(path));
+}
+
+/** Frameworks as people write them, next to the capability they stand for. */
+const spellings: [RegExp, string][] = [
+	[/\bnext\.js\b/g, "nextjs"],
+	[/\bnest\.js\b/g, "nestjs"],
+	[/\breact\.js\b/g, "react"],
+];
+/** Lets a warning count even when the rest of the assessment is unusable. */
+function warnedRisk(input: unknown): Risk {
+	const warning = z.object({ estimate: z.object({ risk: riskSchema }) });
+	const parsed = warning.safeParse(input);
+	return parsed.success ? parsed.data.estimate.risk : "low";
+}
 
 /**
  * Decides who should work on a ticket and how much care it needs. Rules decide
@@ -228,14 +276,16 @@ export function routeTicket(
 
 	const implementers = team.filter((a) => a.tasks.includes("implement"));
 	const estimate = recommendation?.estimate;
-	const files = [
-		...new Set([...namedFiles(ticket.body), ...(estimate?.files ?? [])]),
-	];
+	const named = namedFiles(ticket.body);
+	const likely = estimate?.files ?? [];
+	const files = [...new Set([...named, ...likely])];
 	// Only words the team has a specialist for count, so text cannot add others.
 	const known = new Set(implementers.flatMap((a) => a.capabilities));
-	const words = new Set(
-		`${ticket.title}\n${ticket.body}`.toLowerCase().split(/[^a-z0-9-]+/),
+	const text = spellings.reduce(
+		(result, [written, capability]) => result.replace(written, capability),
+		`${ticket.title}\n${ticket.body}`.toLowerCase(),
 	);
+	const words = new Set(text.split(/[^a-z0-9-]+/));
 	const mentioned = [...known].filter((c) => c !== "general" && words.has(c));
 	const expertise = [
 		...new Set([
@@ -244,9 +294,15 @@ export function routeTicket(
 		]),
 	].filter((c) => known.has(c));
 
-	const risk = assessRisk(config, files, estimate?.risk ?? "low");
+	const risk = assessRisk(config, files, warnedRisk(input));
 	const size = estimate
-		? assessComplexity(config, estimate, expertise)
+		? assessComplexity(
+				config,
+				estimate,
+				// A word such as "and/or" may be a path, but adds no file to change.
+				files.filter((f) => likely.includes(f) || /\.\w+$/.test(f)),
+				expertise,
+			)
 		: {
 				complexity: "medium" as const,
 				reasons: ["No usable estimate, so assumed medium"],
@@ -257,17 +313,20 @@ export function routeTicket(
 			kind: "decompose",
 			complexity: "large",
 			risk: risk.risk,
+			humanApproval: risk.humanApproval,
 			reasons,
 		};
 	const chosen = chooseTeam(expertise, implementers, recommendation?.lead);
 	if (!chosen)
 		return {
 			kind: "human",
-			reason: "No agent on the team can implement this",
+			reason: "No agent on the team fits this work",
 		};
+	const needsHelp =
+		size.complexity === "trivial" && chosen.collaborators.length;
 	return {
 		kind: "assigned",
-		complexity: size.complexity,
+		complexity: needsHelp ? "small" : size.complexity,
 		risk: risk.risk,
 		humanApproval: risk.humanApproval,
 		...chosen,

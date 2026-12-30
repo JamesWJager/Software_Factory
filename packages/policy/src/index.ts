@@ -124,7 +124,8 @@ const factoryPaths =
 const dependencyPaths =
 	/(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.pnpmfile\.c?js|yarn\.lock|\.yarnrc(\.yml)?|bun\.lockb?|deno\.lock|\.npmrc|requirements[^/]*\.txt|requirements\/[^/]+\.txt|pyproject\.toml|setup\.(py|cfg)|poetry\.lock|uv\.lock|pipfile(\.lock)?|[^/]+\.csproj|directory\.packages\.props|packages\.(lock\.json|config)|go\.(mod|sum|work)|cargo\.(toml|lock)|pom\.xml|build\.gradle(\.kts)?|[^/]+\.versions\.toml|gradle\.lockfile|gemfile(\.lock)?|composer\.(json|lock))$/;
 
-function categorize(path: string): ProtectedCategory[] {
+/** Every category a path falls into, whether or not the project protects it. */
+export function categorize(path: string): ProtectedCategory[] {
 	// Fold full-width and similar compatibility characters into plain ones.
 	const normalized = path.normalize("NFKC");
 	const lower = normalized.toLowerCase();
