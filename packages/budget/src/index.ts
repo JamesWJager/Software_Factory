@@ -1,0 +1,292 @@
+import { z } from "zod";
+import type { ProjectConfig } from "../../config/src/index.js";
+import type { Role } from "../../policy/src/index.js";
+
+const count = z.number().int().nonnegative();
+const cost = z.number().nonnegative();
+const identifier = z.string().trim().min(1);
+
+const usageSchema = z.strictObject({
+	tokens: count,
+	requests: count,
+	aiCost: cost,
+	infrastructureCost: cost,
+	generatedTickets: count,
+});
+export type Usage = z.infer<typeof usageSchema>;
+
+/** Caps for one run. An absent cap means the project configured none. */
+const limitsSchema = usageSchema
+	.extend({ runtimeSeconds: count })
+	.partial()
+	.strict();
+export type RunLimits = z.infer<typeof limitsSchema>;
+
+// Release agents start at a level that project configuration cannot select yet.
+const runRoles = [
+	"planner",
+	"implementer",
+	"reviewer",
+] as const satisfies readonly Role[];
+
+const requestSchema = z.strictObject({
+	runId: identifier,
+	ticket: z.number().int().positive(),
+	role: z.enum(runRoles),
+	at: z.iso.datetime(),
+	/** Ask for less than everything left, so that parallel runs can share it. */
+	atMost: usageSchema.partial().strict().optional(),
+});
+export type RunRequest = z.infer<typeof requestSchema>;
+
+const settlementSchema = z.strictObject({
+	runId: identifier,
+	outcome: z.enum(["succeeded", "rejected", "infrastructure-failure"]),
+	/** "unknown" charges everything the run was given, as after a crash. */
+	usage: z.union([usageSchema, z.literal("unknown")]),
+	/** The provider estimated these costs instead of billing them. */
+	estimated: z.literal(true).optional(),
+});
+export type Settlement = z.infer<typeof settlementSchema>;
+
+export const ledgerSchema = z.strictObject({
+	runs: z
+		.array(
+			requestSchema.omit({ atMost: true }).extend({
+				limits: limitsSchema,
+				settled: settlementSchema
+					.omit({ runId: true })
+					.extend({
+						/** Review rejected this implementation after it completed. */
+						reviewRejected: z.literal(true).optional(),
+					})
+					.optional(),
+			}),
+		)
+		.refine(
+			(runs) => new Set(runs.map((run) => run.runId)).size === runs.length,
+		),
+});
+export type Ledger = z.infer<typeof ledgerSchema>;
+type LedgerRun = Ledger["runs"][number];
+
+export const emptyLedger: Ledger = { runs: [] };
+
+type Meter = keyof Usage;
+/** Each configured cap: what it measures, over what, and its denial reason. */
+const caps = [
+	["maxTokensPerTicket", "tokens", "ticket", "ticket-tokens"],
+	["maxRequestsPerTicket", "requests", "ticket", "ticket-requests"],
+	["maxCostPerTicket", "aiCost", "ticket", "ticket-cost"],
+	["maxMonthlyAiCost", "aiCost", "month", "monthly-ai-cost"],
+	[
+		"maxMonthlyInfrastructureCost",
+		"infrastructureCost",
+		"month",
+		"monthly-infrastructure-cost",
+	],
+] as const satisfies [
+	keyof ProjectConfig["budgets"],
+	Meter,
+	"ticket" | "month",
+	string,
+][];
+const slots = {
+	implementer: {
+		budget: "maxConcurrentImplementers",
+		reason: "concurrent-implementers",
+	},
+	reviewer: {
+		budget: "maxConcurrentReviewers",
+		reason: "concurrent-reviewers",
+	},
+} as const;
+
+const month = (at: string) => new Date(at).toISOString().slice(0, 7);
+// Costs are sums of decimal fractions, so drop binary noise below a micro-unit.
+const total = (values: number[]) =>
+	Math.round(values.reduce((sum, value) => sum + value, 0) * 1e6) / 1e6;
+
+const used = (run: LedgerRun, meter: Meter) => {
+	if (!run.settled) return 0;
+	const { usage } = run.settled;
+	return usage === "unknown" ? (run.limits[meter] ?? 0) : usage[meter];
+};
+/** An active run may still use all it was given, so it counts in full. */
+const reserved = (run: LedgerRun, meter: Meter) =>
+	run.settled ? 0 : (run.limits[meter] ?? 0);
+
+function parse<T>(schema: z.ZodType<T>, input: unknown, name: string): T {
+	const result = schema.safeParse(input);
+	if (result.success) return result.data;
+	const fields = result.error.issues.map((i) => i.path.join(".") || "root");
+	throw Error(`Invalid ${name}: ${[...new Set(fields)].join(", ")}`);
+}
+
+export function ticketUsage(input: Ledger, ticket: number) {
+	const { runs } = parse(ledgerSchema, input, "ledger");
+	return usageOf(runs.filter((run) => run.ticket === ticket));
+}
+
+function usageOf(runs: LedgerRun[]) {
+	const sum = (meter: Meter) => total(runs.map((run) => used(run, meter)));
+	return {
+		tokens: sum("tokens"),
+		requests: sum("requests"),
+		aiCost: sum("aiCost"),
+		infrastructureCost: sum("infrastructureCost"),
+		generatedTickets: sum("generatedTickets"),
+		includesEstimates: runs.some(
+			({ settled }) => settled?.estimated || settled?.usage === "unknown",
+		),
+		/** Unsuccessful implementations. Outages never use up an attempt. */
+		attempts: runs.filter(
+			({ role, settled }) =>
+				role === "implementer" &&
+				(settled?.reviewRejected || settled?.outcome === "rejected"),
+		).length,
+		infrastructureFailures: runs.filter(
+			(run) => run.settled?.outcome === "infrastructure-failure",
+		).length,
+	};
+}
+
+export type DenialReason =
+	| "run-already-settled"
+	| "attempts"
+	| (typeof slots)[keyof typeof slots]["reason"]
+	| (typeof caps)[number][3];
+
+export type Admission =
+	| { admitted: true; limits: RunLimits; ledger: Ledger }
+	| {
+			admitted: false;
+			reasons: DenialReason[];
+			/** Active runs hold what is missing, so it may be released. */
+			waitForActiveRuns: boolean;
+			ledger: Ledger;
+	  };
+
+/**
+ * Decides whether the project's budgets allow a run to start, and records it if
+ * they do. A run reserves everything its caps have left unless it asks for less.
+ * The caller must save the returned ledger with a compare-and-swap: two runs
+ * admitted from the same ledger would each count only themselves.
+ */
+export function admitRun(
+	config: ProjectConfig,
+	stored: Ledger,
+	input: RunRequest,
+): Admission {
+	const ledger = parse(ledgerSchema, stored, "ledger");
+	const { atMost = {}, ...request } = parse(
+		requestSchema,
+		input,
+		"run request",
+	);
+	const known = ledger.runs.find((run) => run.runId === request.runId);
+	if (known) {
+		if (known.ticket !== request.ticket || known.role !== request.role)
+			throw Error(`Run ID reused: ${request.runId}`);
+		if (!known.settled) return { admitted: true, limits: known.limits, ledger };
+		const reasons: DenialReason[] = ["run-already-settled"];
+		return { admitted: false, reasons, waitForActiveRuns: false, ledger };
+	}
+	const { budgets } = config;
+	const denials: { reason: DenialReason; releasable: boolean }[] = [];
+	const deny = (reason: DenialReason, releasable: boolean) =>
+		denials.push({ reason, releasable });
+	const onTicket = ledger.runs.filter((run) => run.ticket === request.ticket);
+	const active = (runs: LedgerRun[]) =>
+		runs.filter((run) => run.role === request.role && !run.settled).length;
+
+	const slot = request.role === "planner" ? undefined : slots[request.role];
+	if (
+		slot &&
+		active(ledger.runs) >= (budgets[slot.budget] ?? Number.POSITIVE_INFINITY)
+	)
+		deny(slot.reason, true);
+	if (request.role === "implementer") {
+		const { attempts } = usageOf(onTicket);
+		// Each active implementation could still turn out unsuccessful.
+		if (attempts + active(onTicket) >= budgets.maxAttempts)
+			deny("attempts", attempts < budgets.maxAttempts);
+	}
+
+	const limits: RunLimits = { ...atMost };
+	if (budgets.maxRuntimeSeconds !== undefined)
+		limits.runtimeSeconds = budgets.maxRuntimeSeconds;
+	const remaining = (cap: number, meter: Meter, runs: LedgerRun[]) => {
+		const unspent = total([cap, ...runs.map((run) => -used(run, meter))]);
+		const held = runs.map((run) => -reserved(run, meter));
+		return { unspent, free: Math.max(0, total([unspent, ...held])) };
+	};
+	for (const [budget, meter, scope, reason] of caps) {
+		const cap = budgets[budget];
+		if (cap === undefined) continue;
+		const inMonth = ledger.runs.filter(
+			(run) => month(run.at) === month(request.at),
+		);
+		const { unspent, free } = remaining(
+			cap,
+			meter,
+			scope === "ticket" ? onTicket : inMonth,
+		);
+		if (free <= 0) deny(reason, unspent > 0);
+		else limits[meter] = Math.min(free, limits[meter] ?? free);
+	}
+	if (budgets.maxGeneratedTickets !== undefined) {
+		// Work on the ticket continues when it may not create more tickets.
+		const meter = "generatedTickets";
+		const { free } = remaining(budgets.maxGeneratedTickets, meter, onTicket);
+		limits[meter] = Math.min(free, limits[meter] ?? free);
+	}
+	if (denials.length)
+		return {
+			admitted: false,
+			reasons: denials.map((denial) => denial.reason),
+			waitForActiveRuns: denials.every((denial) => denial.releasable),
+			ledger,
+		};
+	return {
+		admitted: true,
+		limits,
+		ledger: { runs: [...ledger.runs, { ...request, limits }] },
+	};
+}
+
+const replaceRun = (ledger: Ledger, next: LedgerRun): Ledger => ({
+	runs: ledger.runs.map((run) => (run.runId === next.runId ? next : run)),
+});
+
+/** Records what a run used. Delivering the same result again changes nothing. */
+export function settleRun(stored: Ledger, input: Settlement): Ledger {
+	const ledger = parse(ledgerSchema, stored, "ledger");
+	const { runId, ...settled } = parse(
+		settlementSchema,
+		input,
+		"run settlement",
+	);
+	const run = ledger.runs.find((r) => r.runId === runId);
+	if (!run) throw Error(`Unknown run: ${runId}`);
+	if (!run.settled) return replaceRun(ledger, { ...run, settled });
+	const { reviewRejected: _, ...first } = run.settled;
+	// Both sides were parsed, so their keys are in the same order.
+	if (JSON.stringify(first) !== JSON.stringify(settled))
+		throw Error(`Run already settled differently: ${runId}`);
+	return ledger;
+}
+
+/** Counts a completed implementation as unsuccessful once review rejects it. */
+export function rejectAttempt(stored: Ledger, runId: string): Ledger {
+	const ledger = parse(ledgerSchema, stored, "ledger");
+	const run = ledger.runs.find((r) => r.runId === runId);
+	if (
+		run?.role !== "implementer" ||
+		!run.settled ||
+		run.settled.outcome === "infrastructure-failure"
+	)
+		throw Error(`No completed implementation to reject: ${runId}`);
+	const settled = { ...run.settled, reviewRejected: true as const };
+	return replaceRun(ledger, { ...run, settled });
+}
