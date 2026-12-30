@@ -15,6 +15,7 @@ import {
 	loadProjectConfig,
 	parseProjectConfig,
 } from "../../config/src/index.js";
+import { ticketStates } from "../../lifecycle/src/index.js";
 import { digest, planInstallation, renderPlan } from "./index.js";
 
 const roots: string[] = [];
@@ -265,17 +266,12 @@ it("rejects an installation record it cannot trust", () => {
 		).toThrow("Invalid installation manifest");
 });
 
-it("tracks exactly the ticket states the lifecycle documents", () => {
-	const documented = [
-		...readFileSync("docs/ticket-lifecycle.md", "utf8").matchAll(
-			/^\| `([a-z-]+)` \|/gm,
-		),
-	].map((match) => match[1]);
+it("tracks every ticket state as a label", () => {
 	expect(
 		plan(project())
 			.resources.filter((r) => r.kind === "label")
 			.map((r) => r.name),
-	).toEqual(documented);
+	).toEqual(Object.keys(ticketStates));
 });
 
 it("prints untrusted file names without control characters", () => {

@@ -1,6 +1,6 @@
 # From request to verified change
 
-This document describes the agreed design. Automation is still pending.
+This document describes the agreed design. The runtime decides how events move a ticket between states. Nothing acts on those decisions yet.
 
 ## Planning and eligibility
 
@@ -22,6 +22,22 @@ The orchestrator maps these states to the project's ticket tracker. Only eligibl
 | `verifying` | Verify the merged change on the development branch. |
 | `completed` | Development verification passed. |
 | `ready-for-human` | A human must take over or resolve an escalation. |
+
+### How an event moves a ticket
+
+The runtime takes the ticket's record, one event and the project configuration. It returns the new record and an execution plan, and performs nothing itself. The same input always gives the same answer.
+
+| Answer | When |
+| --- | --- |
+| applied | The event fits the state. The plan lists what to do next. |
+| duplicate | This delivery was already applied. |
+| stale | It concerns a run that no longer owns the ticket, or a revision the ticket has moved past. |
+| refresh | A push was missed. Read the branch again before relying on any decision. |
+| rejected | The state does not allow it, the autonomy level does not permit it, or it names another pull request. |
+
+A review or approval counts only for the commit it names. A new commit on a change under review returns the ticket to `in-review`. A merge is always followed by verification, even when a human merged early or merged a commit the factory had not seen. In both cases the owner is told. A blocking finding that arrives after approval still returns the change to rework.
+
+A run that fails or stops returns the ticket to `ready-for-agent`, or to `needs-rework` when a pull request exists. When attempts run out, or development verification fails, the ticket moves to `ready-for-human`. When a human hands back a ticket whose merged change failed, the fix gets a new pull request.
 
 ## Scope and scheduling
 
