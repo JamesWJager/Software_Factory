@@ -26,7 +26,7 @@ const name = z.string().regex(/^[a-z][a-z0-9-]*$/);
  * the risk, but the rules decide what it may change.
  */
 const riskSchema = z.enum(risks);
-const recommendationSchema = z.strictObject({
+export const recommendationSchema = z.strictObject({
 	estimate: z.strictObject({
 		files: z.array(z.string().min(1)).max(500),
 		linesChanged: z.number().int().nonnegative(),
