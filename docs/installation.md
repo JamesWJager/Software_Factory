@@ -1,6 +1,6 @@
 # Installation, upgrades, and removal
 
-Design proposal. The CLI and setup skill are planned. Command and package names are provisional.
+Design proposal. The CLI can preview an installation. Applying one, the setup skill and the remaining commands are planned. Command and package names are provisional.
 
 ## Choose an entry point
 
@@ -17,6 +17,21 @@ Start with one CLI command, supply configuration for non-interactive use, or inv
 Inspect manifests, frameworks, databases, test commands, documentation, existing agent guidance, CI, deployment configuration, and safeguards. Offer an optional AI assessment of architecture and gaps. Obtain explicit authorization before sending repository contents to a provider. Present the proposed team, configuration, and documentation needs for review.
 
 Keep the minimal project configuration in `.factory/config.yml` and exact revisions in `.factory/factory.lock`. Projects can add local `agents/`, `skills/`, `policies/`, and `environments/` under `.factory/`. Keep secret values out of these files.
+
+### Preview the plan
+
+Run `node dist/apps/cli/src/main.js plan [project] [--config <file>] [--json]`. It writes nothing and makes no network calls. Without `--config` it uses the project's existing configuration, or the defaults.
+
+Each file has an owner and an action:
+
+| Action | When |
+| --- | --- |
+| `create` | The file does not exist. |
+| `update` | The factory wrote it and nobody has edited it. |
+| `unchanged` | It already matches. An owner's formatting and comments stay. |
+| `conflict` | Someone else created it, or the owner edited or deleted it. |
+
+The command exits with 2 when there is a conflict. A conflict never shows the existing content, which could hold a secret. GitHub labels read `unverified` because the preview does not contact GitHub, and secrets are always a manual step. The plan ends with a digest that changes when any proposed change does.
 
 ## Resolve skills and teams
 

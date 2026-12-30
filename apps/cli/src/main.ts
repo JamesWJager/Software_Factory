@@ -1,11 +1,16 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import {
 	loadProjectConfig,
 	projectConfigJsonSchema,
 } from "../../../packages/config/src/index.js";
 import { discoverRepository } from "../../../packages/discovery/src/index.js";
+import {
+	planInstallation,
+	renderPlan,
+} from "../../../packages/installation/src/index.js";
 import {
 	approvalCategories,
 	effectivePermissions,
@@ -92,6 +97,24 @@ const commands: Record<
 					loadProjectConfig(join(project, configPath)),
 				),
 			),
+	},
+	plan: {
+		usage: "plan [project] [--config <file>] [--json]",
+		run: (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				options: { config: { type: "string" }, json: { type: "boolean" } },
+			});
+			const plan = planInstallation({
+				factoryRoot: factoryRoot(),
+				projectRoot: positionals[0] ?? process.cwd(),
+				...(values.config && { choices: loadProjectConfig(values.config) }),
+			});
+			if (values.json) print(plan);
+			else console.log(renderPlan(plan));
+			if (plan.conflicts.length) process.exitCode = 2;
+		},
 	},
 	discover: {
 		usage: "discover [path]",
