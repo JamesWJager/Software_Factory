@@ -13,6 +13,7 @@ const reference = z
 export const projectConfigSchema = z.strictObject({
 	version: z.literal(1).default(1),
 	team: slug.default("fullstack-typescript"),
+	disabledAgents: z.array(slug).optional(),
 	securityProfile: z
 		.enum(["sandbox", "personal", "team", "enterprise"])
 		.default("team"),
