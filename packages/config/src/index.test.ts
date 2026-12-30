@@ -52,7 +52,9 @@ budgets:
   maxCostPerTicket: 5.5
 credentials:
   providerSecret: CLAUDE_API_KEY
-  appPrivateKeySecret: FACTORY_APP_KEY
+identities:
+  engineering: {appId: 11}
+  review: {appId: 22, privateKeySecret: REVIEW_KEY}
 `),
 	).toEqual({
 		version: 1,
@@ -71,7 +73,10 @@ credentials:
 		complexity: defaultComplexity,
 		credentials: {
 			providerSecret: "CLAUDE_API_KEY",
-			appPrivateKeySecret: "FACTORY_APP_KEY",
+		},
+		identities: {
+			engineering: { appId: 11, privateKeySecret: "FACTORY_ENGINEERING_KEY" },
+			review: { appId: 22, privateKeySecret: "REVIEW_KEY" },
 		},
 	});
 });

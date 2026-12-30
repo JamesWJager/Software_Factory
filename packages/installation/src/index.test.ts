@@ -228,7 +228,7 @@ it("refuses choices that cannot resolve to a team", () => {
 it("lists GitHub resources as unverified until their current state is known", () => {
 	const { resources } = plan(
 		project(),
-		"credentials: {providerSecret: CLAUDE_KEY, appPrivateKeySecret: APP_KEY}",
+		"{credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}}",
 	);
 	expect(resources).toContainEqual(
 		expect.objectContaining({
@@ -238,7 +238,11 @@ it("lists GitHub resources as unverified until their current state is known", ()
 		}),
 	);
 	expect(resources.filter((r) => r.kind === "secret")).toEqual([
-		expect.objectContaining({ name: "APP_KEY", action: "manual" }),
+		expect.objectContaining({
+			name: "FACTORY_ENGINEERING_KEY",
+			action: "manual",
+		}),
+		expect.objectContaining({ name: "FACTORY_REVIEW_KEY", action: "manual" }),
 		expect.objectContaining({ name: "CLAUDE_KEY", action: "manual" }),
 	]);
 });

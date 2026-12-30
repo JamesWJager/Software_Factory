@@ -14,7 +14,9 @@ import { resolveProjectTeam } from "../../registry/src/index.js";
 type Setting = {
 	question: string;
 	/** Where the answer goes in the project configuration. */
-	path: [string] | [string, string];
+	path: string[];
+	/** What clearing the answer removes, when that is more than the value. */
+	clear?: string[];
 	/** Turns the text of an answer into a value. Validation comes afterwards. */
 	parse?: (answer: string) => unknown;
 	optional?: true;
@@ -67,10 +69,18 @@ export const settings = {
 		path: ["credentials", "providerSecret"],
 		optional: true,
 	},
-	"app-key-secret": {
-		question:
-			"Name of the GitHub Actions secret that holds the GitHub App private key (never the key itself)",
-		path: ["credentials", "appPrivateKeySecret"],
+	"engineering-app-id": {
+		question: "ID of the GitHub App that publishes changes",
+		path: ["identities", "engineering", "appId"],
+		clear: ["identities", "engineering"],
+		parse: Number,
+		optional: true,
+	},
+	"review-app-id": {
+		question: "ID of the other GitHub App, which publishes reviews",
+		path: ["identities", "review", "appId"],
+		clear: ["identities", "review"],
+		parse: Number,
 		optional: true,
 	},
 } satisfies Record<string, Setting>;
@@ -78,8 +88,21 @@ export type SettingName = keyof typeof settings;
 const entries = Object.entries(settings) as [SettingName, Setting][];
 
 type Section = Record<string, unknown>;
-const lookUp = (config: Section, [first, second]: Setting["path"]) =>
-	second === undefined ? config[first] : (config[first] as Section)[second];
+const lookUp = (config: Section, path: string[]) =>
+	path.reduce<unknown>(
+		(section, key) => (section as Section | undefined)?.[key],
+		config,
+	);
+/** Sets the value at a path, or removes it when the value is undefined. */
+function put(config: Section, path: string[], value: unknown) {
+	const key = path.at(-1) ?? "";
+	const section = path.slice(0, -1).reduce<Section>((parent, name) => {
+		parent[name] ??= {};
+		return parent[name] as Section;
+	}, config);
+	if (value === undefined) delete section[key];
+	else section[key] = value;
+}
 
 /**
  * Applies answers to a configuration. A blank answer keeps the current choice
@@ -94,12 +117,10 @@ export function configure(
 	for (const [name, setting] of entries) {
 		const answer = answers[name]?.trim();
 		if (!answer) continue;
-		const { parse = String, optional, path } = setting;
-		const [first, second] = path;
-		const section = second === undefined ? next : (next[first] as Section);
-		const key = second ?? first;
-		if (optional && answer.toLowerCase() === "none") delete section[key];
-		else section[key] = parse(answer);
+		const { parse = String, optional, path, clear = path } = setting;
+		if (optional && answer.toLowerCase() === "none")
+			put(next, clear, undefined);
+		else put(next, path, parse(answer));
 	}
 	return parseProjectConfig(stringify(next));
 }

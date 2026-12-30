@@ -18,6 +18,12 @@ const size = (files: number, lines: number) =>
 		})
 		.prefault({});
 
+const app = (privateKeySecret: string) =>
+	z.strictObject({
+		appId: positiveInteger,
+		privateKeySecret: reference.default(privateKeySecret),
+	});
+
 export const defaultTeam = "fullstack-typescript";
 
 export const projectConfigSchema = z.strictObject({
@@ -65,10 +71,24 @@ export const projectConfigSchema = z.strictObject({
 			"Sizes must not shrink",
 		)
 		.prefault({}),
+	/** GitHub Apps. Implementation and review must not share one. */
+	identities: z
+		.strictObject({
+			engineering: app("FACTORY_ENGINEERING_KEY").optional(),
+			review: app("FACTORY_REVIEW_KEY").optional(),
+		})
+		.refine(
+			({ engineering, review }) =>
+				!engineering ||
+				!review ||
+				(engineering.appId !== review.appId &&
+					engineering.privateKeySecret !== review.privateKeySecret),
+			"Identities must differ",
+		)
+		.optional(),
 	credentials: z
 		.strictObject({
 			providerSecret: reference.optional(),
-			appPrivateKeySecret: reference.optional(),
 		})
 		.default({}),
 });

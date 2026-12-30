@@ -7,7 +7,7 @@
   "scripts": {
     "build": "nx run cli:build",
     "test": "vitest run",
-    "lint": "biome check apps packages",
+    "lint": "biome check adapters apps packages",
     "check": "pnpm lint && pnpm build && pnpm test && node dist/apps/cli/src/main.js validate"
   },
   "devDependencies": {

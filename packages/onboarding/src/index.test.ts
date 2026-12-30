@@ -86,7 +86,8 @@ it("gives the same configuration for the same answers, asked or supplied", async
 		"max-attempts": "2",
 		"max-cost-per-ticket": "4.5",
 		"provider-secret": "CLAUDE_KEY",
-		"app-key-secret": "none",
+		"engineering-app-id": "11",
+		"review-app-id": "22",
 	});
 	const { ask, tell } = person(
 		"",
@@ -97,21 +98,22 @@ it("gives the same configuration for the same answers, asked or supplied", async
 		"4.5",
 		"",
 		"CLAUDE_KEY",
-		"none",
+		"11",
+		"22",
 	);
 	expect(await askChoices(base, ask, tell)).toEqual(supplied);
 	expect(supplied).toEqual(
 		parseProjectConfig(
-			"{securityProfile: enterprise, autonomyLevel: 3, disabledAgents: [css, react], budgets: {maxAttempts: 2, maxCostPerTicket: 4.5}, credentials: {providerSecret: CLAUDE_KEY}}",
+			"{securityProfile: enterprise, autonomyLevel: 3, disabledAgents: [css, react], budgets: {maxAttempts: 2, maxCostPerTicket: 4.5}, credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}}",
 		),
 	);
 });
 
 it("keeps every current choice when each question is left blank", async () => {
 	const base = parseProjectConfig(
-		"{autonomyLevel: 2, disabledAgents: [css], execution: {model: some-model}, budgets: {maxTokensPerTicket: 9, maxMonthlyAiCost: 20}, credentials: {appPrivateKeySecret: KEY}}",
+		"{autonomyLevel: 2, disabledAgents: [css], execution: {model: some-model}, budgets: {maxTokensPerTicket: 9, maxMonthlyAiCost: 20}, identities: {review: {appId: 22, privateKeySecret: KEY}}}",
 	);
-	const { ask, tell, shown } = person(...Array(9).fill(""));
+	const { ask, tell, shown } = person(...Array(10).fill(""));
 	expect(await askChoices(base, ask, tell)).toEqual(base);
 	expect(shown.join("\n")).toContain("[css]");
 	expect(shown.join("\n")).toContain("[none]");
@@ -119,20 +121,21 @@ it("keeps every current choice when each question is left blank", async () => {
 
 it("clears an optional choice when told none", () => {
 	const base = parseProjectConfig(
-		"{disabledAgents: [css], budgets: {maxCostPerTicket: 1}}",
+		"{disabledAgents: [css], budgets: {maxCostPerTicket: 1}, identities: {review: {appId: 2}}}",
 	);
 	expect(
 		configure(base, {
 			"disabled-agents": "none",
 			"max-cost-per-ticket": "none",
+			"review-app-id": "none",
 		}),
-	).toEqual(parseProjectConfig("{}"));
+	).toEqual(parseProjectConfig("identities: {}"));
 });
 
 it("asks again after an answer it cannot accept, without repeating it", async () => {
 	const { ask, tell, shown } = person(
 		...["", "", "9", "2", "", "", "", ""],
-		...["sk-ant-synthetic", "CLAUDE_KEY", ""],
+		...["sk-ant-synthetic", "CLAUDE_KEY", "", ""],
 	);
 	expect(await askChoices(parseProjectConfig("{}"), ask, tell)).toMatchObject({
 		autonomyLevel: 2,
@@ -147,7 +150,7 @@ it("asks again after an answer it cannot accept, without repeating it", async ()
 it("asks again when a choice does not fit the team", async () => {
 	const base = parseProjectConfig("{}");
 	const { ask, tell, shown } = person(
-		...["", "", "", "raect", "react", "", "", "", "", ""],
+		...["", "", "", "raect", "react", "", "", "", "", "", ""],
 	);
 	const check = (config: ProjectConfig) =>
 		void resolveProjectTeam(process.cwd(), project(), config);
