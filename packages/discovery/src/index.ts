@@ -30,6 +30,11 @@ const nodeTechnologies: Record<string, string> = {
 	nx: "nx",
 };
 
+/** Technologies a Node manifest can show the presence or absence of. */
+export const detectableTechnologies = Object.values(nodeTechnologies);
+
+export const unreadableManifest = "Invalid or unreadable manifest";
+
 const lockManagers: Record<string, string> = {
 	"pnpm-lock.yaml": "pnpm",
 	"package-lock.json": "npm",
@@ -211,7 +216,7 @@ export function discoverRepository(root: string) {
 						});
 					}
 				} catch {
-					unknowns.push({ path, reason: "Unreadable manifest" });
+					unknowns.push({ path, reason: unreadableManifest });
 				}
 			} else if (/\.(?:cs|fs|vb)proj$/.test(name)) {
 				manifests.push(path);
@@ -243,7 +248,7 @@ export function discoverRepository(root: string) {
 						});
 					}
 				} catch {
-					unknowns.push({ path, reason: "Unreadable manifest" });
+					unknowns.push({ path, reason: unreadableManifest });
 				}
 			} else {
 				const other = {
@@ -277,7 +282,7 @@ export function discoverRepository(root: string) {
 				add(managersByDirectory, directory, declared);
 			}
 		} catch {
-			unknowns.push({ path, reason: "Invalid or unreadable package manifest" });
+			unknowns.push({ path, reason: unreadableManifest });
 		}
 	}
 	for (const [path, data] of packageData) {

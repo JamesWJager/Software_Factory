@@ -173,6 +173,7 @@ it("previews an installation without writing to the project", () => {
 		});
 	const preview = run("--config", choices);
 	expect(preview.status).toBe(0);
+	expect(preview.stdout).toContain("Mode: new");
 	expect(preview.stdout).toContain("create    .factory/config.yml (project)");
 	const json = run("--config", choices, "--json");
 	expect(preview.stdout).toContain(JSON.parse(json.stdout).digest);
@@ -185,4 +186,109 @@ it("previews an installation without writing to the project", () => {
 		".factory/factory.lock",
 	]);
 	expect(run("--unknown").status).toBe(1);
+});
+
+function setupProject(name: string) {
+	const project = join(workspace, name);
+	mkdirSync(project);
+	writeFileSync(
+		join(project, "package.json"),
+		'{"dependencies":{"react":"19"}}',
+	);
+	const run = (args: string[], input = "") =>
+		spawnSync(process.execPath, [cli, ...args], {
+			encoding: "utf8",
+			cwd: project,
+			input,
+		});
+	return { project, run };
+}
+const digestOf = (output: string) => /^Plan ([a-f0-9]{64})$/m.exec(output)?.[1];
+
+it("sets a project up without prompts once its exact plan is approved", () => {
+	const { project, run } = setupProject("setup-flags");
+	const flags = ["--autonomy-level", "2", "--provider-secret", "CLAUDE_KEY"];
+	const proposed = run(["setup", ...flags]);
+	expect(proposed.status).toBe(3);
+	expect(proposed.stdout).toContain("Nothing was written");
+	expect(readdirSync(project)).toEqual(["package.json"]);
+	const digest = digestOf(proposed.stdout) ?? "";
+	expect(digestOf(run(["plan", ...flags]).stdout)).toBe(digest);
+	const changed = run(["setup", "--autonomy-level", "3", "--approve", digest]);
+	expect(changed.status).toBe(1);
+	expect(changed.stderr).toContain("Approval does not match");
+	expect(readdirSync(project)).toEqual(["package.json"]);
+	expect(run(["setup", ...flags, "--approve", digest]).status).toBe(0);
+	expect(readdirSync(join(project, ".factory")).sort()).toEqual([
+		"config.yml",
+		"factory.lock",
+		"installation.json",
+	]);
+	expect(run(["team"]).status).toBe(0);
+});
+
+it("asks the same choices interactively and writes only after a yes", () => {
+	const { project, run } = setupProject("setup-interactive");
+	const answers = "\n\n2\n\n\n\n\nCLAUDE_KEY\n\n";
+	const flags = ["--autonomy-level", "2", "--provider-secret", "CLAUDE_KEY"];
+	const supplied = digestOf(run(["plan", ...flags]).stdout);
+	const refused = run(["setup", "--interactive"], `${answers}no\n`);
+	expect(digestOf(refused.stdout)).toBe(supplied);
+	expect(refused.status).toBe(3);
+	expect(refused.stdout).toContain("Nothing was written");
+	const abandoned = run(["setup", "--interactive"], answers);
+	expect(abandoned.status).toBe(1);
+	expect(abandoned.stderr).toContain("Nothing was written");
+	expect(readdirSync(project)).toEqual(["package.json"]);
+	expect(run(["setup", "--interactive"], `${answers}yes\n`).status).toBe(0);
+	expect(existsSync(join(project, ".factory/installation.json"))).toBe(true);
+});
+
+it("treats a typed no as final, whatever else was passed", () => {
+	const { project, run } = setupProject("setup-no");
+	const digest = digestOf(run(["plan"]).stdout) ?? "";
+	const both = run(["setup", "--interactive", "--approve", digest], "\nno\n");
+	expect(both.status).toBe(1);
+	expect(both.stderr).toContain("either --interactive or --approve");
+	expect(readdirSync(project)).toEqual(["package.json"]);
+});
+
+it("shows the project and its team before asking anything", () => {
+	const { run } = setupProject("setup-review");
+	const { stdout } = run(["setup", "--interactive"]);
+	const intro = stdout.slice(0, stdout.indexOf("Team ["));
+	expect(intro).toContain("Mode: existing");
+	expect(intro).toContain("Detected: nodejs, react");
+	expect(intro).toContain("Always included: reviewer, security");
+	expect(intro).toContain("Left out: typescript, nextjs, nestjs");
+});
+
+it("asks nothing when the owner already wrote the configuration", () => {
+	const { project, run } = setupProject("setup-owner");
+	mkdirSync(join(project, ".factory"));
+	writeFileSync(join(project, ".factory/config.yml"), "autonomyLevel: 3");
+	const result = run(["setup", "--interactive"], "yes\n");
+	expect(result.status).toBe(0);
+	expect(result.stdout).toContain("Edit .factory/config.yml to change");
+	expect(result.stdout).not.toContain("Autonomy level (");
+	const changed = run(["setup", "--autonomy-level", "2"]);
+	expect(changed.status).toBe(2);
+	expect(changed.stdout).toContain("Edit it to change your choices");
+});
+
+it.each([
+	["plan", "--approve"],
+	["plan", "--interactive"],
+	["setup", "--json"],
+])("rejects an option %s does not use: %s", (command, option) => {
+	const { run } = setupProject(`option-${command}${option}`);
+	expect(run([command, option, "x"]).status).toBe(1);
+});
+
+it("refuses a mode that does not fit the project", () => {
+	const { run } = setupProject("setup-mode");
+	expect(run(["plan", "--mode", "existing"]).status).toBe(0);
+	const wrong = run(["setup", "--mode", "new"]);
+	expect(wrong.status).toBe(1);
+	expect(wrong.stderr).toContain("this project is existing");
 });

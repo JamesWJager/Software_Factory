@@ -1,18 +1,31 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
 	loadProjectConfig,
+	type ProjectConfig,
 	projectConfigJsonSchema,
 } from "../../../packages/config/src/index.js";
 import { discoverRepository } from "../../../packages/discovery/src/index.js";
 import {
+	applyInstallation,
 	configPath,
+	hasOwnConfig,
+	modes,
 	planInstallation,
 	renderPlan,
+	renderProject,
 } from "../../../packages/installation/src/index.js";
+import {
+	askChoices,
+	configure,
+	proposeChoices,
+	type SettingName,
+	settings,
+} from "../../../packages/onboarding/src/index.js";
 import {
 	approvalCategories,
 	effectivePermissions,
@@ -43,9 +56,111 @@ function factoryRevision() {
 	}).trim();
 }
 
+const settingNames = Object.keys(settings) as SettingName[];
+const text = { type: "string" } as const;
+const flag = { type: "boolean" } as const;
+
+const settingOptions = Object.fromEntries(
+	settingNames.map((name) => [name, text]),
+) as Record<SettingName, typeof text>;
+/** The options `plan` and `setup` share, so both propose the same plan. */
+const planOptions = { ...settingOptions, config: text, mode: text };
+
+function chosen(
+	projectRoot: string,
+	values: Partial<Record<SettingName | "config", string>>,
+) {
+	const base =
+		values.config === undefined
+			? proposeChoices(factoryRoot(), projectRoot)
+			: loadProjectConfig(values.config);
+	return configure(base, values);
+}
+
+function planSetup(
+	projectRoot: string,
+	choices: ProjectConfig,
+	expectedMode: string | undefined,
+) {
+	const input = {
+		factoryRoot: factoryRoot(),
+		factoryRevision: factoryRevision(),
+		projectRoot,
+		choices,
+	};
+	const plan = planInstallation(input);
+	if (expectedMode !== undefined && expectedMode !== plan.mode)
+		throw Error(
+			`Mode ${JSON.stringify(expectedMode)} does not fit: this project is ${plan.mode} (one of ${modes.join(", ")})`,
+		);
+	return { input, plan };
+}
+
+/** Reads one line per question, so answers can also be piped in. */
+function prompter() {
+	const reader = createInterface({ input: process.stdin });
+	const lines = reader[Symbol.asyncIterator]();
+	return {
+		ask: async (question: string) => {
+			process.stdout.write(question);
+			const line = await lines.next();
+			if (line.done) throw Error("\nSetup stopped. Nothing was written.");
+			return line.value;
+		},
+		close: () => reader.close(),
+	};
+}
+
+function apply(input: Parameters<typeof applyInstallation>[0], digest: string) {
+	applyInstallation(input, digest);
+	console.log(`\nInstalled the factory files in ${input.projectRoot}`);
+}
+
+async function setupWithPerson(
+	root: string,
+	supplied: ProjectConfig,
+	expectedMode: string | undefined,
+) {
+	const { ask, close } = prompter();
+	try {
+		const proposed = planSetup(root, supplied, expectedMode);
+		console.log(`${renderProject(proposed.plan)}\n`);
+		const own = hasOwnConfig(root);
+		if (own)
+			console.log(
+				`This project already has its choices. Edit ${configPath} to change them.\n`,
+			);
+		const choices = own
+			? supplied
+			: await askChoices(supplied, ask, console.log, (config) => {
+					resolveProjectTeam(factoryRoot(), root, config);
+				});
+		const { input, plan } = planSetup(root, choices, expectedMode);
+		console.log(`\n${renderPlan(plan)}`);
+		if (plan.conflicts.length) {
+			process.exitCode = 2;
+			return;
+		}
+		const answer = await ask(
+			"\nType yes to write these files to the project: ",
+		);
+		if (answer.trim().toLowerCase() === "yes") apply(input, plan.digest);
+		else {
+			console.log("\nNothing was written.");
+			process.exitCode = 3;
+		}
+	} finally {
+		close();
+	}
+}
+
+const settingsUsage = settingNames
+	.map((name) => `[--${name} <value>]`)
+	.join(" ");
+
 const commands: Record<
 	string,
-	{ usage: string; run: (args: string[]) => void }
+	{ usage: string; run: (args: string[]) => void | Promise<void> }
 > = {
 	validate: {
 		usage: "validate",
@@ -108,24 +223,48 @@ const commands: Record<
 			),
 	},
 	plan: {
-		usage: "plan [project] [--config <file>] [--json]",
+		usage: `plan [project] [--config <file>] [--mode <mode>] [--json] ${settingsUsage}`,
 		run: (args) => {
 			const { values, positionals } = parseArgs({
 				args,
 				allowPositionals: true,
-				options: { config: { type: "string" }, json: { type: "boolean" } },
+				options: { ...planOptions, json: flag },
 			});
-			const plan = planInstallation({
-				factoryRoot: factoryRoot(),
-				factoryRevision: factoryRevision(),
-				projectRoot: positionals[0] ?? process.cwd(),
-				...(values.config !== undefined && {
-					choices: loadProjectConfig(values.config),
-				}),
-			});
+			const root = positionals[0] ?? process.cwd();
+			const { plan } = planSetup(root, chosen(root, values), values.mode);
 			if (values.json) print(plan);
 			else console.log(renderPlan(plan));
 			if (plan.conflicts.length) process.exitCode = 2;
+		},
+	},
+	setup: {
+		usage: `setup [project] [--interactive | --approve <digest>] [--config <file>] [--mode <mode>] ${settingsUsage}`,
+		run: async (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				allowNegative: true,
+				options: { ...planOptions, approve: text, interactive: flag },
+			});
+			if (values.interactive && values.approve !== undefined)
+				throw Error("Use either --interactive or --approve, not both");
+			const root = positionals[0] ?? process.cwd();
+			const supplied = chosen(root, values);
+			const interactive =
+				values.interactive ??
+				(process.stdin.isTTY === true && values.approve === undefined);
+			if (interactive) await setupWithPerson(root, supplied, values.mode);
+			else {
+				const { input, plan } = planSetup(root, supplied, values.mode);
+				console.log(renderPlan(plan));
+				if (plan.conflicts.length) process.exitCode = 2;
+				else if (values.approve === undefined) {
+					console.log(
+						`\nNothing was written. To apply this plan, run setup again with the same choices and --approve ${plan.digest}`,
+					);
+					process.exitCode = 3;
+				} else apply(input, values.approve);
+			}
 		},
 	},
 	discover: {
@@ -143,7 +282,7 @@ try {
 				.map((c) => c.usage)
 				.join(" | ")}`,
 		);
-	command.run(args);
+	await command.run(args);
 } catch (error) {
 	console.error(error instanceof Error ? error.message : String(error));
 	process.exitCode = 1;

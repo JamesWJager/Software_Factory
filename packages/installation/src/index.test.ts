@@ -1,4 +1,5 @@
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -10,7 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { parseProjectConfig } from "../../config/src/index.js";
+import {
+	loadProjectConfig,
+	parseProjectConfig,
+} from "../../config/src/index.js";
 import { digest, planInstallation, renderPlan } from "./index.js";
 
 const roots: string[] = [];
@@ -40,7 +44,13 @@ const plan = (projectRoot: string, yaml?: string, resources?: object) =>
 		factoryRoot: process.cwd(),
 		factoryRevision: "a".repeat(40),
 		projectRoot,
-		...(yaml === undefined ? {} : { choices: parseProjectConfig(yaml) }),
+		// Without other choices, setup starts from the existing configuration.
+		choices:
+			yaml === undefined
+				? existsSync(join(projectRoot, configPath))
+					? loadProjectConfig(join(projectRoot, configPath))
+					: parseProjectConfig("{}")
+				: parseProjectConfig(yaml),
 		...(resources ? { resources: resources as never } : {}),
 	});
 const file = (result: ReturnType<typeof plan>, path: string) =>
@@ -134,7 +144,7 @@ it("keeps an owner's edited configuration unless other choices are given", () =>
 	const other = plan(root, "autonomyLevel: 3");
 	expect(file(other, configPath)).toMatchObject({
 		action: "conflict",
-		reason: "Edited since the factory wrote it",
+		reason: "You wrote or edited this file. Edit it to change your choices",
 	});
 	expect(other.conflicts).toEqual([configPath]);
 });
@@ -156,13 +166,11 @@ it.each([
 	expect(JSON.stringify(result)).not.toContain("someone else's");
 });
 
-it("attributes a file to the factory only when the factory recorded it", () => {
+it("does not claim a file that neither a record nor its format ties to the factory", () => {
 	const files = installed("{}");
 	const owner = (result: ReturnType<typeof plan>) =>
 		file(result, lockPath)?.owner;
 	expect(owner(plan(project(files)))).toBe("factory");
-	const { ".factory/installation.json": _, ...unrecorded } = files;
-	expect(owner(plan(project(unrecorded)))).toBe("project");
 	expect(owner(plan(project({ [lockPath]: "theirs" })))).toBe("project");
 });
 
@@ -277,6 +285,7 @@ it("renders a preview naming each change, its owner and conflicts", () => {
 	const preview = renderPlan(
 		plan(project({ [lockPath]: "theirs" }), "autonomyLevel: 2"),
 	);
+	expect(preview).toContain("Mode: adoption");
 	expect(preview).toContain("create    .factory/config.yml (project)");
 	expect(preview).toContain("+autonomyLevel: 2");
 	expect(preview).toContain(
