@@ -238,3 +238,23 @@ it("handles large whitespace-only Python manifests without pathological scanning
 	);
 	expect(result.technologies.map((item) => item.name)).toEqual(["python"]);
 }, 1000);
+
+it("ends Python dependency arrays before unrelated fields following trailing comments", () => {
+	const root = fixture({
+		"pyproject.toml":
+			'[project] # project metadata\ndependencies = [\n "django>=5",\n] # end\ndescription = "pytest"\n',
+	});
+	expect(
+		discoverRepository(root).technologies.map((item) => item.name),
+	).toEqual(["django", "python"]);
+});
+
+it("reports an unterminated XML comment as unreadable without quadratic scanning", () => {
+	const result = discoverRepository(
+		fixture({ "App.csproj": "<!--".repeat(10000) }),
+	);
+	expect(result.unknowns).toContainEqual({
+		path: "App.csproj",
+		reason: "Unreadable manifest",
+	});
+}, 1000);

@@ -93,7 +93,7 @@ function pythonTechnologies(content: string, manifest: string): Set<string> {
 	let section = "";
 	let array = false;
 	for (const raw of content.split(/\r?\n/)) {
-		const line = raw.trim();
+		const line = (raw.split("#", 1)[0] ?? "").trim();
 		if (!line || line.startsWith("#")) continue;
 		if (manifest === "requirements.txt") {
 			addDependency(line.split("#", 1)[0] ?? "");
@@ -124,13 +124,30 @@ function pythonTechnologies(content: string, manifest: string): Set<string> {
 		)
 			array = true;
 		if (array) {
-			const values = line.split("#", 1)[0] ?? "";
+			const values = line;
 			for (const match of values.matchAll(/["']([^"']+)["']/g))
 				addDependency(match[1] ?? "");
 			if (values.endsWith("]")) array = false;
 		}
 	}
 	return found;
+}
+
+function xmlTags(content: string): string[] {
+	const parts: string[] = [];
+	let offset = 0;
+	while (offset < content.length) {
+		const start = content.indexOf("<!--", offset);
+		if (start === -1) {
+			parts.push(content.slice(offset));
+			break;
+		}
+		parts.push(content.slice(offset, start));
+		const end = content.indexOf("-->", start + 4);
+		if (end === -1) throw Error("Unterminated XML comment");
+		offset = end + 3;
+	}
+	return parts.join("").match(/<[^<>]*>/g) ?? [];
 }
 
 export function discoverRepository(root: string) {
@@ -201,16 +218,20 @@ export function discoverRepository(root: string) {
 				add(technologies, "dotnet", path);
 				add(managers, "nuget", path);
 				try {
-					const content = read(path).replace(/<!--[\s\S]*?-->/g, "");
+					const tags = xmlTags(read(path));
 					if (
-						/\bSdk=["']Microsoft\.NET\.Sdk\.Web["']|<(?:PackageReference|FrameworkReference)\b[^>]*\b(?:Include|Update)=["']Microsoft\.AspNetCore(?:\.[^"']+)?["']/.test(
-							content,
+						tags.some((tag) =>
+							/\bSdk=["']Microsoft\.NET\.Sdk\.Web["']|^<(?:PackageReference|FrameworkReference)\b[^>]*\b(?:Include|Update)=["']Microsoft\.AspNetCore(?:\.[^"']+)?["']/.test(
+								tag,
+							),
 						)
 					)
 						add(technologies, "aspnet", path);
 					if (
-						/<PackageReference\b[^>]*\b(?:Include|Update)=["']Microsoft\.NET\.Test\.Sdk["']/.test(
-							content,
+						tags.some((tag) =>
+							/^<PackageReference\b[^>]*\b(?:Include|Update)=["']Microsoft\.NET\.Test\.Sdk["']/.test(
+								tag,
+							),
 						) &&
 						/^[a-zA-Z0-9_.-]+$/.test(name) &&
 						!name.startsWith("-")
