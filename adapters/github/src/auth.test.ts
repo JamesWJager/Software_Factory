@@ -243,3 +243,10 @@ it("loads a key only when it is one, and never repeats what it found", () => {
 		loadIdentity(parseProjectConfig("{}"), "review", secrets),
 	).toThrow("No review App is configured");
 });
+
+it("reports an outage the same way as every other request", async () => {
+	const down = async () => {
+		throw Error("socket hang up");
+	};
+	await expect(connect(down)).rejects.toMatchObject({ kind: "unavailable" });
+});

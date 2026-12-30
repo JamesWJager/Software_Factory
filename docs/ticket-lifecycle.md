@@ -23,6 +23,18 @@ The orchestrator maps these states to the project's ticket tracker. Only eligibl
 | `completed` | Development verification passed. |
 | `ready-for-human` | A human must take over or resolve an escalation. |
 
+### Tickets on GitHub
+
+The GitHub adapter follows these rules. No job uses it yet.
+
+Each state is an issue label. A ticket needs exactly one. The factory adds the new label before it removes the old one, so an interrupted change leaves two rather than none, and repeating it finishes the job.
+
+Someone with write, maintain or admin access authorizes work by adding `ready-for-agent`. The factory checks who added it, because an issue form or a person with less access can set the same label. A label added by another App does not count, even with a person's token, and neither does one on a closed ticket.
+
+Prerequisites come from GitHub's issue dependencies and from a `Blocked by` line or section in the text. Each must be closed as completed. One closed as not planned, or one the factory cannot read, still holds the ticket back. The factory reads only its own repository, so link a prerequisite in another one as a dependency. Named only in the text, it holds the ticket until someone removes it.
+
+Reads are retried after an outage. Writes are not, because a request whose answer was lost may have gone through. When a rate limit applies, the factory stops and reports when it ends.
+
 ### How an event moves a ticket
 
 The runtime takes the ticket's record, one event and the project configuration. It returns the new record and an execution plan, and performs nothing itself. The same input always gives the same answer.

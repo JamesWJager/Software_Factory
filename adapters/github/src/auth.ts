@@ -2,7 +2,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { z } from "zod";
 import type { ProjectConfig } from "../../../packages/config/src/index.js";
 import { Secret } from "../../../packages/secrets/src/index.js";
-import { GitHubError, type GitHubRequest, type Transport } from "./http.js";
+import { exchange, GitHubError, type Transport } from "./http.js";
 
 type Level = "read" | "write";
 type IdentityName = keyof ProjectConfig["identities"];
@@ -83,20 +83,6 @@ const grantSchema = z.object({
 	repositories: z.array(z.object({ full_name: z.string() })).optional(),
 });
 
-async function call<T>(
-	transport: Transport,
-	request: GitHubRequest,
-	schema: z.ZodType<T>,
-): Promise<T> {
-	const response = await transport(request);
-	if (response.status >= 300)
-		throw new GitHubError(response.status, request, response.body);
-	const parsed = schema.safeParse(response.body);
-	if (!parsed.success)
-		throw Error(`Unexpected answer from GitHub to ${request.path}`);
-	return parsed.data;
-}
-
 const hour = 3_600_000;
 const minute = 60_000;
 
@@ -131,12 +117,13 @@ export async function authenticate(input: {
 	const token = appToken(appId, privateKey, input.now());
 
 	const path = `/repos/${owner}/${name}/installation`;
-	const installation = await call(
+	const { data: installation } = await exchange(
 		transport,
 		{ method: "GET", path, token },
 		installationSchema,
+		input.now(),
 	).catch((error) => {
-		if (error instanceof GitHubError && error.status === 404)
+		if (error instanceof GitHubError && error.kind === "not-found")
 			throw Error(`The ${identity} App is not installed on ${repository}`);
 		throw error;
 	});
@@ -149,7 +136,7 @@ export async function authenticate(input: {
 		.map(([permission, level]) => `${permission}: ${level}`)
 		.join(", ");
 	const incomplete = `The ${identity} App must be installed with ${needed}`;
-	const grant = await call(
+	const { data: grant } = await exchange(
 		transport,
 		{
 			method: "POST",
@@ -158,8 +145,9 @@ export async function authenticate(input: {
 			body: { repositories: [name], permissions },
 		},
 		grantSchema,
+		input.now(),
 	).catch((error) => {
-		if (error instanceof GitHubError && error.status === 422)
+		if (error instanceof GitHubError && error.kind === "invalid")
 			throw Error(incomplete);
 		throw error;
 	});
