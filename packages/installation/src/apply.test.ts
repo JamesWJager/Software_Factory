@@ -106,7 +106,7 @@ it("remembers earlier files, and an owner's edits, across later changes", () => 
 	const next = { ...input(root, "{}"), factoryRevision: "c".repeat(40) };
 	applyInstallation(next, planInstallation(next).digest);
 	const manifest = JSON.parse(read(root, ".factory/installation.json"));
-	expect(manifest.files.map((f: { path: string }) => f.path)).toEqual([
+	expect(Object.keys(manifest.files)).toEqual([
 		".factory/config.yml",
 		".factory/factory.lock",
 		"AGENTS.md",

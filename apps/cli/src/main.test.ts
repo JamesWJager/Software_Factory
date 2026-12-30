@@ -292,3 +292,22 @@ it("refuses a mode that does not fit the project", () => {
 	expect(wrong.status).toBe(1);
 	expect(wrong.stderr).toContain("this project is existing");
 });
+
+it("diagnoses and removes an installation through the built CLI", () => {
+	const { project, run } = setupProject("lifecycle");
+	const missing = run(["doctor"]);
+	expect(missing.status).toBe(1);
+	expect(missing.stdout).toContain("failed   installation: Not installed");
+	run(["setup", "--approve", digestOf(run(["setup"]).stdout) ?? ""]);
+	const healthy = run(["doctor", "--json"]);
+	expect(healthy.status).toBe(0);
+	expect(JSON.parse(healthy.stdout)).toContainEqual(
+		expect.objectContaining({ check: "team", status: "ok" }),
+	);
+	const proposed = run(["uninstall"]);
+	expect(proposed.status).toBe(3);
+	expect(existsSync(join(project, ".factory/factory.lock"))).toBe(true);
+	const digest = digestOf(proposed.stdout) ?? "";
+	expect(run(["uninstall", "--approve", digest]).status).toBe(0);
+	expect(readdirSync(project)).toEqual(["package.json"]);
+});

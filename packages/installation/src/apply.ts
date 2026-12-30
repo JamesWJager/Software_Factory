@@ -1,43 +1,14 @@
-import {
-	linkSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
-import {
-	digest,
-	installedDigests,
-	manifestPath,
-	planInstallation,
-} from "./plan.js";
-
-/** Writes beside the target and moves into place, so no partial file is seen. */
-function writeFile(
-	root: string,
-	path: string,
-	content: string,
-	isNew: boolean,
-) {
-	const target = join(root, path);
-	const temporary = `${target}.factory-${process.pid}`;
-	mkdirSync(dirname(target), { recursive: true });
-	writeFileSync(temporary, content, { flag: "wx" });
-	try {
-		// Unlike a rename, a link fails if the file appeared in the meantime.
-		if (isNew) linkSync(temporary, target);
-		else renameSync(temporary, target);
-	} finally {
-		rmSync(temporary, { force: true });
-	}
-}
+import { digest, readProjectFile, writeProjectFile } from "./files.js";
+import { planInstallation } from "./plan.js";
+import { readRecord, writeRecord } from "./record.js";
 
 /**
  * Applies an installation the owner approved. It plans again from the same input
  * and requires `approval` to be the digest of that plan, so nothing is written
  * if the project, the choices or the factory changed after the preview.
+ *
+ * The manifest records every intended write first. After an interruption, a new
+ * plan can tell a finished write from a missing one and from an owner's edit.
  */
 export function applyInstallation(
 	input: Parameters<typeof planInstallation>[0],
@@ -49,23 +20,31 @@ export function applyInstallation(
 	if (plan.conflicts.length)
 		throw Error(`Resolve conflicts first: ${plan.conflicts.join(", ")}`);
 	const { projectRoot } = input;
-	const recorded = installedDigests(projectRoot);
+	const record = readRecord(projectRoot);
 	for (const file of plan.files) {
-		if (file.action === "create" || file.action === "update") {
-			const { path, content, action } = file;
-			writeFile(projectRoot, path, content, action === "create");
-			recorded.set(path, digest(content));
-		} else if (file.owner === "factory") {
-			const current = readFileSync(join(projectRoot, file.path), "utf8");
-			recorded.set(file.path, digest(current));
-		}
+		const recorded = record.get(file.path);
+		const current = readProjectFile(projectRoot, file.path);
+		if (file.action === "create" || file.action === "update")
+			record.set(file.path, {
+				digest: null,
+				previous: current ?? null,
+				...recorded,
+				pending: digest(file.content),
+			});
+		else if (file.owner === "factory" && !recorded && current !== undefined)
+			record.set(file.path, { digest: digest(current), previous: current });
 	}
-	const files = [...recorded].map(([path, sha]) => ({ path, digest: sha }));
-	writeFile(
-		projectRoot,
-		manifestPath,
-		`${JSON.stringify({ version: 1, files }, null, 2)}\n`,
-		plan.mode !== "installed",
-	);
+	writeRecord(projectRoot, record);
+	for (const file of plan.files)
+		if (file.action === "create" || file.action === "update")
+			writeProjectFile(
+				projectRoot,
+				file.path,
+				file.content,
+				file.action === "create",
+			);
+	for (const [path, { pending, ...recorded }] of record)
+		if (pending) record.set(path, { ...recorded, digest: pending });
+	writeRecord(projectRoot, record);
 	return plan;
 }

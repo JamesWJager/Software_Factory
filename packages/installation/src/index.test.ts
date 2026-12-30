@@ -68,7 +68,12 @@ function installed(yaml: string) {
 		...Object.fromEntries(files.map((f) => [f.path, proposed(f)])),
 		".factory/installation.json": JSON.stringify({
 			version: 1,
-			files: files.map((f) => ({ path: f.path, digest: digest(proposed(f)) })),
+			files: Object.fromEntries(
+				files.map((f) => [
+					f.path,
+					{ digest: digest(proposed(f)), previous: null },
+				]),
+			),
 		}),
 	};
 }
