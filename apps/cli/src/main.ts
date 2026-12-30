@@ -3,6 +3,10 @@ import {
 	projectConfigJsonSchema,
 } from "../../../packages/config/src/index.js";
 import { discoverRepository } from "../../../packages/discovery/src/index.js";
+import {
+	approvalCategories,
+	effectivePermissions,
+} from "../../../packages/policy/src/index.js";
 import { registry } from "../../../packages/registry/src/index.js";
 
 try {
@@ -10,6 +14,20 @@ try {
 	if (command === "config-validate") {
 		loadProjectConfig(name ?? ".factory/config.yml");
 		console.log("Validated project configuration");
+	} else if (command === "permissions") {
+		const config = loadProjectConfig(name ?? ".factory/config.yml");
+		console.log(
+			JSON.stringify(
+				{
+					securityProfile: config.securityProfile,
+					autonomyLevel: config.autonomyLevel,
+					permissions: effectivePermissions(config),
+					humanApproval: approvalCategories(config),
+				},
+				null,
+				2,
+			),
+		);
 	} else if (command === "discover") {
 		console.log(
 			JSON.stringify(discoverRepository(name ?? process.cwd()), null, 2),
@@ -30,7 +48,7 @@ try {
 			console.log(JSON.stringify(member, null, 2));
 		} else
 			throw Error(
-				"Usage: validate | list | inspect <agent-id> | config-validate [path] | config-schema | discover [path]",
+				"Usage: validate | list | inspect <agent-id> | config-validate [path] | config-schema | permissions [path] | discover [path]",
 			);
 	}
 } catch (error) {

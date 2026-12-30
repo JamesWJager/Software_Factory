@@ -36,9 +36,12 @@ credentials:
 Other optional budget fields: `maxDisagreementRounds`, `maxGeneratedTickets`,
 `maxRequestsPerTicket`, `maxMonthlyAiCost`, and `maxMonthlyInfrastructureCost`.
 Counts and durations are positive integers; costs are positive numbers.
-Omitted optional caps do not imply authorization or unlimited spending. Effective
-permissions and enforcement are separate future tasks. No universal cost limits
-are imposed.
+Omitted optional caps do not imply authorization or unlimited spending. Budget
+enforcement is a separate future task. No universal cost limits are imposed.
+
+Use `node dist/apps/cli/src/main.js permissions [path]` to see the operations each
+role receives and the changes that need human approval. The
+[security policy](security.md) defines both.
 
 Credential fields accept only uppercase GitHub Actions secret names, never values.
 The schema rejects unknown fields even inside nested sections and recognizable
