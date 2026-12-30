@@ -10,6 +10,14 @@ const reference = z
 	.string()
 	.regex(/^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$/);
 
+const size = (files: number, lines: number) =>
+	z
+		.strictObject({
+			files: positiveInteger.default(files),
+			lines: positiveInteger.default(lines),
+		})
+		.prefault({});
+
 export const defaultTeam = "fullstack-typescript";
 
 export const projectConfigSchema = z.strictObject({
@@ -40,6 +48,22 @@ export const projectConfigSchema = z.strictObject({
 			maxMonthlyAiCost: z.number().positive().optional(),
 			maxMonthlyInfrastructureCost: z.number().positive().optional(),
 		})
+		.prefault({}),
+	/** The largest change of each size. Anything beyond medium is split up. */
+	complexity: z
+		.strictObject({
+			trivial: size(1, 20),
+			small: size(5, 200),
+			medium: size(20, 800),
+		})
+		.refine(
+			({ trivial, small, medium }) =>
+				trivial.files <= small.files &&
+				small.files <= medium.files &&
+				trivial.lines <= small.lines &&
+				small.lines <= medium.lines,
+			"Sizes must not shrink",
+		)
 		.prefault({}),
 	credentials: z
 		.strictObject({

@@ -122,6 +122,70 @@
       },
       "additionalProperties": false
     },
+    "complexity": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "trivial": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "files": {
+              "default": 1,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "lines": {
+              "default": 20,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        "small": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "files": {
+              "default": 5,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "lines": {
+              "default": 200,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        "medium": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "files": {
+              "default": 20,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "lines": {
+              "default": 800,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "credentials": {
       "default": {},
       "type": "object",

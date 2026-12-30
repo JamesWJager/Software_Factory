@@ -43,7 +43,11 @@ A run that fails or stops returns the ticket to `ready-for-agent`, or to `needs-
 
 Estimate complexity from likely files, lines changed, token use, architectural reach, technologies involved, and testing effort. Assess risk separately, including security and data integrity. A one-line permission change can be trivial to implement and still require a human.
 
-Use project-defined thresholds. Trivial work starts with one implementer and one independent reviewer. Small work follows the standard process. Medium work adds specialist coverage. Decompose large work before scheduling. Critical risk requires human involvement regardless of size.
+Use the thresholds in the project's [`complexity` settings](configuration.md#size-the-work). Trivial work starts with one implementer and one independent reviewer. Small work follows the standard process. Medium work adds specialist coverage. Decompose large work before scheduling. Critical risk requires human involvement regardless of size.
+
+The runtime routes a ticket by rules and accepts a model's assessment only as a refinement. A valid assessment supplies the size estimate, the expertise needed and a preferred lead. It can raise the risk but not lower it, and the lead must be able to do the work. Malformed output is ignored, except for a warning about risk. Without a usable assessment the ticket counts as medium, and the specialist comes from the files and technologies it names. If none matches, the general engineer takes it, or a human when the team has none.
+
+Risk comes from the names of the files likely to change and the project's [protected categories](security.md#profiles). Security controls, migrations and delivery logic are critical. The security profile decides which changes need approval, not how risky they are. A ticket without acceptance criteria goes back to its author with a question.
 
 Schedule independent tickets concurrently within configured concurrency, time, and token budgets. Avoid likely file conflicts where practical and serialize merges.
 

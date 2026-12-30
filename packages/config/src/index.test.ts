@@ -14,6 +14,12 @@ import {
 	projectConfigJsonSchema,
 } from "./index.js";
 
+const defaultComplexity = {
+	trivial: { files: 1, lines: 20 },
+	small: { files: 5, lines: 200 },
+	medium: { files: 20, lines: 800 },
+};
+
 it("loads minimal YAML with conservative documented defaults", () => {
 	expect(parseProjectConfig("{}")).toEqual({
 		version: 1,
@@ -22,6 +28,7 @@ it("loads minimal YAML with conservative documented defaults", () => {
 		autonomyLevel: 1,
 		execution: { provider: "claude-code" },
 		budgets: { maxAttempts: 3 },
+		complexity: defaultComplexity,
 		credentials: {},
 	});
 });
@@ -61,6 +68,7 @@ credentials:
 			maxTokensPerTicket: 10000,
 			maxCostPerTicket: 5.5,
 		},
+		complexity: defaultComplexity,
 		credentials: {
 			providerSecret: "CLAUDE_API_KEY",
 			appPrivateKeySecret: "FACTORY_APP_KEY",
