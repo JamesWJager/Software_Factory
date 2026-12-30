@@ -29,6 +29,8 @@ Human review is the default. Owners explicitly enable further automation. Protec
 
 ## Design
 
+- [Security profiles, permissions, and budgets](docs/security.md)
+- [Why agents and privileged operations run separately](docs/adr/0006-agent-isolation.md)
 - [Delivery and incident recovery](docs/delivery.md)
 - [Release candidate and artifact identity](docs/adr/0005-release-candidates.md)
 - [Ticket lifecycle and review policy](docs/ticket-lifecycle.md)

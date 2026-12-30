@@ -1,0 +1,51 @@
+# Security and operating limits
+
+This design describes planned controls. Owners choose a security profile independently of how much work they automate.
+
+## Profiles
+
+| Profile | Intended use |
+| --- | --- |
+| Sandbox | Disposable experiments |
+| Personal | Individual projects |
+| Team (default) | Collaborative repositories |
+| Enterprise | Organizations with stricter governance |
+
+Profiles supply customizable approval, isolation, credential, budget, and audit retention settings. All profiles preserve the execution boundaries below.
+
+## Authorize the work
+
+Verify who authorized a ticket before spending project resources. A public submission alone grants no execution authority. Read governing instructions from a trusted revision. Treat tickets, comments, source files, dependencies, build output, and logs as untrusted input. A pull request cannot replace the instructions used to review itself.
+
+Start with no permissions. The orchestrator grants only operations allowed by project policy for the assigned task. Agent instructions cannot increase those grants. The following examples distinguish local work and recommendations from privileged operations.
+
+| Role | Eligible operations |
+| --- | --- |
+| Implementer | Read source, edit local files, run tests, propose tickets |
+| Reviewer | Read source, run tests, propose tickets, recommend approval |
+| Planner | Read source, propose tickets |
+| Release agent | Read source, run tests, propose tickets and deployments |
+
+Every agent run, including review and investigation, gets a fresh disposable environment. Keep writable workspaces separate, restrict network access where supported, and transfer only explicitly selected artifacts. Treat all outputs as untrusted. Separate trusted jobs validate proposed operations, revisions, and artifacts before performing GitHub writes, approvals, merges, deployments, or rollbacks. They never execute agent-supplied code with privileged credentials.
+
+Agents may propose changes to factory configuration, definitions, skills, workflows, authentication, credential handling, permissions, approval and merge logic, security controls, budget enforcement, deployment, and rollback policies. A human must approve these changes before activation.
+
+## Credentials and provider selection
+
+Start with GitHub Actions secrets and environments behind an interchangeable credential interface. Store references in configuration and values outside the repository. Prefer short-lived credentials where supported. Agents never receive App private keys, GitHub write credentials, or production secrets.
+
+Owners choose permitted providers and models by task, complexity, and risk. Escalating after an unsuccessful attempt requires remaining budget and an approved destination for the project's data. An unavailable provider cannot authorize sending private code elsewhere.
+
+## Budgets and circuit breakers
+
+Support subscriptions, metered APIs, and local execution. Let owners limit concurrent implementers and reviewers, task runtime, attempts, disagreement rounds, generated tickets, tokens, requests, per-ticket cost, and monthly AI and infrastructure spending. Distinguish enforceable caps from estimated costs. The design sets no universal dollar limits.
+
+Pause the affected operation when configured thresholds are crossed for repeated implementation failures, CI failures, provider outages, review disputes, excessive ticket creation or spending, repeated rollbacks, or recurring incidents with the same cause. Preserve diagnostics and notify the owner. Critical failures require manual intervention before resumption.
+
+Follow the [emergency controls](delivery.md#emergency-controls) before each consequential operation. Forward deployment and recovery have separate authorization.
+
+## Audit records
+
+Record the initiator, task, agent, provider, model, skill versions, permissions, revision, supporting evidence, approvers, cost or estimate, and outcome for consequential operations. Exclude secrets, unnecessary private information, and raw reasoning transcripts.
+
+Start with structured records on GitHub, subject to the project's retention policy. These records can be changed or deleted. Support external append-only storage later for stronger retention guarantees.

@@ -113,3 +113,14 @@ The interval after deployment when the factory compares production health agains
 
 **Rollback**:
 Restoration of a previously verified application release compatible with the current database state.
+
+## Operating controls
+
+**Security Profile**:
+A project's starting set of approval, isolation, credential, budget, and audit retention policies. It applies independently of the **Autonomy Level**.
+
+**Permission**:
+An explicit grant for a specific operation during a **Run**. An **Agent** may have the **Capability** to do work without permission to perform it.
+
+**Circuit Breaker**:
+A control that pauses an affected operation when a configured pattern of failures or excessive usage occurs.

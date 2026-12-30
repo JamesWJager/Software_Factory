@@ -50,7 +50,7 @@ Within the configured autonomy level, investigate the cause, create deduplicated
 
 ## Emergency controls
 
-Recheck applicable controls immediately before consequential operations. Pausing deployment can leave investigation, development, and review available. A disabled mandatory review blocks progression.
+Recheck applicable controls immediately before consequential operations. Pausing forward deployments leaves investigation, development, review, and separately authorized automatic rollback available. Turning off the master switch blocks both forward deployments and automatic rollback. Neither switch grants authority on its own. A disabled mandatory review blocks progression.
 
 | Control | Operation governed |
 | --- | --- |
@@ -58,6 +58,6 @@ Recheck applicable controls immediately before consequential operations. Pausing
 | `IMPLEMENTATION_ENABLED` | Starting implementation work |
 | `REVIEW_ENABLED` | Automated reviews |
 | `MERGE_ENABLED` | Automatic merges |
-| `DEPLOYMENT_ENABLED` | Deployments |
+| `DEPLOYMENT_ENABLED` | Forward deployments |
 | `AUTO_ROLLBACK_ENABLED` | Automatic application rollback |
 | `TICKET_CREATION_ENABLED` | Automated ticket creation |
