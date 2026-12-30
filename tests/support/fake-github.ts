@@ -47,6 +47,7 @@ type Environment = {
 	/** Nothing when any branch may use it. */
 	branches: string[] | null;
 	secrets: string[];
+	reviewers?: string[];
 };
 type Ruleset = {
 	id: number;
@@ -172,12 +173,11 @@ export class FakeGitHub {
 	async #answer(request: GitHubRequest): Promise<GitHubResponse> {
 		this.requests.push(structuredClone({ ...request, token: undefined }));
 		const failure = this.failures.shift()?.(request);
-		const [address] = request.path.split("?");
-		const refusal = this.#refused.get(`${request.method} ${address}`);
-		if (refusal) return refusal();
 		if (failure instanceof Error) throw failure;
 		if (failure) return failure;
 		const [path = "", query = ""] = request.path.split("?");
+		const refusal = this.#refused.get(`${request.method} ${path}`);
+		if (refusal) return refusal();
 		for (const [method, pattern, handler] of this.#routes) {
 			const match = pattern.exec(path);
 			if (method !== request.method || !match) continue;
@@ -580,8 +580,12 @@ export class FakeGitHub {
 			this.labels.push({ name, description });
 			return { status: 201, body: { name, description } };
 		});
-		const environment = (name = "") => this.environments.get(name);
-		const missing = notFound;
+		// GitHub does not tell environment names apart by case.
+		const nameOf = (name: string) =>
+			[...this.environments.keys()].find(
+				(other) => other.toLowerCase() === name.toLowerCase(),
+			) ?? name;
+		const environment = (name = "") => this.environments.get(nameOf(name));
 		this.route("GET", "/environments", () => ({
 			list: "environments",
 			body: [...this.environments].map(([name, { branches }]) => ({
@@ -596,8 +600,11 @@ export class FakeGitHub {
 			const { deployment_branch_policy: policy } = body as {
 				deployment_branch_policy: object | null;
 			};
-			const secrets = environment(name)?.secrets ?? [];
-			this.environments.set(name, { branches: policy ? [] : null, secrets });
+			// This replaces every protection the request leaves out.
+			this.environments.set(nameOf(name), {
+				branches: policy ? [] : null,
+				secrets: environment(name)?.secrets ?? [],
+			});
 			return { body: { name } };
 		});
 		const policies = "/environments/:name/deployment-branch-policies";
@@ -608,11 +615,11 @@ export class FakeGitHub {
 						list: "branch_policies",
 						body: branches.map((name) => ({ name, type: "branch" })),
 					}
-				: missing;
+				: notFound;
 		});
 		this.route("POST", policies, ([name], { body }) => {
 			const branches = environment(name)?.branches;
-			if (!branches) return missing;
+			if (!branches) return notFound;
 			branches.push((body as { name: string }).name);
 			return { body };
 		});
@@ -620,14 +627,14 @@ export class FakeGitHub {
 			const found = environment(name);
 			return found
 				? { list: "secrets", body: found.secrets.map((name) => ({ name })) }
-				: missing;
+				: notFound;
 		});
 		this.route("GET", "/rulesets", () => ({
 			body: this.rulesets.map(({ conditions, rules, ...rest }) => rest),
 		}));
 		this.route("GET", "/rulesets/:id", ([id]) => {
 			const body = this.rulesets.find((ruleset) => ruleset.id === Number(id));
-			return body ? { body } : missing;
+			return body ? { body } : notFound;
 		});
 		this.route("POST", "/rulesets", (_, { body }) => {
 			const ruleset = { ...(body as Ruleset), id: this.id() };

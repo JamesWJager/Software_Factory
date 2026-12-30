@@ -54,7 +54,7 @@ Setup writes files only after you approve that exact plan: answer `yes`, or run 
 
 ### Provision GitHub
 
-Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name>` to compare the repository's settings with what the factory needs. Set `GITHUB_TOKEN` to a token of yours that can administer the repository. The factory's own Apps cannot change settings. The first run changes nothing and ends with a digest. Run it again with `--approve <digest>` to create what is missing.
+Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name>` to compare the repository's settings with what the factory needs. Set `GITHUB_TOKEN` to a token of yours that can administer the repository. A fine-grained token needs write access to Administration, Environments and Issues, and read access to Actions. The factory's own Apps cannot change settings. The first run changes nothing and ends with a digest. Run it again with `--approve <digest>` to create what is missing.
 
 | Setting | What is created |
 | --- | --- |
@@ -65,9 +65,9 @@ Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name
 
 Nothing that exists is changed. When a label, environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people.
 
-GitHub does not offer environments and rulesets in every plan. The command reports what it refused and goes on with the rest. Without the environments, keep the App keys out of the repository, because any branch could read them.
+GitHub does not offer environments and rulesets in every plan. The command reports what GitHub refused and goes on with the rest. Without the environments, keep the App keys out of the repository, because any branch could read them. The command also cannot see whether your Apps are installed, so it reminds you to check.
 
-Removing the factory leaves these settings in place.
+The installation manifest does not record these settings yet. Once created they count as yours, and removing the factory leaves them in place.
 
 ### Diagnose and remove
 

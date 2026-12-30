@@ -15,52 +15,95 @@ export type CurrentResources = {
 	repository: string;
 	defaultBranch: string;
 	labels: { name: string }[];
-	environments: {
-		name: string;
-		/** Branches whose jobs may use it, or "any". */
-		branches: string[] | "any";
-		secrets: string[];
-	}[];
-	/** Nothing when the owner's GitHub plan does not offer rulesets. */
-	rulesets:
+	/** The factory's environments. Nothing when GitHub did not let us read them. */
+	environments:
 		| {
 				name: string;
-				isActive: boolean;
-				/** Which App each required check must come from. */
-				requiredChecks: { name: string; appId: number | undefined }[];
+				/** Branches whose jobs may use it, or "any". */
+				branches: string[] | "any";
+				/** Nothing when their names could not be read. */
+				secrets: string[] | undefined;
 		  }[]
 		| undefined;
+	/** The factory's ruleset, if there is one and GitHub's plan offers them. */
+	ruleset:
+		| "missing"
+		| "not-offered"
+		| {
+				isActive: boolean;
+				/** What it requires on the default branch, and from which App. */
+				requiredChecks: { name: string; appId: number | undefined }[];
+		  };
 	actionsEnabled: boolean;
-	workflows: { path: string; isActive: boolean }[];
+	workflows: { path: string; state: string }[];
 };
 
 type Subject = {
 	name: string;
-	/** Who may change it after installation. */
+	/**
+	 * "factory" creates it. Whatever exists belongs to the project, also when an
+	 * earlier run created it, and the factory never changes it.
+	 */
 	owner: "project" | "factory";
 	description: string;
 };
-/** Exactly what would be created. Approving the plan approves these values. */
+const branchPolicy = {
+	deployment_branch_policy: {
+		protected_branches: false,
+		custom_branch_policies: true,
+	},
+};
+/**
+ * Exactly what would be sent to GitHub. The plan's digest covers it, so an
+ * approval does too, and an adapter adds nothing of its own.
+ */
 export type NewResource = Subject &
 	(
-		| { kind: "label" }
-		| { kind: "environment"; branch: string }
-		| { kind: "ruleset"; check: string; appId: number }
+		| { kind: "label"; settings: { color: string; description: string } }
+		| {
+				kind: "environment";
+				/** Nothing when it exists and only lacks its branch. */
+				settings: typeof branchPolicy | undefined;
+				branch: string;
+		  }
+		| { kind: "ruleset"; settings: ReturnType<typeof rulesetSettings> }
 	);
+type Kind = NewResource["kind"] | "app" | "workflow" | "secret";
 export type ResourceChange =
 	| (NewResource & { action: "create"; step?: undefined })
-	| (Subject & {
-			kind: NewResource["kind"] | "workflow" | "secret";
-			/** "unverified": GitHub was not consulted. */
-			action: "unchanged" | "unverified";
-			step?: undefined;
-	  })
-	| (Subject & {
-			kind: NewResource["kind"] | "workflow" | "secret";
-			action: "manual";
-			/** What a person has to do. */
-			step: string;
-	  });
+	| (Subject & { kind: Kind; action: "unchanged"; step?: undefined })
+	/** GitHub was not consulted, or cannot tell. */
+	| (Subject & { kind: Kind; action: "unverified"; step?: string })
+	/** `step` is what a person has to do. */
+	| (Subject & { kind: Kind; action: "manual"; step: string });
+
+function rulesetSettings(check: string, appId: number) {
+	return {
+		target: "branch",
+		// Turning it on is the owner's decision, once the factory works.
+		enforcement: "disabled",
+		conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
+		rules: [
+			{
+				type: "pull_request",
+				parameters: {
+					required_approving_review_count: 0,
+					dismiss_stale_reviews_on_push: false,
+					require_code_owner_review: false,
+					require_last_push_approval: false,
+					required_review_thread_resolution: false,
+				},
+			},
+			{
+				type: "required_status_checks",
+				parameters: {
+					strict_required_status_checks_policy: true,
+					required_status_checks: [{ context: check, integration_id: appId }],
+				},
+			},
+		],
+	};
+}
 
 /**
  * Compares what the factory needs with what is there. It only ever adds what is
@@ -89,6 +132,8 @@ export function planResources(
 		],
 	];
 	return [
+		planApp("engineering", engineering?.appId),
+		planApp("review", review?.appId),
 		...Object.entries(ticketStates).map(([name, description]) =>
 			planLabel(name, description, current),
 		),
@@ -106,6 +151,32 @@ export function planResources(
 	];
 }
 
+function planApp(
+	name: "engineering" | "review",
+	appId: number | undefined,
+): ResourceChange {
+	const change = {
+		kind: "app" as const,
+		name,
+		owner: "project" as const,
+		description:
+			name === "review"
+				? "Publishes reviews and checks"
+				: "Publishes changes and manages tickets",
+	};
+	return appId === undefined
+		? {
+				...change,
+				action: "manual",
+				step: `Create a GitHub App, install it on this repository only, and set identities.${name}.appId`,
+			}
+		: {
+				...change,
+				action: "unverified",
+				step: `Make sure the App ${appId} is installed on this repository only`,
+			};
+}
+
 function planLabel(
 	name: string,
 	description: string,
@@ -116,34 +187,58 @@ function planLabel(
 	// GitHub treats names that differ only in case as the same label.
 	return current.labels.some((label) => label.name.toLowerCase() === name)
 		? { ...change, owner: "project", action: "unchanged" }
-		: { ...change, owner: "factory", action: "create" };
+		: {
+				...change,
+				owner: "factory",
+				action: "create",
+				settings: { color: "c5def5", description },
+			};
 }
 
 function planEnvironment(
 	name: string,
-	description: string,
+	purpose: string,
 	current: CurrentResources | undefined,
 ): ResourceChange {
 	const change = {
 		kind: "environment" as const,
 		name,
-		owner: "factory" as const,
-		description,
+		owner: "project" as const,
+		description: purpose,
 	};
-	if (!current) return { ...change, action: "unverified" };
-	const branch = current.defaultBranch;
-	const existing = current.environments.find((other) => other.name === name);
-	// Without a single branch nothing can use it: an interrupted setup.
-	if (!existing || existing.branches.length === 0)
-		return { ...change, action: "create", branch };
+	if (!current) return { ...change, owner: "factory", action: "unverified" };
+	const { defaultBranch: branch, environments } = current;
+	const limit = `Let only the branch ${branch} use it. Otherwise a pull request can read its secrets`;
+	if (!environments)
+		return {
+			...change,
+			action: "manual",
+			step: `GitHub did not show its environments. Your token may lack access, or your plan may not offer them. If you create this one yourself: ${limit}`,
+		};
+	const existing = environments.find(
+		(other) => other.name.toLowerCase() === name,
+	);
+	if (!existing)
+		return {
+			...change,
+			owner: "factory",
+			action: "create",
+			description: `${purpose}. Then only jobs on ${branch} can use it`,
+			settings: branchPolicy,
+			branch,
+		};
+	// Nothing can use it yet, which is how an interrupted setup leaves it.
+	if (existing.branches.length === 0)
+		return {
+			...change,
+			action: "create",
+			description: `${purpose}. This adds the branch ${branch} to the environment that exists`,
+			settings: undefined,
+			branch,
+		};
 	return existing.branches.length === 1 && existing.branches[0] === branch
 		? { ...change, action: "unchanged" }
-		: {
-				...change,
-				owner: "project",
-				action: "manual",
-				step: `Let only the branch ${branch} use this environment. Otherwise a pull request can read its secrets`,
-			};
+		: { ...change, action: "manual", step: limit };
 }
 
 function planRuleset(
@@ -153,30 +248,36 @@ function planRuleset(
 	const change = {
 		kind: "ruleset" as const,
 		name: rulesetName,
-		owner: "factory" as const,
+		owner: "project" as const,
 		description: `Pull requests into the default branch need "${mergeCheck}" from the review App`,
 	};
 	const manual = (step: string) =>
-		({ ...change, owner: "project", action: "manual", step }) as const;
-	if (!current) return { ...change, action: "unverified" };
+		({ ...change, action: "manual", step }) as const;
+	if (!current) return { ...change, owner: "factory", action: "unverified" };
 	if (appId === undefined)
 		return manual("Configure the review App first, then run this again");
-	if (!current.rulesets)
+	const { ruleset } = current;
+	if (ruleset === "not-offered")
 		return manual(
-			`This repository's GitHub plan does not offer rulesets. Merge only when "${mergeCheck}" passed on the latest commit`,
+			`GitHub does not offer rulesets here, or your token cannot see them. Merge only when "${mergeCheck}" passed on the latest commit`,
 		);
-	const existing = current.rulesets.find((other) => other.name === rulesetName);
-	if (!existing)
-		return { ...change, action: "create", check: mergeCheck, appId };
+	if (ruleset === "missing")
+		return {
+			...change,
+			owner: "factory",
+			action: "create",
+			description: `${change.description} ${appId}. It starts turned off`,
+			settings: rulesetSettings(mergeCheck, appId),
+		};
 	if (
-		!existing.requiredChecks.some(
+		!ruleset.requiredChecks.some(
 			(check) => check.name === mergeCheck && check.appId === appId,
 		)
 	)
 		return manual(
-			`Make this ruleset require "${mergeCheck}" from the App ${appId}, or rename it and run this again`,
+			`Make this ruleset require "${mergeCheck}" from the App ${appId} on ${current.defaultBranch}, or rename it and run this again`,
 		);
-	return existing.isActive
+	return ruleset.isActive
 		? { ...change, action: "unchanged" }
 		: manual(
 				"Turn on this ruleset once the factory works on a test ticket. From then on it also holds back pull requests by people",
@@ -200,9 +301,9 @@ function planWorkflow(current: CurrentResources | undefined): ResourceChange {
 		return manual(
 			`Commit and push the files that setup wrote to ${current.defaultBranch}`,
 		);
-	return existing.isActive
+	return existing.state === "active"
 		? { ...change, action: "unchanged" }
-		: manual("Turn on this workflow. Somebody turned it off");
+		: manual(`Turn on this workflow. GitHub shows it as ${existing.state}`);
 }
 
 function planSecret(
@@ -217,15 +318,21 @@ function planSecret(
 		owner: "project" as const,
 		description,
 	};
-	const existing = current?.environments.find(
-		(other) => other.name === environment,
+	const existing = current?.environments?.find(
+		(other) => other.name.toLowerCase() === environment,
 	);
-	return existing?.secrets.includes(name)
+	if (existing && !existing.secrets)
+		return {
+			...change,
+			action: "unverified",
+			step: `Make sure this secret is in the environment ${environment}. Your token cannot see its secrets`,
+		};
+	return existing?.secrets?.includes(name)
 		? { ...change, action: "unchanged" }
 		: {
 				...change,
 				action: "manual",
-				step: `Add this secret to the environment ${environment}`,
+				step: `Add this secret to the environment ${environment} and nowhere else, because any branch can read a repository secret`,
 			};
 }
 

@@ -253,7 +253,7 @@ it("creates only missing labels and leaves existing ones to their owner", () => 
 		defaultBranch: "main",
 		labels: [{ name: "Blocked" }],
 		environments: [],
-		rulesets: [],
+		ruleset: "missing",
 		actionsEnabled: true,
 		workflows: [],
 	});

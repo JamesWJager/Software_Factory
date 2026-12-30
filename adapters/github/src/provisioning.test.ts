@@ -36,6 +36,8 @@ function setup() {
 it("previews without changing anything", async () => {
 	const { github, preview, actions } = setup();
 	expect(actions(await preview())).toEqual({
+		"app engineering": "unverified",
+		"app review": "unverified",
 		"environment factory-trusted": "create",
 		"environment factory-agents": "create",
 		"ruleset Software Factory": "create",
@@ -190,7 +192,16 @@ it("knows when the setup is complete", async () => {
 	] as const)
 		github.environments.get(name)?.secrets.push(...secrets);
 	const waiting = await preview();
-	expect(waiting.resources.filter((r) => r.action !== "unchanged")).toEqual([
+	const left = waiting.resources.filter((r) => r.action !== "unchanged");
+	expect(left).toEqual([
+		expect.objectContaining({
+			kind: "app",
+			step: expect.stringContaining("11"),
+		}),
+		expect.objectContaining({
+			kind: "app",
+			step: expect.stringContaining("22"),
+		}),
 		expect.objectContaining({
 			kind: "ruleset",
 			action: "manual",
@@ -199,7 +210,7 @@ it("knows when the setup is complete", async () => {
 	]);
 	Object.assign(github.rulesets[0] ?? {}, { enforcement: "active" });
 	expect(new Set(Object.values(actions(await preview())))).toEqual(
-		new Set(["unchanged"]),
+		new Set(["unverified", "unchanged"]),
 	);
 });
 
@@ -209,7 +220,7 @@ it("asks for a workflow or Actions that are turned off", async () => {
 		(await preview()).resources.find((r) => r.kind === "workflow")?.step;
 	expect(await step()).toContain("Commit and push");
 	github.workflows.push({ path: workflow, state: "disabled_manually" });
-	expect(await step()).toContain("Turn on this workflow");
+	expect(await step()).toContain("disabled_manually");
 	github.actionsEnabled = false;
 	expect(await step()).toContain("Turn on GitHub Actions");
 });
@@ -222,5 +233,100 @@ it("shows the plan and every manual step to a person", async () => {
 	expect(text).toMatch(/create +environment factory-trusted/);
 	expect(text).toContain("Steps for you");
 	expect(text).toContain("secret FACTORY_REVIEW_KEY");
+	// What somebody approves has to be in front of them.
+	expect(text).toContain("only jobs on main can use it");
+	expect(text).toContain("starts turned off");
 	expect(text).toContain(`Plan ${plan.digest}`);
+});
+
+it("never replaces an environment that exists, whatever its state or case", async () => {
+	const { github, preview, run, actions } = setup();
+	const protection = { secrets: [], reviewers: ["owner"] };
+	github.environments.set("Factory-Trusted", { ...protection, branches: null });
+	github.environments.set("factory-agents", { ...protection, branches: [] });
+	expect(renderProvisioning(await preview())).toContain(
+		"adds the branch main to the environment that exists",
+	);
+	await run();
+	expect([...github.environments]).toEqual([
+		["Factory-Trusted", { ...protection, branches: null }],
+		["factory-agents", { ...protection, branches: ["main"] }],
+	]);
+	expect(actions(await preview())["environment factory-trusted"]).toBe(
+		"manual",
+	);
+});
+
+it("does not take settings it cannot read for missing ones", async () => {
+	const { github, preview, run } = setup();
+	const forbidden = () => ({
+		status: 403,
+		headers: {},
+		body: { message: "No" },
+	});
+	github.environments.set("factory-trusted", { branches: null, secrets: [] });
+	github.refuse("GET", "/environments", forbidden);
+	const { resources } = await preview();
+	expect(resources.filter((r) => r.kind === "environment")).toEqual([
+		expect.objectContaining({ action: "manual" }),
+		expect.objectContaining({ action: "manual" }),
+	]);
+	await run();
+	expect(github.environments.get("factory-trusted")?.branches).toBeNull();
+});
+
+it("still reports what it did when secrets cannot be read afterwards", async () => {
+	const { github, run } = setup();
+	github.refuse("GET", "/environments/factory-trusted/secrets", () => ({
+		status: 403,
+		headers: {},
+		body: { message: "No" },
+	}));
+	const { plan } = await run();
+	expect(
+		plan.resources.find((r) => r.name === "FACTORY_REVIEW_KEY"),
+	).toMatchObject({
+		action: "unverified",
+		step: expect.stringContaining("factory-trusted"),
+	});
+});
+
+it("reads only the environments it needs", async () => {
+	const { github, preview } = setup();
+	for (let n = 0; n < 50; n++)
+		github.environments.set(`preview-${n}`, { branches: [], secrets: [] });
+	await preview();
+	expect(github.requests.length).toBeLessThan(10);
+});
+
+it("accepts a ruleset that leaves out another branch", async () => {
+	const { github, run, preview, actions } = setup();
+	await run();
+	Object.assign(github.rulesets[0] ?? {}, {
+		enforcement: "active",
+		conditions: {
+			ref_name: { include: ["~ALL"], exclude: ["refs/heads/legacy"] },
+		},
+	});
+	expect(actions(await preview())["ruleset Software Factory"]).toBe(
+		"unchanged",
+	);
+	Object.assign(github.rulesets[0] ?? {}, {
+		conditions: { ref_name: { include: ["~ALL"], exclude: ["refs/heads/m*"] } },
+	});
+	expect(actions(await preview())["ruleset Software Factory"]).toBe("manual");
+});
+
+it("asks for an App that is not configured", async () => {
+	const { client } = setup();
+	const plan = planProvisioning(
+		parseProjectConfig("{}"),
+		await readResources(client),
+	);
+	expect(
+		plan.resources.filter((r) => r.kind === "app").map((r) => r.action),
+	).toEqual(["manual", "manual"]);
+	expect(plan.resources.find((r) => r.kind === "ruleset")?.action).toBe(
+		"manual",
+	);
 });

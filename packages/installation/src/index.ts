@@ -12,5 +12,4 @@ export {
 	renderProvisioning,
 	rulesetName,
 	trustedEnvironment,
-	workflowPath,
 } from "./resources.js";
