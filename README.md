@@ -29,6 +29,8 @@ Human review is the default. Owners explicitly enable further automation. Protec
 
 ## Design
 
+- [Specialists, routing, and learning](docs/agents.md)
+- [Why specialists share skills](docs/adr/0003-compose-specialists.md)
 - [Glossary](GLOSSARY.md)
 - [Repository ownership and GitHub integration](docs/adr/0001-repository-owned-factory.md)
 - [Agent identity and execution](docs/adr/0002-portable-agents.md)

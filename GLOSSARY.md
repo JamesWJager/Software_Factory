@@ -55,3 +55,18 @@ The set of **Tasks** a project allows the **Software Factory** to perform withou
 
 **Protected Change**:
 A change that requires human approval under project policy at every **Autonomy Level**.
+
+**Skill Bundle**:
+A reusable group of **Skills** with explicit dependencies that several **Agents** can share.
+
+**Capability**:
+An area of expertise that qualifies an **Agent** for particular work.
+
+**Role**:
+The responsibility an **Agent** takes on for a particular **Task**, such as implementing or reviewing.
+
+**Lead Agent**:
+The **Agent** accountable for integrating contributions and addressing feedback on one ticket.
+
+**Identity Profile**:
+An installation's mapping from **Roles** or individual **Agents** to **Identities**.
