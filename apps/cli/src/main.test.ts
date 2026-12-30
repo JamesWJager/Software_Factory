@@ -322,6 +322,16 @@ it.concurrent("diagnoses and removes an installation through the built CLI", asy
 	expect(JSON.parse(healthy.stdout)).toContainEqual(
 		expect.objectContaining({ check: "team", status: "ok" }),
 	);
+	const revision = execFileSync("git", ["rev-parse", "HEAD"], {
+		encoding: "utf8",
+	}).trim();
+	const verify = (commit: string) =>
+		run(["verify-runtime", "--revision", commit, "--entry-point", "1"]);
+	expect(await verify(revision)).toMatchObject({ status: 0, stderr: "" });
+	expect(await verify("b".repeat(40))).toMatchObject({
+		status: 1,
+		stderr: expect.stringContaining("Run setup to update it"),
+	});
 	const proposed = await run(["uninstall"]);
 	expect(proposed.status).toBe(3);
 	expect(existsSync(join(project, ".factory/factory.lock"))).toBe(true);

@@ -89,7 +89,33 @@ it("accepts an edited workflow only while it keeps the boundaries", () => {
 	edit(workflow, (text) =>
 		text.replace("permissions: {}", "permissions: write-all"),
 	);
-	expect(verify().join("\n")).toContain("grants GitHub permissions");
+	expect(verify().join("\n")).toContain("permissions is not what setup writes");
 	rmSync(join(projectRoot, workflow));
 	expect(verify().join("\n")).toContain("is missing");
+});
+
+it("updates a workflow the project adjusted and keeps its time limits", () => {
+	const { projectRoot, edit } = installed();
+	edit(workflow, (text) => `# ours\n${text.replace(": 10", ": 20")}`);
+	const input = (factoryRevision: string) => ({
+		factoryRoot: process.cwd(),
+		factoryRevision,
+		projectRoot,
+		choices: parseProjectConfig("{}"),
+	});
+	const same = planInstallation(input(revision));
+	expect(same.files.map((file) => file.action)).toContain("unchanged");
+	expect(same.conflicts).toEqual([]);
+	const next = "b".repeat(40);
+	const plan = planInstallation(input(next));
+	expect(plan.files.find((file) => file.path === workflow)?.action).toBe(
+		"update",
+	);
+	applyInstallation(input(next), plan.digest);
+	const text = readFileSync(join(projectRoot, workflow), "utf8");
+	expect(text).toContain(`runtime@${next}`);
+	expect(text).toContain("timeout-minutes: 20");
+	expect(planInstallation(input(next)).conflicts).toEqual([]);
+	edit(workflow, (content) => content.replace("ubuntu-latest", "self-hosted"));
+	expect(planInstallation(input(next)).conflicts).toEqual([workflow]);
 });

@@ -7,11 +7,7 @@ import {
 	parseProjectConfig,
 } from "../../config/src/index.js";
 import { discoverRepository } from "../../discovery/src/index.js";
-import {
-	readRelease,
-	renderEntryPoint,
-	workflowPath,
-} from "../../distribution/src/index.js";
+import { workflowPath } from "../../distribution/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { lineDiff } from "./diff.js";
 import { digest, readProjectFile, temporarySuffix } from "./files.js";
@@ -30,6 +26,7 @@ import {
 	planResources,
 	resourceRow,
 } from "./resources.js";
+import { proposeWorkflow } from "./workflow.js";
 
 const digests = z.record(z.string(), sha256);
 /**
@@ -207,6 +204,11 @@ export function planInstallation(input: {
 			digest: digest(currentLock),
 			previous: currentLock,
 		});
+	const workflow = proposeWorkflow(
+		factoryRoot,
+		factoryRevision,
+		currentWorkflow,
+	);
 	const files = [
 		planConfig(choices, currentConfig, installed.get(configPath)),
 		compareFile(
@@ -217,12 +219,11 @@ export function planInstallation(input: {
 		),
 		compareFile(
 			workflowPath,
-			renderEntryPoint({
-				release: readRelease(factoryRoot),
-				revision: factoryRevision,
-			}),
+			workflow.content,
 			currentWorkflow,
-			installed.get(workflowPath),
+			workflow.isOurs && currentWorkflow !== undefined
+				? { digest: digest(currentWorkflow), previous: null }
+				: installed.get(workflowPath),
 		),
 		...(mode === "new" || installed.get(agentsPath)?.pending
 			? [

@@ -1,8 +1,13 @@
 export {
+	type Compatibility,
+	compatibilityPath,
+	readCompatibility,
+} from "./compatibility.js";
+export {
 	agentEnvironment,
-	assessEntryPoint,
+	credentialsOf,
+	readAdjustments,
 	renderEntryPoint,
 	trustedEnvironment,
 	workflowPath,
 } from "./entry-point.js";
-export { type Release, readRelease, releasePath } from "./release.js";

@@ -8,7 +8,7 @@ const version = z.number().int().positive();
  * What belongs together in one release. The commit that holds this file is the
  * revision of all its parts: runtime, workflow, agents and skills.
  */
-const releaseSchema = z.strictObject({
+const compatibilitySchema = z.strictObject({
 	version: z.literal(1),
 	runtime: z.string().regex(/^\d+\.\d+\.\d+$/),
 	/** Where entry points get the runtime from. A fork names itself here. */
@@ -26,12 +26,12 @@ const releaseSchema = z.strictObject({
 	}),
 	skills: z.string().regex(/^[a-f0-9]{40}$/),
 });
-export type Release = z.infer<typeof releaseSchema>;
+export type Compatibility = z.infer<typeof compatibilitySchema>;
 
-export const releasePath = "compatibility.json";
-export const readRelease = (factoryRoot: string): Release =>
+export const compatibilityPath = "compatibility.json";
+export const readCompatibility = (factoryRoot: string): Compatibility =>
 	parseInput(
-		releaseSchema,
-		JSON.parse(readFileSync(join(factoryRoot, releasePath), "utf8")),
+		compatibilitySchema,
+		JSON.parse(readFileSync(join(factoryRoot, compatibilityPath), "utf8")),
 		"compatibility manifest",
 	);

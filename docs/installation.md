@@ -71,7 +71,7 @@ The installation manifest does not record these settings yet. Once created they 
 
 ### Diagnose and remove
 
-Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may edit the workflow, for example its time limits. The check fails when an edit puts a credential in the wrong job, grants GitHub permissions, runs code beside the App keys, or uses another factory revision than the lockfile. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
+Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may change the time limits, comments and formatting of the workflow, and later updates keep your time limits. Any other edit fails the check and stops setup, because small changes can let a credential out. Undo it, or delete the file and run setup again. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
 
 Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write.
 

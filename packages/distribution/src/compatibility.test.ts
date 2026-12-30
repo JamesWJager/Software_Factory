@@ -6,19 +6,19 @@ import { projectConfigSchema } from "../../config/src/index.js";
 import { projectLockSchema } from "../../installation/src/index.js";
 import { manifestSchema } from "../../installation/src/manifest.js";
 import { registry } from "../../registry/src/index.js";
-import { readRelease } from "./index.js";
+import { readCompatibility } from "./index.js";
 
-it("declares the versions the parts of this release really have", () => {
-	const release = readRelease(".");
-	expect(release.formats).toEqual({
+it("declares the versions the parts of this compatibility really have", () => {
+	const compatibility = readCompatibility(".");
+	expect(compatibility.formats).toEqual({
 		config: projectConfigSchema.parse({}).version,
 		lock: projectLockSchema.shape.version.value,
 		installation: manifestSchema.shape.version.value,
 		state: ticketDocumentSchema.shape.version.value,
 	});
-	expect(release.skills).toBe(registry(".").revision);
+	expect(compatibility.skills).toBe(registry(".").revision);
 	const { engines } = JSON.parse(readFileSync("package.json", "utf8"));
-	expect(engines.node).toBe(`>=${release.node}`);
+	expect(engines.node).toBe(`>=${compatibility.node}`);
 });
 
 it("ships an action that builds and runs only its own files", () => {

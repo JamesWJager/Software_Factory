@@ -1,17 +1,13 @@
 import { join } from "node:path";
 import { loadProjectConfig } from "../../config/src/index.js";
-import {
-	assessEntryPoint,
-	readRelease,
-	workflowPath,
-} from "../../distribution/src/index.js";
-import { readProjectFile } from "./files.js";
+import { readCompatibility } from "../../distribution/src/index.js";
 import { configPath, lockPath } from "./manifest.js";
 import { planInstallation } from "./plan.js";
+import { assessWorkflow } from "./workflow.js";
 
 /**
  * Says why this runtime must not work on a project: the project pinned another
- * one, approved other agents or skills, or its workflow lets credentials out.
+ * one, approved other agents or skills, or its workflow is not the one setup wrote.
  * It runs before anything else does, with no credentials of its own.
  */
 export function verifyRuntime(input: {
@@ -24,14 +20,14 @@ export function verifyRuntime(input: {
 }): string[] {
 	const { factoryRoot, projectRoot, revision, entryPoint } = input;
 	const { node = process.versions.node } = input;
-	const release = readRelease(factoryRoot);
+	const compatibility = readCompatibility(factoryRoot);
 	const problems: string[] = [];
-	if (entryPoint !== release.entryPoint)
+	if (entryPoint !== compatibility.entryPoint)
 		problems.push(
-			`The workflow uses entry point ${entryPoint}, and this runtime needs ${release.entryPoint}. Run setup to update it`,
+			`The workflow uses entry point ${entryPoint}, and this runtime needs ${compatibility.entryPoint}. Run setup to update it`,
 		);
-	if (Number.parseInt(node, 10) < release.node)
-		problems.push(`Node ${release.node} or later is needed, not ${node}`);
+	if (Number.parseInt(node, 10) < compatibility.node)
+		problems.push(`Node ${compatibility.node} or later is needed, not ${node}`);
 	if (!/^[a-f0-9]{40}$/.test(revision))
 		return [...problems, "The factory must be pinned to a full commit"];
 	try {
@@ -47,14 +43,8 @@ export function verifyRuntime(input: {
 			problems.push(
 				`${lockPath} does not fit this factory revision, the configuration or the project's own agents and skills. Run setup to update it`,
 			);
-		const workflow = readProjectFile(projectRoot, workflowPath);
-		problems.push(
-			...(workflow === undefined
-				? [`${workflowPath} is missing`]
-				: assessEntryPoint(workflow, { release, revision, config }).map(
-						(problem) => `${workflowPath}: ${problem}`,
-					)),
-		);
+		const problem = assessWorkflow(factoryRoot, projectRoot, revision);
+		if (problem) problems.push(problem);
 	} catch (error) {
 		problems.push(error instanceof Error ? error.message : String(error));
 	}

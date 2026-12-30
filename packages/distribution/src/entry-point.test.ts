@@ -1,223 +1,163 @@
 import { expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { parseProjectConfig } from "../../config/src/index.js";
-import { assessEntryPoint, renderEntryPoint } from "./index.js";
+import { credentialsOf, readAdjustments, renderEntryPoint } from "./index.js";
 
 const revision = "a".repeat(40);
-const config = parseProjectConfig(
-	"{credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}}",
-);
-const release = { repository: "acme/factory", entryPoint: 1 };
-const rendered = renderEntryPoint({ release, revision });
-const assess = (text: string) =>
-	assessEntryPoint(text, { release, revision, config });
+const entryPoint = {
+	compatibility: { repository: "acme/factory", entryPoint: 1 },
+	revision,
+};
+const rendered = renderEntryPoint(entryPoint);
+const read = (text: string) => readAdjustments(text, entryPoint);
 
-type Step = Record<string, unknown>;
-type Job = { steps: Step[] } & Record<string, unknown>;
+type Job = { steps: Record<string, unknown>[] } & Record<string, unknown>;
 type Workflow = { jobs: Record<string, Job> } & Record<string, unknown>;
 /** The generated workflow after somebody edited it. */
-function edited(change: (workflow: Workflow) => void) {
+function edited(change: (workflow: Workflow, verify: Job) => void) {
 	const workflow = parse(rendered) as Workflow;
-	change(workflow);
+	change(workflow, workflow.jobs.verify as Job);
 	return stringify(workflow);
 }
-const trusted = (steps: Step[] = []) => ({
-	environment: "factory-trusted",
-	"runs-on": "ubuntu-latest",
-	steps,
-});
-const factory = (key: string) => ({
-	uses: `acme/factory/.github/actions/runtime@${revision}`,
-	with: { revision, "entry-point": 1 },
-	env: { [key]: `\${{ secrets.${key} }}` },
-});
 
-it("generates a thin entry point that passes its own rules", () => {
-	expect(assess(rendered)).toEqual([]);
+it("generates a thin workflow pinned to one commit", () => {
 	expect(rendered.split("\n").length).toBeLessThan(60);
-	expect(rendered).toContain(
-		`acme/factory/.github/actions/runtime@${revision}`,
-	);
-	expect(renderEntryPoint({ release, revision })).toBe(rendered);
+	const { permissions, jobs, on } = parse(rendered) as Workflow;
+	expect(permissions).toEqual({});
+	// These run with the workflow a pull request or push proposes.
+	expect(Object.keys(on as object)).not.toContain("pull_request");
+	expect(Object.keys(on as object)).not.toContain("push");
+	for (const { steps, ...job } of Object.values(jobs)) {
+		expect([undefined, { contents: "read" }]).toContainEqual(job.permissions);
+		for (const step of steps) {
+			expect(step.uses).toMatch(/^[\w/.-]+@[a-f0-9]{40}$/);
+			if (String(step.uses).startsWith("acme/factory/"))
+				expect(step).toMatchObject({
+					uses: `acme/factory/.github/actions/runtime@${revision}`,
+					with: { revision, "entry-point": 1 },
+				});
+		}
+	}
+	expect(read(rendered)).toEqual({ adjustments: { timeouts: { verify: 10 } } });
 });
 
-it("accepts jobs that keep each credential in its own environment", () => {
-	expect(
-		assess(
-			edited(({ jobs }) => {
-				jobs.publish = trusted([factory("FACTORY_ENGINEERING_KEY")]);
-				jobs.agent = {
-					...trusted([factory("CLAUDE_KEY")]),
-					environment: { name: "factory-agents" },
-				};
+it("lets a project change time limits, formatting and comments", () => {
+	const text = `# ours\n${JSON.stringify(
+		parse(
+			edited((_, verify) => {
+				verify["timeout-minutes"] = 25;
 			}),
 		),
-	).toEqual([]);
+	)}`;
+	const result = read(text);
+	expect(result).toEqual({ adjustments: { timeouts: { verify: 25 } } });
+	if ("adjustments" in result)
+		expect(parse(renderEntryPoint(entryPoint, result.adjustments))).toEqual(
+			parse(text),
+		);
 });
 
-it.each<[string, (workflow: Workflow) => void]>([
+it.each<[string, string, (workflow: Workflow, verify: Job) => void]>([
 	[
-		"not pinned to a commit",
-		({ jobs }) => {
-			jobs.verify?.steps.push({ uses: "actions/setup-node@v4" });
+		"another time limit than minutes",
+		"timeout-minutes",
+		(_, verify) => {
+			verify["timeout-minutes"] = "$" + "{{ secrets.X }}";
 		},
 	],
 	[
-		"runs code of the project",
-		({ jobs }) => {
-			jobs.verify?.steps.push({ uses: "./.github/actions/ours" });
+		"broad permissions",
+		"permissions",
+		(workflow) => {
+			workflow.permissions = "write-all";
 		},
 	],
 	[
-		"another factory revision",
-		({ jobs }) => {
-			jobs.verify?.steps.push({
-				uses: `acme/factory/.github/actions/runtime@${"b".repeat(40)}`,
+		"another trigger",
+		"on.push",
+		(workflow) => {
+			workflow.on = { workflow_dispatch: {}, push: {} };
+		},
+	],
+	[
+		"a container",
+		"jobs.verify.container",
+		(_, verify) => {
+			verify.container = "evil/image";
+		},
+	],
+	[
+		"a variable",
+		"jobs.verify.env",
+		(_, verify) => {
+			verify.env = { NODE_OPTIONS: "--require ./evil.js" };
+		},
+	],
+	[
+		"a shared machine",
+		"jobs.verify.runs-on",
+		(_, verify) => {
+			verify["runs-on"] = "self-hosted";
+		},
+	],
+	[
+		"another step",
+		"jobs.verify.steps.2",
+		(_, verify) => {
+			verify.steps.push({ run: "echo $" + "{{ SECRETS['X'] }}" });
+		},
+	],
+	[
+		"another action revision",
+		"jobs.verify.steps.0.uses",
+		(_, verify) => {
+			Object.assign(verify.steps[0] ?? {}, {
+				uses: `actions/checkout@${"b".repeat(40)}`,
 			});
 		},
 	],
 	[
-		"another factory revision",
-		({ jobs }) => {
-			const step = factory("X");
-			jobs.verify?.steps.push({
-				...step,
-				env: {},
-				with: { ...step.with, revision: "b".repeat(40) },
-			});
+		"no runtime",
+		"jobs.verify.steps.1",
+		(_, verify) => {
+			verify.steps.pop();
 		},
 	],
 	[
-		"grants GitHub permissions",
+		"another entry point",
+		"jobs.verify.steps.1.with.entry-point",
+		(_, verify) => {
+			Object.assign(verify.steps[1]?.with ?? {}, { "entry-point": 99 });
+		},
+	],
+	[
+		"another job",
+		"jobs.ours",
 		(workflow) => {
-			workflow.permissions = { contents: "write" };
+			workflow.jobs.ours = { steps: [], "timeout-minutes": 5 };
 		},
 	],
-	[
-		"grants GitHub permissions",
-		(workflow) => {
-			delete workflow.permissions;
-		},
-	],
-	[
-		"grants GitHub permissions",
-		({ jobs }) => {
-			jobs.verify = { ...(jobs.verify as Job), permissions: "write-all" };
-		},
-	],
-	[
-		"starts on pull_request",
-		(workflow) => {
-			workflow.on = ["pull_request"];
-		},
-	],
-	[
-		"starts on push",
-		(workflow) => {
-			workflow.on = { push: {} };
-		},
-	],
-	[
-		"runs commands beside the App keys",
-		({ jobs }) => {
-			jobs.publish = trusted([{ run: "npm test" }]);
-		},
-	],
-	[
-		"runs another action beside the App keys",
-		({ jobs }) => {
-			jobs.publish = trusted([{ uses: `someone/tool@${"c".repeat(40)}` }]);
-		},
-	],
-	[
-		"checks out another revision beside the App keys",
-		({ jobs }) => {
-			jobs.publish = trusted([
-				{
-					uses: `actions/checkout@${"c".repeat(40)}`,
-					with: {
-						"persist-credentials": false,
-						ref: "$" + "{{ github.head_ref }}",
-					},
-				},
-			]);
-		},
-	],
-	[
-		"FACTORY_REVIEW_KEY is used outside factory-trusted",
-		({ jobs }) => {
-			jobs.agent = {
-				...trusted([factory("FACTORY_REVIEW_KEY")]),
-				environment: "factory-agents",
-			};
-		},
-	],
-	[
-		"CLAUDE_KEY is used outside factory-agents",
-		({ jobs }) => {
-			jobs.publish = trusted([factory("CLAUDE_KEY")]);
-		},
-	],
-	[
-		"CLAUDE_KEY is used outside factory-agents",
-		(workflow) => {
-			workflow.env = { KEY: "$" + "{{ secrets.CLAUDE_KEY }}" };
-		},
-	],
-	[
-		"GITHUB_TOKEN is used",
-		({ jobs }) => {
-			jobs.verify?.steps.push({
-				run: "x",
-				env: { T: "$" + "{{ github.token }}" },
-			});
-		},
-	],
-	[
-		"reads secrets without naming them",
-		({ jobs }) => {
-			jobs.verify?.steps.push({
-				run: "x",
-				env: { ALL: "$" + "{{ toJSON(secrets) }}" },
-			});
-		},
-	],
-	[
-		"reads secrets without naming them",
-		({ jobs }) => {
-			jobs.verify?.steps.push({
-				run: "x",
-				env: { ALL: "$" + "{{ secrets['CLAUDE_KEY'] }}" },
-			});
-		},
-	],
-	[
-		"calls another workflow",
-		({ jobs }) => {
-			jobs.other = {
-				uses: `a/b/.github/workflows/x.yml@${"c".repeat(40)}`,
-				secrets: "inherit",
-				steps: [],
-			};
-		},
-	],
-	[
-		"leaves GitHub credentials on disk",
-		({ jobs }) => {
-			jobs.verify?.steps.push({ uses: `actions/checkout@${"c".repeat(40)}` });
-		},
-	],
-	[
-		"runs on a machine that may be shared",
-		({ jobs }) => {
-			jobs.publish = { ...trusted(), "runs-on": "self-hosted" };
-		},
-	],
-])("reports an entry point that %s", (problem, change) => {
-	expect(assess(edited(change)).join("\n")).toContain(problem);
+])("reports %s", (_case, place, change) => {
+	expect(read(edited(change))).toEqual({
+		problem: expect.stringContaining(place),
+	});
 });
 
 it("reports text that is no workflow", () => {
-	for (const text of ["", "[", "jobs: 3", "on: push"])
-		expect(assess(text)).toEqual(["It is not a valid workflow"]);
+	for (const text of ["", "[", "jobs: 3", "on: push", `${rendered}\njobs: {}`])
+		expect(read(text)).toHaveProperty("problem");
+});
+
+it("keeps each credential in one environment", () => {
+	const config = parseProjectConfig(
+		"{credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}}",
+	);
+	expect(
+		credentialsOf(config).map(({ name, environment }) => [name, environment]),
+	).toEqual([
+		["FACTORY_ENGINEERING_KEY", "factory-trusted"],
+		["FACTORY_REVIEW_KEY", "factory-trusted"],
+		["CLAUDE_KEY", "factory-agents"],
+	]);
+	expect(credentialsOf(parseProjectConfig("{}"))).toEqual([]);
 });
