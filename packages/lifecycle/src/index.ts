@@ -125,6 +125,7 @@ export const plannedOperationSchema = z.union([
 		head: commit,
 	}),
 	z.strictObject({ type: z.literal("ask-reporter"), question: text }),
+	z.strictObject({ type: z.literal("request-authorization") }),
 	z.strictObject({ type: z.literal("request-approval"), head: commit }),
 	z.strictObject({
 		type: z.literal("notify-owner"),
@@ -230,7 +231,10 @@ function outdated(
 			return record.runId === event.runId ? undefined : otherRun;
 		case "published":
 			if (record.runId !== event.runId) return otherRun;
-			return record.head === event.previous ? undefined : otherRevision;
+			// The push itself may have been noticed before its run reported it.
+			return record.head === event.previous || record.head === event.head
+				? undefined
+				: otherRevision;
 		case "reviewed":
 		case "approved":
 			return record.head === event.head ? undefined : otherRevision;
@@ -323,9 +327,10 @@ export function transition(
 	const newHead = (head: string) => ({
 		head,
 		approvedBy: undefined,
-		...(record.head !== undefined && {
-			pastHeads: [...(record.pastHeads ?? []), record.head],
-		}),
+		...(record.head !== undefined &&
+			record.head !== head && {
+				pastHeads: [...(record.pastHeads ?? []), record.head],
+			}),
 	});
 	const toReview = (head: string, pullRequest = record.pullRequest) =>
 		moveTo(

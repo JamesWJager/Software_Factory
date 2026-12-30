@@ -86,10 +86,26 @@ export class FakeGitHub {
 	breakNext(method: string, path: string) {
 		this.#broken = { method, path: `/repos/${this.repository}${path}` };
 	}
+	/** Lets something else happen just before the next matching request. */
+	beforeNext(method: string, path: string, action: () => Promise<void>) {
+		this.#before = {
+			method,
+			path: `/repos/${this.repository}${path}`,
+			action,
+		};
+	}
+	#before:
+		| { method: string; path: string; action: () => Promise<void> }
+		| undefined;
 	#broken: { method: string; path: string } | undefined;
 	#lost: { method: string; path: string } | undefined;
 
 	readonly transport: Transport = async (request) => {
+		const before = this.#before;
+		if (request.method === before?.method && request.path === before.path) {
+			this.#before = undefined;
+			await before.action();
+		}
 		const { method: brokenMethod, path: brokenPath } = this.#broken ?? {};
 		if (request.method === brokenMethod && request.path === brokenPath) {
 			this.#broken = undefined;
@@ -177,6 +193,7 @@ export class FakeGitHub {
 		this.timeline.set(number, [
 			...(this.timeline.get(number) ?? []),
 			{
+				id: this.id(),
 				event,
 				actor,
 				label: { name },

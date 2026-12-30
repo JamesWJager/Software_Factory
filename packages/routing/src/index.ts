@@ -50,7 +50,11 @@ const recommendationSchema = z.strictObject({
 export type Recommendation = z.infer<typeof recommendationSchema>;
 
 export { coverReview } from "./reviewers.js";
-export { type TriageDecision, triageTicket } from "./triage.js";
+export {
+	prerequisiteName,
+	type TriageDecision,
+	triageTicket,
+} from "./triage.js";
 
 /** `assessed` says whether the model's assessment shaped the answer. */
 export type Routing = { assessed: boolean } & (

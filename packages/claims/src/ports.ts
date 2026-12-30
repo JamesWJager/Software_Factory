@@ -24,6 +24,12 @@ export type StateStore = {
 	): Promise<boolean>;
 };
 
+export type Authorization = {
+	authorizedBy: string;
+	/** Tells this act of authorizing from an earlier or later one. */
+	grant: string;
+};
+
 /** The ticket tracker. Every change can be repeated without a second effect. */
 export type TicketTracker = {
 	read(ticket: number): Promise<{
@@ -36,10 +42,15 @@ export type TicketTracker = {
 	}>;
 	open(): Promise<number[]>;
 	setState(ticket: number, state: TicketState): Promise<void>;
-	openBlockers(ticket: number): Promise<Prerequisite[]>;
+	/** Also checks `others`, which may not be on the ticket itself. */
+	openBlockers(
+		ticket: number,
+		others?: Prerequisite[],
+	): Promise<Prerequisite[]>;
 	/** Whoever authorized the work, if they had the authority to. */
-	authorization(ticket: number): Promise<{ authorizedBy: string } | undefined>;
+	authorization(ticket: number): Promise<Authorization | undefined>;
 	commentOnce(ticket: number, key: string, text: string): Promise<void>;
+	/** Whether the reporter or a trusted person wrote after such a comment. */
 	hasReply(ticket: number, kind: string): Promise<boolean>;
 	close(ticket: number): Promise<void>;
 };
@@ -58,5 +69,5 @@ export type PullRequests = {
 	): Promise<{ pullRequest: number; head: string } | undefined>;
 };
 
-/** Starts work. Asking twice is harmless: a second run finds nothing to claim. */
+/** Starts work. Repeating it wastes a run at worst, since tickets are claimed. */
 export type Schedule = (ticket: number, work: ScheduledWork) => Promise<void>;

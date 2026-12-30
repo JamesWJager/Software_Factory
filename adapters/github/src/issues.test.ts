@@ -178,7 +178,10 @@ it.each([
 	github.addIssue(7);
 	github.permissions.set("dev", permission);
 	github.label(7, "ready-for-agent", "dev");
-	expect(await tracker.authorization(7)).toEqual({ authorizedBy: "dev" });
+	expect(await tracker.authorization(7)).toEqual({
+		authorizedBy: "dev",
+		grant: expect.any(String),
+	});
 });
 
 it("accepts a role an organization based on write access", async () => {
@@ -187,7 +190,10 @@ it("accepts a role an organization based on write access", async () => {
 	github.permissions.set("dev", "write");
 	github.customRoles.set("dev", "Senior engineer");
 	github.label(7, "ready-for-agent", "dev");
-	expect(await tracker.authorization(7)).toEqual({ authorizedBy: "dev" });
+	expect(await tracker.authorization(7)).toEqual({
+		authorizedBy: "dev",
+		grant: expect.any(String),
+	});
 });
 
 it.each([
@@ -330,9 +336,34 @@ it("notices an answer to its last question, but not its own words", async () => 
 	await tracker.commentOnce(7, "ask-1", "Which currency?");
 	await tracker.commentOnce(7, "notice-1", "Waiting");
 	say("ci[bot]", "Bot");
+	say("stranger", "User");
 	expect(await tracker.hasReply(7, "ask")).toBe(false);
 	say("reporter", "User");
 	expect(await tracker.hasReply(7, "ask")).toBe(true);
 	await tracker.commentOnce(7, "ask-2", "Which color?");
 	expect(await tracker.hasReply(7, "ask")).toBe(false);
+	say("owner", "User");
+	expect(await tracker.hasReply(7, "ask")).toBe(true);
+});
+
+it("tells one authorization from the next", async () => {
+	const { github, tracker } = setup();
+	github.addIssue(7);
+	github.label(7, "ready-for-agent", "owner");
+	const first = await tracker.authorization(7);
+	expect(await tracker.authorization(7)).toEqual(first);
+	github.label(7, "ready-for-agent", "owner", "unlabeled");
+	github.label(7, "ready-for-agent", "owner");
+	expect((await tracker.authorization(7))?.grant).not.toBe(first?.grant);
+});
+
+it("checks further prerequisites that are not on the ticket", async () => {
+	const { github, tracker } = setup();
+	github.addIssue(3);
+	github.addIssue(4, { state: "closed", state_reason: "completed" });
+	github.addIssue(7);
+	expect(await tracker.openBlockers(7, [3, 4, "acme/other#1"])).toEqual([
+		3,
+		"acme/other#1",
+	]);
 });

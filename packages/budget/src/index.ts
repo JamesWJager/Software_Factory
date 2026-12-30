@@ -60,6 +60,8 @@ export const ledgerSchema = z.strictObject({
 					.extend({
 						/** Review rejected this implementation after it completed. */
 						reviewRejected: z.literal(true).optional(),
+						/** A human took over since, so this attempt no longer counts. */
+						attemptForgiven: z.literal(true).optional(),
 					})
 					.optional(),
 			}),
@@ -137,6 +139,7 @@ function usageOf(runs: LedgerRun[]) {
 		attempts: runs.filter(
 			({ role, settled }) =>
 				role === "implementer" &&
+				!settled?.attemptForgiven &&
 				(settled?.reviewRejected || settled?.outcome === "rejected"),
 		).length,
 		infrastructureFailures: runs.filter(
@@ -264,7 +267,7 @@ export function settleRun(stored: Ledger, input: Settlement): Ledger {
 	const run = ledger.runs.find((r) => r.runId === runId);
 	if (!run) throw Error(`Unknown run: ${runId}`);
 	if (!run.settled) return replaceRun(ledger, { ...run, settled });
-	const { reviewRejected: _, ...first } = run.settled;
+	const { reviewRejected: _, attemptForgiven: __, ...first } = run.settled;
 	// Both sides were parsed, so their keys are in the same order.
 	if (JSON.stringify(first) !== JSON.stringify(settled))
 		throw Error(`Run already settled differently: ${runId}`);
@@ -283,4 +286,16 @@ export function rejectAttempt(stored: Ledger, runId: string): Ledger {
 		throw Error(`No completed implementation to reject: ${runId}`);
 	const settled = { ...run.settled, reviewRejected: true as const };
 	return replaceRun(ledger, { ...run, settled });
+}
+
+/** Starts the count of attempts again after a human dealt with the ticket. */
+export function renewAttempts(stored: Ledger, ticket: number): Ledger {
+	const ledger = parseInput(ledgerSchema, stored, "ledger");
+	return {
+		runs: ledger.runs.map((run) =>
+			run.ticket === ticket && run.settled
+				? { ...run, settled: { ...run.settled, attemptForgiven: true } }
+				: run,
+		),
+	};
 }

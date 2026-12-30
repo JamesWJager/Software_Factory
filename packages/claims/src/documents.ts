@@ -25,10 +25,16 @@ const ticketDocumentSchema = z.strictObject({
 	record: ticketRecordSchema,
 	/** Steps that were decided and saved, but not yet known to be done. */
 	pending: z.array(pendingSchema),
-	/** The words of the ticket that somebody authorized. */
-	authorizedContent: digest.optional(),
+	/** The latest authorization seen, and the words it was given for. */
+	authorized: z
+		.strictObject({ grant: z.string().min(1), content: digest })
+		.optional(),
 	/** The words that were assessed and only lack an authorization. */
 	awaitingAuthorization: digest.optional(),
+	/** Work that was started and has not shown up yet. */
+	scheduled: z
+		.strictObject({ operation: plannedOperationSchema, at: z.iso.datetime() })
+		.optional(),
 });
 export type TicketDocument = z.infer<typeof ticketDocumentSchema>;
 

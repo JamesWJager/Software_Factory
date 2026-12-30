@@ -3,6 +3,7 @@ import {
 	type DenialReason,
 	type RunLimits,
 	rejectAttempt,
+	renewAttempts,
 	type Settlement,
 	settleRun,
 	ticketUsage,
@@ -29,6 +30,7 @@ import {
 	ticketsIn,
 } from "./documents.js";
 import type {
+	Authorization,
 	PullRequests,
 	Schedule,
 	StateStore,
@@ -49,6 +51,7 @@ export type PlainEvent = Of<
 	| "escalated"
 	| "returned"
 >;
+type Refusal = "not-available" | "not-permitted" | "blocked" | "escalated";
 export type Claim =
 	| {
 			claimed: true;
@@ -60,10 +63,7 @@ export type Claim =
 			author: string;
 	  }
 	| { claimed: false; reason: "budget"; limits: DenialReason[] }
-	| {
-			claimed: false;
-			reason: "not-available" | "not-permitted" | "blocked" | "escalated";
-	  };
+	| { claimed: false; reason: Refusal };
 export type RunResult =
 	| {
 			type: "published";
@@ -83,6 +83,9 @@ const hour = 3_600_000;
 const longestRun = 6 * hour;
 /** Time for a run to report its result after it had to stop. */
 const grace = hour / 4;
+
+/** How long started work may take to show up before it is started again. */
+const patience = hour;
 
 const outcomes = {
 	published: "succeeded",
@@ -115,7 +118,7 @@ const notices = {
  * effects, together with the steps still to do. Any process can then finish
  * what another one started, and nothing depends on a process staying alive.
  */
-export function ticketCoordinator(options: {
+export function ticketOrchestrator(options: {
 	config: ProjectConfig;
 	store: StateStore;
 	tracker: TicketTracker;
@@ -163,13 +166,39 @@ export function ticketCoordinator(options: {
 		};
 	}
 
+	/** Applies an event that needs nothing but the state itself. */
+	function apply(state: State, ticket: number, event: PlainEvent) {
+		const next = advance(known(state, ticket), event);
+		return {
+			message: `Record ${event.type} for #${ticket}`,
+			...next,
+			...(event.type === "returned" &&
+				next.result.kind === "applied" && {
+					ledger: renewAttempts(state.ledger, ticket),
+				}),
+		};
+	}
+
+	/**
+	 * Shows the recorded state on the ticket. Another process can save a newer
+	 * state meanwhile, so this ends only when what it showed is still true.
+	 */
+	async function showState(ticket: number) {
+		let shown: string | undefined;
+		for (;;) {
+			const { document } = await load(await store.snapshot(), ticket);
+			if (!document || document.record.state === shown) return;
+			shown = document.record.state;
+			await tracker.setState(ticket, document.record.state);
+		}
+	}
+
 	/** Performs one step, unless the ticket has moved past it. */
 	async function perform(record: TicketRecord, { id, operation }: Pending) {
 		const { ticket } = record;
 		switch (operation.type) {
 			case "set-state":
-				if (record.state === operation.state)
-					await tracker.setState(ticket, operation.state);
+				if (record.state === operation.state) await showState(ticket);
 				return;
 			case "schedule":
 				if (
@@ -179,6 +208,12 @@ export function ticketCoordinator(options: {
 				return;
 			case "ask-reporter":
 				return tracker.commentOnce(ticket, `ask-${id}`, operation.question);
+			case "request-authorization":
+				return tracker.commentOnce(
+					ticket,
+					id,
+					"This ticket is ready to start and needs approval. Someone with write access can give it by adding the `ready-for-agent` label. An approval covers the words the ticket has at that moment.",
+				);
 			case "request-approval":
 				if (record.head !== operation.head) return;
 				return tracker.commentOnce(
@@ -200,17 +235,16 @@ export function ticketCoordinator(options: {
 	}
 
 	/** Does what is still to do, in order, and then takes it off the list. */
-	async function carryOut(ticket: number): Promise<{ scheduled: boolean }> {
-		let scheduled = false;
+	async function carryOut(ticket: number) {
 		for (;;) {
 			const { document } = await load(await store.snapshot(), ticket);
-			if (!document?.pending.length) return { scheduled };
+			if (!document?.pending.length) return;
 			const { pending, record } = document;
-			for (const step of pending) {
-				await perform(record, step);
-				scheduled ||= step.operation.type === "schedule";
-			}
+			for (const step of pending) await perform(record, step);
 			const done = new Set(pending.map((step) => step.id));
+			const started = pending.findLast(
+				({ operation }) => operation.type === "schedule",
+			);
 			await update(ticket, (state) => {
 				const current = known(state, ticket);
 				const left = current.pending.filter((step) => !done.has(step.id));
@@ -218,12 +252,20 @@ export function ticketCoordinator(options: {
 					result: undefined,
 					message: `Finish steps for #${ticket}`,
 					...(left.length < current.pending.length && {
-						document: { ...current, pending: left },
+						document: {
+							...current,
+							pending: left,
+							...(started && { scheduled: startedNow(started.operation) }),
+						},
 					}),
 				};
 			});
 		}
 	}
+	const startedNow = (operation: Pending["operation"]) => ({
+		operation,
+		at: now().toISOString(),
+	});
 
 	/** Starts to look after a ticket. Doing so again changes nothing. */
 	async function open(ticket: number) {
@@ -260,10 +302,7 @@ export function ticketCoordinator(options: {
 	}
 
 	async function record(ticket: number, event: PlainEvent) {
-		const result = await update(ticket, (state) => ({
-			message: `Record ${event.type} for #${ticket}`,
-			...advance(known(state, ticket), event),
-		}));
+		const result = await update(ticket, (state) => apply(state, ticket, event));
 		await carryOut(ticket);
 		return result;
 	}
@@ -282,44 +321,60 @@ export function ticketCoordinator(options: {
 		const { ticket, contentDigest, decision } = input;
 		const content = await tracker.read(ticket);
 		if (content.contentDigest !== contentDigest) return { kind: "changed" };
-		const isReady =
-			decision.kind === "decided" &&
-			decision.event.type === "triaged" &&
-			decision.event.outcome === "ready";
-		const authorization = isReady
-			? await tracker.authorization(ticket)
-			: undefined;
-		if (decision.kind === "unauthorized" || (isReady && !authorization)) {
-			await update(ticket, (state) => ({
-				result: undefined,
-				message: `Await authorization of #${ticket}`,
-				document: {
-					...known(state, ticket),
-					awaitingAuthorization: contentDigest,
-				},
-			}));
-			return { kind: "unauthorized" };
-		}
-		const event = {
-			...decision.event,
-			id: input.id,
-			// GitHub says who authorized it, whatever the assessment assumed.
-			...(authorization && { authorizedBy: authorization.authorizedBy }),
-		} as TicketEvent;
-		const result = await update(ticket, (state) => {
-			const { awaitingAuthorization: _, ...current } = known(state, ticket);
-			const next = advance(current, event);
-			return {
-				result: next.result,
-				message: `Triage #${ticket}`,
-				...(next.result.kind === "applied" && {
-					document: {
-						...next.document,
-						...(isReady && { authorizedContent: contentDigest }),
-					},
-				}),
-			};
-		});
+		const authorization = await tracker.authorization(ticket);
+		const result = await update<Transition | { kind: "unauthorized" }>(
+			ticket,
+			(state) => {
+				const {
+					awaitingAuthorization: _,
+					scheduled: __,
+					...current
+				} = known(state, ticket);
+				const authorized = latestAuthorization(
+					current,
+					authorization,
+					contentDigest,
+				);
+				const document = { ...current, ...(authorized && { authorized }) };
+				const isReady =
+					decision.kind === "unauthorized" ||
+					(decision.event.type === "triaged" &&
+						decision.event.outcome === "ready");
+				const isCovered =
+					authorization !== undefined && authorized?.content === contentDigest;
+				const message = `Triage #${ticket}`;
+				if (isReady && !isCovered) {
+					const id = `authorize-${authorized?.grant ?? "first"}`;
+					const operation = { type: "request-authorization" } as const;
+					return {
+						message,
+						result: { kind: "unauthorized" },
+						document: {
+							...document,
+							awaitingAuthorization: contentDigest,
+							pending: [
+								...document.pending.filter((step) => step.id !== id),
+								{ id, operation },
+							],
+						},
+					};
+				}
+				const event = {
+					...(decision.kind === "unauthorized"
+						? { type: "triaged", outcome: "ready" }
+						: decision.event),
+					id: input.id,
+					// GitHub says who authorized it, whatever the assessment assumed.
+					...(isReady && { authorizedBy: authorization?.authorizedBy }),
+				} as TicketEvent;
+				const next = advance(document, event);
+				return {
+					message,
+					result: next.result,
+					...(next.result.kind === "applied" && { document: next.document }),
+				};
+			},
+		);
 		await carryOut(ticket);
 		return result;
 	}
@@ -342,44 +397,31 @@ export function ticketCoordinator(options: {
 		const result = await update<Claim>(ticket, (state) => {
 			const current = known(state, ticket);
 			const message = `Claim #${ticket}`;
-			const refuse = (
-				reason: "not-available" | "not-permitted" | "blocked" | "escalated",
-				event?: TicketEvent,
-			) => ({
+			const refuse = (reason: Refusal, event?: TicketEvent) => ({
 				message,
 				result: { claimed: false, reason } as const,
 				...(event && { document: advance(current, event).document }),
 			});
 			const escalate = (reason: string) =>
 				refuse("escalated", {
-					id: `claim:${runId}`,
+					id: `claim-refused:${runId}`,
 					type: "escalated",
 					reason,
 				});
+			const grant = (limits: RunLimits, record: TicketRecord) => ({
+				message,
+				result: { claimed: true, limits, record, title, body, author } as const,
+			});
 
 			const mine = state.ledger.runs.find((run) => run.runId === runId);
-			if (mine) {
-				const holds = !mine.settled && current.record.runId === runId;
-				if (!holds) return refuse("not-available");
-				const { limits } = mine;
-				return {
-					message,
-					result: {
-						claimed: true,
-						limits,
-						record: current.record,
-						title,
-						body,
-						author,
-					},
-				};
-			}
+			if (mine && (mine.settled || current.record.runId !== runId))
+				return refuse("not-available");
 			const next = advance(current, {
 				id: `claim:${runId}`,
 				type: "claimed",
 				runId,
 			});
-			if (next.result.kind !== "applied")
+			if (!mine && next.result.kind !== "applied")
 				return refuse(
 					next.result.kind === "rejected" &&
 						next.result.reason === "not-permitted"
@@ -390,11 +432,12 @@ export function ticketCoordinator(options: {
 				return escalate(
 					"Nobody with write access authorizes this work any more",
 				);
-			if (content.contentDigest !== current.authorizedContent)
+			if (content.contentDigest !== current.authorized?.content)
 				return escalate("The ticket changed after it was authorized");
+			if (mine) return grant(mine.limits, current.record);
 			if (blockers.length)
 				return refuse("blocked", {
-					id: `claim:${runId}`,
+					id: `claim-refused:${runId}`,
 					type: "blocked",
 					by: blockers,
 				});
@@ -410,23 +453,18 @@ export function ticketCoordinator(options: {
 				const spent = reasons.filter((reason) => usedUp.includes(reason));
 				if (spent.length && !waitForActiveRuns)
 					return escalate(`This ticket has used up: ${spent.join(", ")}`);
+				const { scheduled, ...waiting } = current;
 				return {
 					message,
 					result: { claimed: false, reason: "budget", limits: reasons },
+					// This start came to nothing, so recovery may try again soon.
+					...(scheduled && { document: waiting }),
 				};
 			}
 			return {
-				message,
+				...grant(admission.limits, next.document.record),
 				document: next.document,
 				ledger: admission.ledger,
-				result: {
-					claimed: true,
-					limits: admission.limits,
-					record: next.document.record,
-					title,
-					body,
-					author,
-				},
 			};
 		});
 		await carryOut(ticket);
@@ -454,6 +492,7 @@ export function ticketCoordinator(options: {
 			return {
 				message,
 				result: { kind: "stale", reason: "other-run" } as Transition,
+				document: withPullRequest(current, result),
 			};
 		const ledger = settleRun(state.ledger, {
 			...run,
@@ -465,8 +504,21 @@ export function ticketCoordinator(options: {
 			result.type === "failed"
 				? { ...result, id, runId, attemptsLeft }
 				: { ...result, id, runId };
-		// What the run used is charged even when its result comes too late.
-		return { message, ledger, ...advance(current, clean(event)) };
+		const next = advance(current, clean(event));
+		if (next.result.kind === "applied") return { message, ledger, ...next };
+		// What the run used is charged even when its result does not count. If it
+		// still holds the ticket, it has to let go, because it is over.
+		const released = advance(current, {
+			id: `${id}:refused`,
+			type: "released",
+			runId,
+		});
+		return {
+			message,
+			ledger,
+			result: next.result,
+			document: withPullRequest(released.document, result),
+		};
 	}
 
 	async function finish(input: {
@@ -566,9 +618,10 @@ export function ticketCoordinator(options: {
 	}
 
 	/** Compares a ticket with GitHub and names what the factory was not told. */
-	async function missedEvent(
-		current: TicketRecord,
-	): Promise<PlainEvent | undefined> {
+	async function missedEvent({
+		record: current,
+		authorized,
+	}: TicketDocument): Promise<PlainEvent | undefined> {
 		const { ticket, state, pullRequest } = current;
 		// The same finding gets the same name, whoever makes it.
 		const id = `recovered:${current.handled.length}`;
@@ -597,7 +650,7 @@ export function ticketCoordinator(options: {
 						reason: "The ticket was closed before its work was finished",
 					};
 		if (state === "blocked")
-			return (await tracker.openBlockers(ticket)).length
+			return (await tracker.openBlockers(ticket, current.blockedBy)).length
 				? undefined
 				: { id, type: "unblocked" };
 		if (state === "needs-info" && (await tracker.hasReply(ticket, "ask")))
@@ -608,7 +661,9 @@ export function ticketCoordinator(options: {
 		) {
 			// Someone put the ticket back in the queue.
 			const authorization = await tracker.authorization(ticket);
-			if (!authorization) return undefined;
+			// The label may also be an old one that somebody restored.
+			if (!authorization || authorization.grant === authorized?.grant)
+				return undefined;
 			return state === "needs-info"
 				? { id, type: "clarified" }
 				: { id, type: "returned", returnedBy: authorization.authorizedBy };
@@ -618,38 +673,52 @@ export function ticketCoordinator(options: {
 
 	async function recoverTicket(ticket: number) {
 		await releaseExpired(ticket);
-		let { scheduled } = await carryOut(ticket);
+		await carryOut(ticket);
 		// One finding can hide another, such as a push before a merge.
 		for (let round = 0; round < 5; round++) {
 			const { document } = await load(await store.snapshot(), ticket);
 			if (!document || document.record.state === "completed") return;
-			const event = await missedEvent(document.record);
+			const event = await missedEvent(document);
 			if (!event) break;
-			await update(ticket, (state) => ({
-				message: `Recover ${event.type} for #${ticket}`,
-				...advance(known(state, ticket), event),
-			}));
-			const next = await carryOut(ticket);
-			scheduled ||= next.scheduled;
+			await update(ticket, (state) =>
+				// The finding is about the ticket as it was when GitHub was asked.
+				JSON.stringify(state.document?.record) ===
+				JSON.stringify(document.record)
+					? { ...apply(state, ticket, event), result: undefined }
+					: { message: "", result: undefined },
+			);
+			await carryOut(ticket);
 		}
 
 		const state = await load(await store.snapshot(), ticket);
 		const { document } = state;
 		if (!document) return;
-		const { record: current, awaitingAuthorization } = document;
-		const content = await tracker.read(ticket);
-		if (content.states.length !== 1 || content.states[0] !== current.state)
-			await tracker.setState(ticket, current.state);
+		const { record: current, awaitingAuthorization, scheduled } = document;
+		const { states, contentDigest } = await tracker.read(ticket);
+		if (states.length !== 1 || states[0] !== current.state)
+			await showState(ticket);
 		const work = nextWork(config, current);
-		if (!work || scheduled || activeRuns(state, ticket).length) return;
-		// Assessing the same words again would only cost money.
-		if (
-			work.task === "triage" &&
-			awaitingAuthorization === content.contentDigest &&
-			!(await tracker.authorization(ticket))
-		)
-			return;
+		if (!work || activeRuns(state, ticket).length) return;
+		const isUnderway =
+			JSON.stringify(scheduled?.operation) === JSON.stringify(work) &&
+			now().getTime() - new Date(scheduled?.at ?? 0).getTime() < patience;
+		if (isUnderway) return;
+		if (work.task === "triage" && awaitingAuthorization === contentDigest) {
+			// Assessing the same words again would only cost money.
+			const authorization = await tracker.authorization(ticket);
+			const latest = latestAuthorization(
+				document,
+				authorization,
+				contentDigest,
+			);
+			if (!authorization || latest?.content !== contentDigest) return;
+		}
 		await options.schedule(ticket, work);
+		await update(ticket, (state) => ({
+			result: undefined,
+			message: `Start ${work.task} of #${ticket} again`,
+			document: { ...known(state, ticket), scheduled: startedNow(work) },
+		}));
 	}
 
 	/**
@@ -683,6 +752,36 @@ const isFinished = (state: State, ticket: number) =>
 	state.document?.record.state === "completed" &&
 	!state.document.pending.length &&
 	!activeRuns(state, ticket).length;
+
+/**
+ * An authorization covers the words the ticket had when it was first seen. It
+ * does not extend to later edits, which can come from anyone.
+ */
+function latestAuthorization(
+	{ authorized }: TicketDocument,
+	authorization: Authorization | undefined,
+	content: string,
+) {
+	return authorization && authorization.grant !== authorized?.grant
+		? { grant: authorization.grant, content }
+		: authorized;
+}
+
+/**
+ * Remembers what a run published even if its result came too late, so that work
+ * goes on from that pull request instead of opening a second one.
+ */
+function withPullRequest(document: TicketDocument, result: RunResult) {
+	const { record } = document;
+	if (
+		result.type !== "published" ||
+		record.pullRequest !== undefined ||
+		record.mergeCommit !== undefined
+	)
+		return document;
+	const { pullRequest, head } = result;
+	return { ...document, record: { ...record, pullRequest, head } };
+}
 
 /** Leaves out fields without a value, which strict schemas do not expect. */
 function clean<T extends object>(value: T): T {

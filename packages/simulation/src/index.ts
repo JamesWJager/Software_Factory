@@ -23,6 +23,7 @@ import { authorize } from "../../policy/src/index.js";
 import type { resolveProjectTeam } from "../../registry/src/index.js";
 import {
 	coverReview,
+	prerequisiteName,
 	type Routing,
 	routeTicket,
 	triageTicket,
@@ -256,7 +257,9 @@ export async function simulate(
 		const sent = send(event);
 		if (event.type === "triaged" && event.outcome === "blocked")
 			humanActions.push(
-				...event.by.map((prerequisite) => `Complete #${prerequisite}`),
+				...event.by.map(
+					(prerequisite) => `Complete ${prerequisiteName(prerequisite)}`,
+				),
 			);
 		return reason ? { kind: "stop", because: reason } : sent;
 	}

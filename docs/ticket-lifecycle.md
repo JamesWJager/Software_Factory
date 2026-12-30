@@ -1,6 +1,6 @@
 # From request to verified change
 
-This document describes the agreed design. The runtime decides how events move a ticket between states. The coordinator saves and carries out those decisions, but no workflow uses it yet.
+This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions, but no workflow uses it yet.
 
 ## Planning and eligibility
 
@@ -55,18 +55,18 @@ A run that fails or stops returns the ticket to `ready-for-agent`, or to `needs-
 
 The factory keeps [its own records](adr/0009-state-on-a-git-reference.md) of tickets and budgets on a Git reference. Labels show the state to people. The records decide.
 
-A run must claim a ticket before it implements anything. The claim checks that the authorization still stands, that the words are the ones that were authorized, that no prerequisite is open, and that the budget allows the run. If the words changed or the authorization is gone, a human has to look. The claim and the budget entry are saved together, and only one of several simultaneous claims succeeds.
+A run must claim a ticket before it implements anything. The claim checks that the authorization still stands, that the words are the ones that were authorized, that no prerequisite is open, and that the budget allows the run. If the words changed or the authorization is gone, a human has to look. An authorization covers the words the ticket had when the factory first saw it, so a later edit needs the label added again. The claim and the budget entry are saved together, and only one of several simultaneous claims succeeds.
 
 Every decision is saved before its effects, together with the steps still to do. The recovery pass finishes steps that were interrupted. It also:
 
 - ends runs that passed their time limit, or six hours when none is set, plus 15 minutes. A stopped run uses up no attempt, but is charged everything it was given
 - adopts a pull request whose run stopped before reporting it
 - notices pushes, merges, closed tickets and pull requests, completed prerequisites, answers and new tickets that no event reported
-- restores the state label and starts work that nothing is doing
+- restores the state label, and starts work again when nothing came of it within an hour
 
-A run that lost its claim cannot change the ticket any more. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
+A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
 
-To hand a ticket back after a human took over, add `ready-for-agent` again.
+Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent.
 
 ## Scope and scheduling
 

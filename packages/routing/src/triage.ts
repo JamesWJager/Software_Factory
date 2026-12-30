@@ -1,5 +1,9 @@
-import type { TicketEvent } from "../../lifecycle/src/index.js";
+import type { Prerequisite, TicketEvent } from "../../lifecycle/src/index.js";
 import type { Routing } from "./index.js";
+
+/** A bare number is a ticket here. Others already carry their repository. */
+export const prerequisiteName = (prerequisite: Prerequisite) =>
+	typeof prerequisite === "number" ? `#${prerequisite}` : prerequisite;
 
 type WithoutId<E> = E extends TicketEvent ? Omit<E, "id"> : never;
 export type TriageDecision =
@@ -14,7 +18,7 @@ export type TriageDecision =
  */
 export function triageTicket(
 	ticket: {
-		blockedBy?: number[] | undefined;
+		blockedBy?: Prerequisite[] | undefined;
 		authorizedBy?: string | undefined;
 	},
 	routing: Routing,
@@ -24,7 +28,7 @@ export function triageTicket(
 		return {
 			kind: "decided",
 			event: { type: "triaged", outcome: "blocked", by: blockedBy },
-			reason: `Waiting for ${blockedBy.map((n) => `#${n}`).join(", ")}`,
+			reason: `Waiting for ${blockedBy.map(prerequisiteName).join(", ")}`,
 		};
 	switch (routing.kind) {
 		case "unclear":

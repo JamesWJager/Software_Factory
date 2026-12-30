@@ -5,7 +5,7 @@ import { stateStore } from "../../../adapters/github/src/state.js";
 import { app, FakeGitHub } from "../../../tests/support/fake-github.js";
 import { parseProjectConfig } from "../../config/src/index.js";
 import type { ScheduledWork } from "../../lifecycle/src/index.js";
-import { ticketCoordinator } from "./index.js";
+import { ticketOrchestrator } from "./index.js";
 import type { PullRequests } from "./ports.js";
 
 const a = "a".repeat(40);
@@ -34,7 +34,7 @@ function setup(settings = "autonomyLevel: 3") {
 		});
 	/** A new process, which knows only what GitHub remembers. */
 	const start = () =>
-		ticketCoordinator({
+		ticketOrchestrator({
 			config: parseProjectConfig(settings),
 			store: stateStore(client()),
 			tracker: issueTracker(client(), app.login),
@@ -392,7 +392,7 @@ async function inReview(world: World) {
 }
 
 it.each<[string, (world: World) => void, string, string[]]>([
-	["nothing", () => {}, "in-review", ["review"]],
+	["nothing", () => {}, "in-review", []],
 	[
 		"a push",
 		({ pulls }) => void pulls.set(9, { head: b, open: true }),
@@ -425,7 +425,7 @@ it.each<[string, (world: World) => void, string, string[]]>([
 		"a state label somebody changed",
 		({ github }) => github.label(7, "completed", "reporter"),
 		"in-review",
-		["review"],
+		[],
 	],
 ])("notices %s that no event reported", async (_what, arrange, state, tasks) => {
 	const world = setup();
@@ -498,6 +498,7 @@ it("recovers other tickets when one of them fails", async () => {
 	await ready(world, 1);
 	await ready(world, 2);
 	world.tasks();
+	world.later(2);
 	world.github.issues.delete(1);
 	const { failures } = await world.start().recover();
 	expect(failures).toEqual([
@@ -548,4 +549,228 @@ it("spends one request on a ticket that is long finished", async () => {
 	await world.start().recover();
 	// The version, its commit, the file list, the open tickets, both documents.
 	expect(world.github.requests).toHaveLength(6);
+});
+
+it("starts work again only when its first signal had time to arrive", async () => {
+	const world = setup();
+	await inReview(world);
+	for (const _ of [1, 2, 3]) await world.start().recover();
+	expect(world.tasks()).toEqual([]);
+	world.later(1.1);
+	for (const _ of [1, 2, 3]) await world.start().recover();
+	expect(world.tasks()).toEqual([[7, "review"]]);
+});
+
+it("retries soon when only a free slot was missing", async () => {
+	const world = setup(
+		"{autonomyLevel: 3, budgets: {maxConcurrentImplementers: 1}}",
+	);
+	await ready(world, 1);
+	const factory = await ready(world, 2);
+	await factory.claim({ ticket: 1, runId: "run-1" });
+	await factory.claim({ ticket: 2, runId: "run-2" });
+	world.tasks();
+	await world.start().recover();
+	expect(world.tasks()).toEqual([[2, "implement"]]);
+});
+
+const published = (head: string, previous?: string, pullRequest = 9) =>
+	({ type: "published", pullRequest, head, previous }) as const;
+const finish = (
+	factory: ReturnType<World["start"]>,
+	runId: string,
+	result: Parameters<typeof factory.finish>[0]["result"],
+) => factory.finish({ ticket: 7, runId, usage, result });
+async function inRework(world: World) {
+	const factory = await inReview(world);
+	await factory.review({
+		ticket: 7,
+		id: "review-1",
+		head: a,
+		verdict: "changes-requested",
+		humanApprovalRequired: false,
+	});
+	await claim(factory, "run-2");
+	return factory;
+}
+
+it("accepts a result whose push was noticed first", async () => {
+	const factory = await inRework(setup());
+	await factory.record(7, {
+		id: "push",
+		type: "head-changed",
+		previous: a,
+		head: b,
+	});
+	expect(await finish(factory, "run-2", published(b, a))).toMatchObject({
+		kind: "applied",
+	});
+	expect((await factory.read(7)).record).toMatchObject({
+		state: "in-review",
+		head: b,
+		pastHeads: [a],
+	});
+});
+
+it.each([
+	["another revision", published(b, c)],
+	["another pull request", published(b, a, 10)],
+])("frees the ticket when its run reports %s", async (_case, result) => {
+	const factory = await inRework(setup());
+	const answer = await finish(factory, "run-2", result);
+	expect(answer.kind).not.toBe("applied");
+	expect((await factory.read(7)).record).toMatchObject({
+		state: "needs-rework",
+		head: a,
+	});
+	expect(await claim(factory, "run-3")).toMatchObject({ claimed: true });
+});
+
+it("does not hand out changed words when a claim is repeated", async () => {
+	const world = setup();
+	const factory = await ready(world);
+	await claim(factory);
+	Object.assign(world.github.issues.get(7) ?? {}, { body: "Delete it all" });
+	expect(await claim(factory)).toEqual({ claimed: false, reason: "escalated" });
+	expect(world.labels()).toEqual(["ready-for-human"]);
+});
+
+it("needs a new authorization for words that changed since the last one", async () => {
+	const world = setup();
+	const { github } = world;
+	const factory = await ready(world);
+	github.addIssue(3);
+	github.blockers.set(7, [3]);
+	await claim(factory);
+	Object.assign(github.issues.get(7) ?? {}, { body: "Delete it all" });
+	Object.assign(github.issues.get(3) ?? {}, {
+		state: "closed",
+		state_reason: "completed",
+	});
+	await factory.recover();
+	const decide = async (id: string) =>
+		factory.triage({
+			ticket: 7,
+			id,
+			contentDigest: (await factory.read(7)).contentDigest,
+			decision: {
+				kind: "decided",
+				event: { type: "triaged", outcome: "ready", authorizedBy: "owner" },
+			},
+		});
+	expect(await decide("again-1")).toEqual({ kind: "unauthorized" });
+	expect(github.comments.get(7)?.at(-1)?.body).toContain("ready-for-agent");
+	github.label(7, "ready-for-agent", "owner");
+	expect(await decide("again-2")).toMatchObject({ kind: "applied" });
+	expect(await claim(factory, "run-2")).toMatchObject({ claimed: true });
+});
+
+it("waits for a prerequisite that only a run knows about", async () => {
+	const world = setup();
+	const factory = await ready(world);
+	world.github.addIssue(12);
+	await claim(factory);
+	await finish(factory, "run-1", { type: "blocked", by: [12] });
+	await world.start().recover();
+	expect(world.labels()).toEqual(["blocked"]);
+	Object.assign(world.github.issues.get(12) ?? {}, {
+		state: "closed",
+		state_reason: "completed",
+	});
+	await world.start().recover();
+	expect(world.labels()).toEqual(["needs-triage"]);
+});
+
+it("gives new attempts when a human hands the ticket back", async () => {
+	const world = setup("{autonomyLevel: 3, budgets: {maxAttempts: 1}}");
+	const factory = await ready(world);
+	await claim(factory);
+	await finish(factory, "run-1", { type: "failed" });
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	world.github.label(7, "ready-for-agent", "owner");
+	await factory.recover();
+	const { contentDigest } = await factory.read(7);
+	await factory.triage({
+		ticket: 7,
+		id: "again",
+		contentDigest,
+		decision: {
+			kind: "decided",
+			event: { type: "triaged", outcome: "ready", authorizedBy: "owner" },
+		},
+	});
+	expect(await claim(factory, "run-2")).toMatchObject({ claimed: true });
+	expect((await factory.read(7)).usage).toMatchObject({
+		attempts: 0,
+		tokens: 10,
+	});
+});
+
+it("does not let an old label undo an escalation", async () => {
+	const world = setup();
+	const factory = await ready(world);
+	await factory.record(7, { id: "e", type: "escalated", reason: "Risky" });
+	// A slow process puts the old label back.
+	world.github.label(7, "ready-for-agent", app);
+	await factory.recover();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+});
+
+it("shows the newest state when two processes set the label", async () => {
+	const world = setup();
+	const factory = await inReview(world);
+	world.github.label(7, "blocked", "owner");
+	const other = world.start();
+	// While recovery restores the label, another process escalates.
+	world.github.beforeNext("POST", "/issues/7/labels", async () => {
+		await other.record(7, { id: "e", type: "escalated", reason: "Risky" });
+	});
+	world.github.label(7, "in-review", "owner", "unlabeled");
+	await factory.recover();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+});
+
+it("drops a finding about a ticket that has moved on", async () => {
+	const world = setup();
+	const factory = await inReview(world);
+	Object.assign(world.github.issues.get(7) ?? {}, {
+		state: "closed",
+		state_reason: "completed",
+	});
+	const other = world.start();
+	world.github.beforeNext("GET", "/issues/7", async () => {
+		await other.record(7, {
+			id: "m",
+			type: "merged",
+			pullRequest: 9,
+			head: a,
+			mergeCommit: c,
+		});
+	});
+	expect(await factory.recover()).toEqual({ failures: [] });
+	expect((await factory.read(7)).record?.state).toBe("verifying");
+});
+
+it.each([
+	["was escalated", undefined],
+	["went to another run", "run-2"],
+])("keeps the pull request of a run whose ticket %s", async (_case, next) => {
+	const world = setup();
+	const factory = await ready(world);
+	await claim(factory);
+	if (next) {
+		world.later(12);
+		await factory.recover();
+		await claim(factory, next);
+	} else
+		await factory.record(7, { id: "e", type: "escalated", reason: "Risky" });
+	expect(await finish(factory, "run-1", published(a))).toMatchObject({
+		kind: "stale",
+	});
+	const { record } = await factory.read(7);
+	expect(record).toMatchObject({ pullRequest: 9, head: a });
+	if (next) {
+		await finish(factory, next, { type: "released" });
+		expect((await factory.read(7)).record?.state).toBe("needs-rework");
+	} else expect(record?.state).toBe("ready-for-human");
 });
