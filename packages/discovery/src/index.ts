@@ -221,7 +221,7 @@ export function discoverRepository(root: string) {
 					const tags = xmlTags(read(path));
 					if (
 						tags.some((tag) =>
-							/\bSdk=["']Microsoft\.NET\.Sdk\.Web["']|^<(?:PackageReference|FrameworkReference)\b[^>]*\b(?:Include|Update)=["']Microsoft\.AspNetCore(?:\.[^"']+)?["']/.test(
+							/\bSdk\s*=\s*["']Microsoft\.NET\.Sdk\.Web["']|^<(?:PackageReference|FrameworkReference)\b[^>]*\b(?:Include|Update)\s*=\s*["']Microsoft\.AspNetCore(?:\.[^"']+)?["']/.test(
 								tag,
 							),
 						)
@@ -229,7 +229,7 @@ export function discoverRepository(root: string) {
 						add(technologies, "aspnet", path);
 					if (
 						tags.some((tag) =>
-							/^<PackageReference\b[^>]*\b(?:Include|Update)=["']Microsoft\.NET\.Test\.Sdk["']/.test(
+							/^<PackageReference\b[^>]*\b(?:Include|Update)\s*=\s*["']Microsoft\.NET\.Test\.Sdk["']/.test(
 								tag,
 							),
 						) &&

@@ -258,3 +258,21 @@ it("reports an unterminated XML comment as unreadable without quadratic scanning
 		reason: "Unreadable manifest",
 	});
 }, 1000);
+
+it("recognizes valid spacing around .NET XML attributes", () => {
+	const result = discoverRepository(
+		fixture({
+			"Test.csproj":
+				'<Project Sdk = "Microsoft.NET.Sdk.Web"><ItemGroup><PackageReference Include = "Microsoft.NET.Test.Sdk" /></ItemGroup></Project>',
+		}),
+	);
+	expect(result.technologies.map((item) => item.name)).toEqual([
+		"aspnet",
+		"dotnet",
+	]);
+	expect(result.testCommands).toContainEqual({
+		directory: ".",
+		command: "dotnet test Test.csproj",
+		evidence: "Test.csproj",
+	});
+});
