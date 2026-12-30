@@ -35,3 +35,23 @@ The service holding source control, branches, pull requests, and reviews.
 
 **Observability Platform**:
 A service that exposes the logs, traces, and results of **Runs** to operators.
+
+## Agents and permissions
+
+**Agent**:
+A reusable specialist defined by its responsibilities, expertise, and the **Tasks** it can perform.
+
+**Skill**:
+A reusable set of instructions an **Agent** can apply to a **Task**.
+
+**Identity**:
+The account or application credited with an operation on the **Git Host**. Several **Agents** may share one **Identity**.
+
+**Execution Provider**:
+The software that runs an **Agent** using a chosen model.
+
+**Autonomy Level**:
+The set of **Tasks** a project allows the **Software Factory** to perform without human intervention.
+
+**Protected Change**:
+A change that requires human approval under project policy at every **Autonomy Level**.
