@@ -1,11 +1,18 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import {
 	loadProjectConfig,
 	projectConfigJsonSchema,
 } from "../../../packages/config/src/index.js";
 import { discoverRepository } from "../../../packages/discovery/src/index.js";
+import {
+	configPath,
+	planInstallation,
+	renderPlan,
+} from "../../../packages/installation/src/index.js";
 import {
 	approvalCategories,
 	effectivePermissions,
@@ -15,7 +22,6 @@ import {
 	resolveProjectTeam,
 } from "../../../packages/registry/src/index.js";
 
-const configPath = ".factory/config.yml";
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
 /** The factory revision this CLI was built from, wherever it is run. */
@@ -27,6 +33,14 @@ function factoryRoot() {
 		directory = parent;
 	}
 	return directory;
+}
+
+/** Known only for a Git checkout until releases carry their own revision. */
+function factoryRevision() {
+	return execFileSync("git", ["rev-parse", "HEAD"], {
+		cwd: factoryRoot(),
+		encoding: "utf8",
+	}).trim();
 }
 
 const commands: Record<
@@ -92,6 +106,27 @@ const commands: Record<
 					loadProjectConfig(join(project, configPath)),
 				),
 			),
+	},
+	plan: {
+		usage: "plan [project] [--config <file>] [--json]",
+		run: (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				options: { config: { type: "string" }, json: { type: "boolean" } },
+			});
+			const plan = planInstallation({
+				factoryRoot: factoryRoot(),
+				factoryRevision: factoryRevision(),
+				projectRoot: positionals[0] ?? process.cwd(),
+				...(values.config !== undefined && {
+					choices: loadProjectConfig(values.config),
+				}),
+			});
+			if (values.json) print(plan);
+			else console.log(renderPlan(plan));
+			if (plan.conflicts.length) process.exitCode = 2;
+		},
 	},
 	discover: {
 		usage: "discover [path]",

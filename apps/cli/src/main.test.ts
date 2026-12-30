@@ -3,6 +3,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -159,4 +160,29 @@ it("prints the team a project resolves to from outside the factory", () => {
 	expect(refused.status).toBe(1);
 	expect(refused.stdout).toBe("");
 	expect(refused.stderr).toContain("Cannot disable required agent: security");
+});
+
+it("previews an installation without writing to the project", () => {
+	const project = join(workspace, "plan-project");
+	mkdirSync(project);
+	const choices = join(workspace, "choices.yml");
+	writeFileSync(choices, "autonomyLevel: 2");
+	const run = (...args: string[]) =>
+		spawnSync(process.execPath, [cli, "plan", project, ...args], {
+			encoding: "utf8",
+		});
+	const preview = run("--config", choices);
+	expect(preview.status).toBe(0);
+	expect(preview.stdout).toContain("create    .factory/config.yml (project)");
+	const json = run("--config", choices, "--json");
+	expect(preview.stdout).toContain(JSON.parse(json.stdout).digest);
+	expect(readdirSync(project)).toEqual([]);
+	mkdirSync(join(project, ".factory"));
+	writeFileSync(join(project, ".factory/factory.lock"), "theirs");
+	const conflicted = run("--json");
+	expect(conflicted.status).toBe(2);
+	expect(JSON.parse(conflicted.stdout).conflicts).toEqual([
+		".factory/factory.lock",
+	]);
+	expect(run("--unknown").status).toBe(1);
 });

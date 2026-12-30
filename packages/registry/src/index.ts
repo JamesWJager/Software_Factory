@@ -285,6 +285,8 @@ function resolveAgents(
 		if (!memberSkills.length) throw Error(`Agent has no skills: ${member.id}`);
 		return {
 			...member,
+			/** Agents whose guidance applies, ancestors first and itself last. */
+			lineage: lineage.map((a) => a.id),
 			capabilities: [...new Set(lineage.flatMap((a) => a.capabilities))],
 			skills: memberSkills,
 		};
@@ -387,8 +389,23 @@ export function resolveProjectTeam(
 		for (const capability of member.capabilities)
 			if (member.source === "project" && reserved.includes(capability))
 				throw Error(`Reserved capability for ${member.id}: ${capability}`);
+	const shipped = (path: string) =>
+		createHash("sha256")
+			.update(readFileSync(join(factoryRoot, path)))
+			.digest("hex");
+	// Includes disabled agents that others still inherit from.
+	const guidance = new Set(agents.flatMap((member) => member.lineage));
 	return {
 		team: team.id,
+		teamDigest: shipped(`teams/${team.id}/team.yml`),
+		bundlesDigest: shipped("skills/bundles.yml"),
+		pinnedAgents: [...factory.definitions.values()]
+			.filter((a) => guidance.has(a.id))
+			.map((a) => ({
+				id: a.id,
+				version: a.version,
+				digest: shipped(`agents/${a.id}/AGENT.md`),
+			})),
 		required: team.required,
 		agents,
 		localAgents,
