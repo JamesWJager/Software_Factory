@@ -187,6 +187,7 @@
       "additionalProperties": false
     },
     "identities": {
+      "default": {},
       "type": "object",
       "properties": {
         "engineering": {

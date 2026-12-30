@@ -29,6 +29,7 @@ it("loads minimal YAML with conservative documented defaults", () => {
 		execution: { provider: "claude-code" },
 		budgets: { maxAttempts: 3 },
 		complexity: defaultComplexity,
+		identities: {},
 		credentials: {},
 	});
 });
@@ -103,6 +104,20 @@ it.each([
 	expect(() => parseProjectConfig(source)).toThrow(
 		/Invalid project configuration/,
 	);
+});
+
+it("keeps App keys apart from the credential agents run with", () => {
+	for (const app of ["engineering: {appId: 1", "review: {appId: 1"])
+		expect(() =>
+			parseProjectConfig(
+				`{credentials: {providerSecret: KEY}, identities: {${app}, privateKeySecret: KEY}}}`,
+			),
+		).toThrow("Invalid project configuration at credentials.providerSecret");
+	expect(() =>
+		parseProjectConfig(
+			"{credentials: {providerSecret: FACTORY_REVIEW_KEY}, identities: {review: {appId: 1}}}",
+		),
+	).toThrow("credentials.providerSecret");
 });
 
 it("does not echo submitted secret values or unknown keys in errors", () => {

@@ -103,6 +103,7 @@ it.each([
 	["alembic/versions/1.py", "database-migration"],
 	["prisma/schema.prisma", "database-migration"],
 	["db/migrations/001_users.sql", "database-migration"],
+	["adapters/github/src/http.ts", "factory-definition"],
 	["packages/config/src/index.ts", "factory-definition"],
 	["packages/registry/src/index.ts", "factory-definition"],
 	["schemas/project-config.schema.json", "factory-definition"],

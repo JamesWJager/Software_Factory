@@ -20,6 +20,10 @@ it("never shows a secret unless it is revealed on purpose", () => {
 const token = (prefix: string) => `${prefix}${"a1B2".repeat(9)}`;
 it.each([
 	["an installation token", token("ghs_")],
+	[
+		"a long installation token",
+		`ghs_123456_${token("eyJ")}.${token("eyJ")}.a1B2-_x`,
+	],
 	["a personal token", token("ghp_")],
 	["a fine-grained token", `github_pat_${"a1B2_".repeat(12)}`],
 	["a provider key", `sk-ant-api03-${"a1B2-".repeat(8)}`],
@@ -65,6 +69,15 @@ it("removes known secrets, also when they are encoded", () => {
 it("removes each line of a known secret that spans lines", () => {
 	const key = new Secret("first-line-of-key\nsecond-line-of-key");
 	expect(redact("saw second-line-of-key", [key])).toBe("saw [redacted]");
+});
+
+it("still recognizes other keys when it knows one", () => {
+	const pem = (body: string) =>
+		`-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----`;
+	const text = redact(`found ${pem("other-key-material")}`, [
+		new Secret(pem("our-key-material")),
+	]);
+	expect(text).toBe("found [redacted]");
 });
 
 it("leaves ordinary text alone", () => {

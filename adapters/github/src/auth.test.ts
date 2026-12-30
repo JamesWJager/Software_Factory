@@ -12,7 +12,7 @@ const { privateKey, publicKey } = generateKeyPairSync("rsa", {
 	publicKeyEncoding: { type: "spki", format: "pem" },
 });
 const now = new Date("2027-03-10T12:00:00Z");
-const token = `ghs_${"a1B2".repeat(9)}`;
+const token = `ghs_11_eyJ${"a1B2".repeat(9)}.eyJ${"a1B2".repeat(9)}.a1B2`;
 const config = parseProjectConfig(
 	"identities: {engineering: {appId: 11}, review: {appId: 22}}",
 );
@@ -193,7 +193,17 @@ it("reports what the App lacks when GitHub grants less than was asked", async ()
 		grant: { permissions: { metadata: "read", contents: "write" } },
 	});
 	await expect(connect(transport)).rejects.toThrow(
-		"The engineering App needs pull_requests: write",
+		"The engineering App must be installed with contents: write, pull_requests: write",
+	);
+});
+
+it("explains which permissions the App needs when GitHub refuses them", async () => {
+	const transport: Transport = async (request) =>
+		request.method === "POST"
+			? { status: 422, headers: {}, body: { message: "Unprocessable" } }
+			: github().transport(request);
+	await expect(connect(transport)).rejects.toThrow(
+		"The engineering App must be installed with contents: write, pull_requests: write",
 	);
 });
 

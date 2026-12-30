@@ -129,7 +129,7 @@ it("clears an optional choice when told none", () => {
 			"max-cost-per-ticket": "none",
 			"review-app-id": "none",
 		}),
-	).toEqual(parseProjectConfig("identities: {}"));
+	).toEqual(parseProjectConfig("{}"));
 });
 
 it("asks again after an answer it cannot accept, without repeating it", async () => {

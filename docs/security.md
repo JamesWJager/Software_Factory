@@ -46,7 +46,7 @@ Agents may propose changes to factory configuration, definitions, skills, workfl
 
 Start with GitHub Actions secrets and environments behind an interchangeable credential interface. Store references in configuration and values outside the repository. Prefer short-lived credentials where supported. Agents never receive App private keys, GitHub write credentials, or production secrets.
 
-Trusted jobs ask GitHub for a token each time they need one. It covers one purpose on the project's own repository and expires within an hour. The factory compares what GitHub granted with what it requested, and refuses a token that reaches further. Secrets print as `[redacted]`, and text from outside is searched for common credential formats before it is stored or shown.
+The GitHub adapter can get a trusted job a token that covers one purpose on the project's own repository and expires within an hour. It compares what GitHub granted with what it requested and refuses a token that reaches further. No job uses it yet. Secrets held by the runtime print as `[redacted]`, and errors from GitHub are searched for common credential formats before they are shown.
 
 Owners choose permitted providers and models by task, complexity, and risk. Escalating after an unsuccessful attempt requires remaining budget and an approved destination for the project's data. An unavailable provider cannot authorize sending private code elsewhere.
 

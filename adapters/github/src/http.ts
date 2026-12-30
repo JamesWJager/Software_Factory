@@ -39,6 +39,8 @@ export class GitHubError extends Error {
 }
 
 export const fetchTransport: Transport = async (request) => {
+	// Without this, a path could complete the address of another host.
+	if (!/^\/(?!\/)/.test(request.path)) throw Error("Invalid GitHub path");
 	const response = await fetch(`https://api.github.com${request.path}`, {
 		method: request.method,
 		headers: {

@@ -50,7 +50,9 @@ given; it does not verify that the file comes from a trusted revision.
 
 The factory acts on GitHub as two Apps: `engineering` publishes changes and manages
 tickets, and `review` publishes reviews and checks. They must have different App IDs
-and keys, so that neither can approve what the other published. Keep each private key
+and keys, because GitHub does not let the App that publishes a pull request approve it.
+Neither key may be the provider credential, which agents receive. Giving individual
+specialists their own App is not supported yet. Keep each private key
 in a GitHub Actions secret named `FACTORY_ENGINEERING_KEY` or `FACTORY_REVIEW_KEY`, or
 set `privateKeySecret` to another name.
 

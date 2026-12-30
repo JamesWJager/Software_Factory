@@ -27,7 +27,8 @@ export class Secret {
 const patterns: RegExp[] = [
 	// A cut-off key has no end marker, so remove everything after its start.
 	/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-	/\bgh[a-z]_[A-Za-z0-9]{16,}/g,
+	// Installation tokens can hold several parts joined by dots.
+	/\bgh[a-z]_[\w.-]{16,}/g,
 	/\bgithub_pat_\w{16,}/g,
 	/\bsk-[A-Za-z0-9_-]{16,}/g,
 	/\bxox[a-z]-[A-Za-z0-9-]{10,}/g,
@@ -41,7 +42,10 @@ const patterns: RegExp[] = [
 /** Every form in which a known secret could appear in text. */
 function forms(secret: Secret) {
 	const value = secret.reveal();
-	const lines = value.split(/\r?\n/).filter((line) => line.length >= 8);
+	const lines = value.split(/\r?\n/).filter(
+		// Every key starts and ends alike, so those lines identify none.
+		(line) => line.length >= 8 && !line.startsWith("-----"),
+	);
 	return [value, ...(lines.length > 1 ? lines : [])].flatMap((text) => [
 		text,
 		encodeURIComponent(text),
@@ -60,12 +64,13 @@ export function redact(text: string, secrets: Secret[] = []): string {
 	const known = [...new Set(secrets.flatMap(forms))].sort(
 		(a, b) => b.length - a.length,
 	);
-	const withoutKnown = known.reduce(
-		(result, form) => result.split(form).join(redacted),
+	// Patterns go first: removing a known part could hide the rest from them.
+	const withoutPatterns = patterns.reduce(
+		(result, pattern) => result.replace(pattern, redacted),
 		text,
 	);
-	return patterns.reduce(
-		(result, pattern) => result.replace(pattern, redacted),
-		withoutKnown,
+	return known.reduce(
+		(result, form) => result.split(form).join(redacted),
+		withoutPatterns,
 	);
 }

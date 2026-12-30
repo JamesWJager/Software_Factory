@@ -5,12 +5,12 @@ import { Secret } from "../../../packages/secrets/src/index.js";
 import { GitHubError, type GitHubRequest, type Transport } from "./http.js";
 
 type Level = "read" | "write";
-type IdentityName = keyof NonNullable<ProjectConfig["identities"]>;
+type IdentityName = keyof ProjectConfig["identities"];
 
 /**
  * What each trusted step may do on GitHub, and as whom. Agents get none of this.
- * Implementation and review act as different Apps, so neither can approve what
- * the other published.
+ * Implementation and review act as different Apps, because GitHub does not let
+ * the author of a pull request approve it.
  */
 const purposes = {
 	"manage-tickets": {
@@ -38,7 +38,7 @@ export function loadIdentity(
 	name: IdentityName,
 	secrets: Record<string, string | undefined>,
 ) {
-	const identity = config.identities?.[name];
+	const identity = config.identities[name];
 	if (!identity) throw Error(`No ${name} App is configured`);
 	const value = secrets[identity.privateKeySecret];
 	if (!value?.trim())
@@ -145,6 +145,10 @@ export async function authenticate(input: {
 	if (installation.suspended_at)
 		throw Error(`The ${identity} App is suspended on ${repository}`);
 
+	const needed = Object.entries(permissions)
+		.map(([permission, level]) => `${permission}: ${level}`)
+		.join(", ");
+	const incomplete = `The ${identity} App must be installed with ${needed}`;
 	const grant = await call(
 		transport,
 		{
@@ -154,33 +158,32 @@ export async function authenticate(input: {
 			body: { repositories: [name], permissions },
 		},
 		grantSchema,
-	);
+	).catch((error) => {
+		if (error instanceof GitHubError && error.status === 422)
+			throw Error(incomplete);
+		throw error;
+	});
 	const requested = new Map<string, string>(Object.entries(permissions));
 	const lifetime = new Date(grant.expires_at).getTime() - input.now().getTime();
 	const granted = grant.repositories?.map((r) => r.full_name.toLowerCase());
-	const tooBroad =
+	const isBroader = ([permission, level]: [string, string]) => {
+		const wanted = requested.get(permission);
+		// GitHub always adds read access to metadata.
+		if (wanted === undefined)
+			return !(permission === "metadata" && level === "read");
+		return level !== "read" && level !== wanted;
+	};
+	if (
 		grant.repository_selection !== "selected" ||
 		granted?.length !== 1 ||
 		granted[0] !== repository.toLowerCase() ||
 		lifetime <= 0 ||
 		lifetime > hour + minute ||
-		// GitHub always adds read access to metadata.
-		Object.entries(grant.permissions).some(
-			([permission, level]) =>
-				level !== "read" && requested.get(permission) !== level,
-		) ||
-		Object.keys(grant.permissions).some(
-			(permission) => permission !== "metadata" && !requested.has(permission),
-		);
-	if (tooBroad) throw Error("GitHub granted different access than requested");
-	for (const [permission, level] of requested)
-		if (
-			grant.permissions[permission] !== level &&
-			grant.permissions[permission] !== "write"
-		)
-			throw Error(
-				`The ${identity} App needs ${permission}: ${level}. Change it in the App's settings.`,
-			);
+		Object.entries(grant.permissions).some(isBroader)
+	)
+		throw Error("GitHub granted different access than requested");
+	if ([...requested].some(([name, level]) => grant.permissions[name] !== level))
+		throw Error(incomplete);
 	return {
 		repository: `${owner}/${name}`,
 		identity,

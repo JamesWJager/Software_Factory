@@ -193,11 +193,11 @@ function planResources(
 	const existing = current?.labels.map((label) => label.name.toLowerCase());
 	const secrets: [string | undefined, string][] = [
 		[
-			config.identities?.engineering?.privateKeySecret,
+			config.identities.engineering?.privateKeySecret,
 			"Private key of the engineering App",
 		],
 		[
-			config.identities?.review?.privateKeySecret,
+			config.identities.review?.privateKeySecret,
 			"Private key of the review App",
 		],
 		[config.credentials.providerSecret, "Execution provider credential"],

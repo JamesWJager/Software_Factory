@@ -118,9 +118,10 @@ const deliveryPaths = /(^|\/)k8s\/|\.tf$/;
 const migrationWords = /^(migrat(e|ions?)|alembic)$/;
 const workflowPaths =
 	/^\.(github|circleci|buildkite)\/|(^|\/)(codeowners|\.gitlab-ci\.yml|jenkinsfile|azure-pipelines\.yml|action\.ya?ml)$/;
-// Includes the factory's own configuration and registry, which define trust.
+// Includes the factory's own configuration, registry and GitHub access, which
+// define trust.
 const factoryPaths =
-	/^(teams|packages\/(config|registry)|vendor\/mattpocock)\/|(^|\/)(agents|skills|\.(factory|agents|claude|codex))\/|(^|\/)(\.mcp\.json|project-config\.schema\.json|(agents?|claude|skill)(\.[^/]+)?\.md)$/;
+	/^(teams|adapters\/github|packages\/(config|registry)|vendor\/mattpocock)\/|(^|\/)(agents|skills|\.(factory|agents|claude|codex))\/|(^|\/)(\.mcp\.json|project-config\.schema\.json|(agents?|claude|skill)(\.[^/]+)?\.md)$/;
 const dependencyPaths =
 	/(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.pnpmfile\.c?js|yarn\.lock|\.yarnrc(\.yml)?|bun\.lockb?|deno\.lock|\.npmrc|requirements[^/]*\.txt|requirements\/[^/]+\.txt|pyproject\.toml|setup\.(py|cfg)|poetry\.lock|uv\.lock|pipfile(\.lock)?|[^/]+\.csproj|directory\.packages\.props|packages\.(lock\.json|config)|go\.(mod|sum|work)|cargo\.(toml|lock)|pom\.xml|build\.gradle(\.kts)?|[^/]+\.versions\.toml|gradle\.lockfile|gemfile(\.lock)?|composer\.(json|lock))$/;
 
