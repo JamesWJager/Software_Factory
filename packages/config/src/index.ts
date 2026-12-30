@@ -18,60 +18,94 @@ const size = (files: number, lines: number) =>
 		})
 		.prefault({});
 
+const app = (privateKeySecret: string) =>
+	z.strictObject({
+		appId: positiveInteger,
+		privateKeySecret: reference.default(privateKeySecret),
+	});
+
 export const defaultTeam = "fullstack-typescript";
 
-export const projectConfigSchema = z.strictObject({
-	version: z.literal(1).default(1),
-	team: slug.default(defaultTeam),
-	disabledAgents: z.array(slug).optional(),
-	securityProfile: z
-		.enum(["sandbox", "personal", "team", "enterprise"])
-		.default("team"),
-	autonomyLevel: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
-	execution: z
-		.strictObject({
-			provider: z.literal("claude-code").default("claude-code"),
-			model: slug.optional(),
-		})
-		.prefault({}),
-	budgets: z
-		.strictObject({
-			maxAttempts: positiveInteger.default(3),
-			maxConcurrentImplementers: positiveInteger.optional(),
-			maxConcurrentReviewers: positiveInteger.optional(),
-			maxRuntimeSeconds: positiveInteger.optional(),
-			maxTokensPerTicket: positiveInteger.optional(),
-			maxCostPerTicket: z.number().positive().optional(),
-			maxDisagreementRounds: positiveInteger.optional(),
-			maxGeneratedTickets: positiveInteger.optional(),
-			maxRequestsPerTicket: positiveInteger.optional(),
-			maxMonthlyAiCost: z.number().positive().optional(),
-			maxMonthlyInfrastructureCost: z.number().positive().optional(),
-		})
-		.prefault({}),
-	/** The largest change of each size. Anything beyond medium is split up. */
-	complexity: z
-		.strictObject({
-			trivial: size(1, 20),
-			small: size(5, 200),
-			medium: size(20, 800),
-		})
-		.refine(
-			({ trivial, small, medium }) =>
-				trivial.files <= small.files &&
-				small.files <= medium.files &&
-				trivial.lines <= small.lines &&
-				small.lines <= medium.lines,
-			"Sizes must not shrink",
-		)
-		.prefault({}),
-	credentials: z
-		.strictObject({
-			providerSecret: reference.optional(),
-			appPrivateKeySecret: reference.optional(),
-		})
-		.default({}),
-});
+export const projectConfigSchema = z
+	.strictObject({
+		version: z.literal(1).default(1),
+		team: slug.default(defaultTeam),
+		disabledAgents: z.array(slug).optional(),
+		securityProfile: z
+			.enum(["sandbox", "personal", "team", "enterprise"])
+			.default("team"),
+		autonomyLevel: z
+			.union([z.literal(1), z.literal(2), z.literal(3)])
+			.default(1),
+		execution: z
+			.strictObject({
+				provider: z.literal("claude-code").default("claude-code"),
+				model: slug.optional(),
+			})
+			.prefault({}),
+		budgets: z
+			.strictObject({
+				maxAttempts: positiveInteger.default(3),
+				maxConcurrentImplementers: positiveInteger.optional(),
+				maxConcurrentReviewers: positiveInteger.optional(),
+				maxRuntimeSeconds: positiveInteger.optional(),
+				maxTokensPerTicket: positiveInteger.optional(),
+				maxCostPerTicket: z.number().positive().optional(),
+				maxDisagreementRounds: positiveInteger.optional(),
+				maxGeneratedTickets: positiveInteger.optional(),
+				maxRequestsPerTicket: positiveInteger.optional(),
+				maxMonthlyAiCost: z.number().positive().optional(),
+				maxMonthlyInfrastructureCost: z.number().positive().optional(),
+			})
+			.prefault({}),
+		/** The largest change of each size. Anything beyond medium is split up. */
+		complexity: z
+			.strictObject({
+				trivial: size(1, 20),
+				small: size(5, 200),
+				medium: size(20, 800),
+			})
+			.refine(
+				({ trivial, small, medium }) =>
+					trivial.files <= small.files &&
+					small.files <= medium.files &&
+					trivial.lines <= small.lines &&
+					small.lines <= medium.lines,
+				"Sizes must not shrink",
+			)
+			.prefault({}),
+		/** GitHub Apps. Implementation and review must not share one. */
+		identities: z
+			.strictObject({
+				engineering: app("FACTORY_ENGINEERING_KEY").optional(),
+				review: app("FACTORY_REVIEW_KEY").optional(),
+			})
+			.refine(
+				({ engineering, review }) =>
+					!engineering ||
+					!review ||
+					(engineering.appId !== review.appId &&
+						engineering.privateKeySecret !== review.privateKeySecret),
+				"Identities must differ",
+			)
+			.default({}),
+		credentials: z
+			.strictObject({
+				providerSecret: reference.optional(),
+			})
+			.default({}),
+	})
+	.refine(
+		({ credentials, identities }) =>
+			credentials.providerSecret === undefined ||
+			![identities.engineering, identities.review].some(
+				(identity) => identity?.privateKeySecret === credentials.providerSecret,
+			),
+		{
+			error: "Agents must not receive an App key",
+			path: ["credentials", "providerSecret"],
+		},
+	);
 
 export type ProjectConfig = z.infer<typeof projectConfigSchema>;
 

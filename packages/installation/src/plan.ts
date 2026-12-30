@@ -192,7 +192,14 @@ function planResources(
 	// GitHub treats label names that differ only in case as the same label.
 	const existing = current?.labels.map((label) => label.name.toLowerCase());
 	const secrets: [string | undefined, string][] = [
-		[config.credentials.appPrivateKeySecret, "GitHub App private key"],
+		[
+			config.identities.engineering?.privateKeySecret,
+			"Private key of the engineering App",
+		],
+		[
+			config.identities.review?.privateKeySecret,
+			"Private key of the review App",
+		],
 		[config.credentials.providerSecret, "Execution provider credential"],
 	];
 	return [

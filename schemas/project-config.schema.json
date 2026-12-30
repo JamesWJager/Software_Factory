@@ -186,15 +186,56 @@
       },
       "additionalProperties": false
     },
+    "identities": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "engineering": {
+          "type": "object",
+          "properties": {
+            "appId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "privateKeySecret": {
+              "default": "FACTORY_ENGINEERING_KEY",
+              "type": "string",
+              "pattern": "^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$"
+            }
+          },
+          "required": [
+            "appId"
+          ],
+          "additionalProperties": false
+        },
+        "review": {
+          "type": "object",
+          "properties": {
+            "appId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "privateKeySecret": {
+              "default": "FACTORY_REVIEW_KEY",
+              "type": "string",
+              "pattern": "^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$"
+            }
+          },
+          "required": [
+            "appId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "credentials": {
       "default": {},
       "type": "object",
       "properties": {
         "providerSecret": {
-          "type": "string",
-          "pattern": "^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$"
-        },
-        "appPrivateKeySecret": {
           "type": "string",
           "pattern": "^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$"
         }
