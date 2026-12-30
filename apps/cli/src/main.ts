@@ -13,11 +13,15 @@ import { discoverRepository } from "../../../packages/discovery/src/index.js";
 import {
 	applyInstallation,
 	configPath,
+	diagnose,
 	hasOwnConfig,
 	modes,
 	planInstallation,
+	planRemoval,
+	removeInstallation,
 	renderPlan,
 	renderProject,
+	renderRemoval,
 } from "../../../packages/installation/src/index.js";
 import {
 	askChoices,
@@ -265,6 +269,49 @@ const commands: Record<
 					process.exitCode = 3;
 				} else apply(input, values.approve);
 			}
+		},
+	},
+	uninstall: {
+		usage: "uninstall [project] [--approve <digest>]",
+		run: (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				options: { approve: text },
+			});
+			const root = positionals[0] ?? process.cwd();
+			const plan = planRemoval(root);
+			console.log(renderRemoval(plan));
+			if (values.approve === undefined) {
+				console.log(
+					`\nNothing was removed. To go ahead, run uninstall again with --approve ${plan.digest}`,
+				);
+				process.exitCode = 3;
+				return;
+			}
+			removeInstallation(root, values.approve);
+			console.log(`\nRemoved the factory from ${root}`);
+		},
+	},
+	doctor: {
+		usage: "doctor [project] [--json]",
+		run: (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				options: { json: flag },
+			});
+			const results = diagnose({
+				factoryRoot: factoryRoot(),
+				factoryRevision: factoryRevision(),
+				projectRoot: positionals[0] ?? process.cwd(),
+			});
+			if (values.json) print(results);
+			else
+				for (const { status, check, detail } of results)
+					console.log(`${status.padEnd(9)}${check}: ${detail}`);
+			if (results.some((result) => result.status === "failed"))
+				process.exitCode = 1;
 		},
 	},
 	discover: {

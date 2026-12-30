@@ -1,6 +1,6 @@
 # Installation, upgrades, and removal
 
-Design proposal. The CLI can preview an installation and write its files. GitHub resources, removal, the setup skill and the remaining commands are planned. Command and package names are provisional.
+Design proposal. The CLI can preview an installation, write its files, diagnose them and remove them. GitHub resources, the setup skill and the remaining commands are planned. Command and package names are provisional.
 
 ## Choose an entry point
 
@@ -37,10 +37,10 @@ Each file has an owner and an action:
 
 | Action | When |
 | --- | --- |
-| `create` | The file does not exist. |
+| `create` | The file does not exist, or was deleted after setup. |
 | `update` | The factory wrote it and nobody has edited it. |
 | `unchanged` | It already matches. An owner's formatting and comments stay. |
-| `conflict` | Someone else created it, or the owner edited or deleted it. |
+| `conflict` | Someone else created it, or the owner edited it. |
 
 The command exits with 2 when there is a conflict. The preview shows what the factory would write but never existing content, which could hold a secret. GitHub labels read `unverified` because the preview does not contact GitHub, and secrets are always a manual step. The plan ends with a digest that changes when a proposed change does, or when a file it would touch does.
 
@@ -49,6 +49,14 @@ The command exits with 2 when there is a conflict. The preview shows what the fa
 Run `node dist/apps/cli/src/main.js setup [project]`. In a terminal it shows what it detected and the proposed team, then asks for each choice. If you wrote or edited `.factory/config.yml`, setup keeps it and asks nothing. Edit that file to change your choices. Elsewhere, or with `--no-interactive`, supply the same choices as flags or with `--config`. Both routes build the same configuration, so the same answers give the same plan.
 
 Setup writes files only after you approve that exact plan: answer `yes`, or run it again with the same choices and `--approve <digest>`. It exits with 3 when a plan is waiting for approval. Setup plans again before writing and stops if the project, the choices or the factory changed since the preview. It never writes while a conflict is open.
+
+`.factory/installation.json` is the installation manifest. It records each file the factory writes and what was there before. Setup records its intent before it writes, so running it again after an interruption proposes only what is missing. Commit the manifest with the other files.
+
+### Diagnose and remove
+
+Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest and lockfile. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
+
+Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write.
 
 ## Resolve skills and teams
 

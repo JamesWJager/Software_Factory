@@ -2,7 +2,7 @@
 
 An open-source project for turning a request into reviewed code and a verified release in your own repository.
 
-**Pre-alpha.** The local CLI validates and inspects the bundled team, and can [preview and write](docs/installation.md#preview-the-plan) a project's factory files. It makes no network calls. GitHub setup, provider execution, and PR automation are planned.
+**Pre-alpha.** The local CLI validates and inspects the bundled team, and can [preview, write, diagnose and remove](docs/installation.md#preview-the-plan) a project's factory files. It makes no network calls. GitHub setup, provider execution, and PR automation are planned.
 
 ## Try the registry
 

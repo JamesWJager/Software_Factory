@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { z } from "zod";
@@ -10,13 +9,18 @@ import {
 import { discoverRepository } from "../../discovery/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { lineDiff } from "./diff.js";
+import { digest, readProjectFile, temporarySuffix } from "./files.js";
+import {
+	agentsPath,
+	configPath,
+	isAsWritten,
+	lockPath,
+	manifestPath,
+	type RecordedFile,
+	readManifest,
+	sha256,
+} from "./manifest.js";
 
-export const configPath = ".factory/config.yml";
-export const lockPath = ".factory/factory.lock";
-export const manifestPath = ".factory/installation.json";
-const agentsPath = "AGENTS.md";
-
-const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const digests = z.record(z.string(), sha256);
 /**
  * The revisions a project selected. The factory's own repository keeps a
@@ -35,16 +39,6 @@ export const projectLockSchema = z.strictObject({
 		revision: z.string(),
 	}),
 	local: z.strictObject({ agents: digests, skills: digests }),
-});
-
-export const manifestSchema = z.strictObject({
-	version: z.literal(1),
-	files: z.array(
-		z.strictObject({
-			path: z.string().min(1),
-			digest: sha256,
-		}),
-	),
 });
 
 /** Who may change a resource after installation: its owner, or the factory. */
@@ -69,27 +63,6 @@ export type CurrentResources = {
 	labels: { name: string; description?: string }[];
 };
 
-export const digest = (content: string) =>
-	createHash("sha256").update(content).digest("hex");
-
-/** Reads a regular file, refusing links so a plan never leaves the project. */
-export function readProjectFile(
-	root: string,
-	path: string,
-): string | undefined {
-	const parts = path.split("/");
-	for (const [index] of parts.entries()) {
-		const current = parts.slice(0, index + 1).join("/");
-		const found = lstatSync(join(root, current), { throwIfNoEntry: false });
-		if (!found) return undefined;
-		if (index < parts.length - 1 && !found.isDirectory())
-			throw Error(`${current} is not a regular directory`);
-		if (index === parts.length - 1 && !found.isFile())
-			throw Error(`${current} is not a regular file`);
-	}
-	return readFileSync(join(root, path), "utf8");
-}
-
 /**
  * new: nothing to preserve yet, so engineering conventions are proposed too.
  * existing: a project without a factory.
@@ -105,7 +78,15 @@ export function detectMode(root: string): Mode {
 		return "adoption";
 	const boilerplate =
 		/^(\.git|\.gitignore|\.gitattributes|(readme|license)(\..+)?)$/i;
-	return readdirSync(root).every((name) => boilerplate.test(name))
+	// An interrupted first write can leave a folder holding only its own traces.
+	const hasTracesOnly = (name: string) =>
+		name === ".factory" &&
+		readdirSync(join(root, name)).every((file) =>
+			file.endsWith(temporarySuffix),
+		);
+	return readdirSync(root).every(
+		(name) => boilerplate.test(name) || hasTracesOnly(name),
+	)
 		? "new"
 		: "existing";
 }
@@ -124,32 +105,17 @@ export function hasOwnConfig(root: string) {
 	const current = readProjectFile(root, configPath);
 	return (
 		current !== undefined &&
-		installedDigests(root).get(configPath) !== digest(current)
+		!isAsWritten(readManifest(root).get(configPath), current)
 	);
-}
-
-/** What the factory last wrote to each file it created or adopted. */
-export function installedDigests(root: string) {
-	const source = readProjectFile(root, manifestPath);
-	if (source === undefined) return new Map<string, string>();
-	let input: unknown;
-	try {
-		input = JSON.parse(source);
-	} catch {
-		throw Error("Invalid installation manifest");
-	}
-	const result = manifestSchema.safeParse(input);
-	if (!result.success) throw Error("Invalid installation manifest");
-	return new Map(result.data.files.map((file) => [file.path, file.digest]));
 }
 
 function compareFile(
 	path: string,
 	content: string,
 	current: string | undefined,
-	installed: string | undefined,
+	installed: RecordedFile | undefined,
 ): FileChange {
-	const untouched = installed === (current && digest(current));
+	const untouched = isAsWritten(installed, current);
 	const owner =
 		path !== configPath &&
 		path !== agentsPath &&
@@ -170,9 +136,7 @@ function compareFile(
 			? "You wrote or edited this file. Edit it to change your choices"
 			: installed === undefined
 				? "Exists and was not created by the factory"
-				: current === undefined
-					? "Deleted since the factory wrote it"
-					: "Edited since the factory wrote it";
+				: "Edited since the factory wrote it";
 	return { ...change, action: "conflict", content, reason };
 }
 
@@ -180,7 +144,7 @@ function compareFile(
 function planConfig(
 	choices: ProjectConfig,
 	current: string | undefined,
-	installed: string | undefined,
+	installed: RecordedFile | undefined,
 ): FileChange {
 	const content = stringify(choices);
 	if (current !== undefined) {
@@ -286,13 +250,16 @@ export function planInstallation(input: {
 	resources?: CurrentResources;
 }) {
 	const { factoryRoot, factoryRevision, projectRoot, choices } = input;
-	const installed = installedDigests(projectRoot);
+	const installed = readManifest(projectRoot);
 	const currentConfig = readProjectFile(projectRoot, configPath);
 	const currentLock = readProjectFile(projectRoot, lockPath);
 	const team = resolveProjectTeam(factoryRoot, projectRoot, choices);
 	const mode = detectMode(projectRoot);
 	if (mode === "adoption" && currentLock && isFactoryLock(currentLock))
-		installed.set(lockPath, digest(currentLock));
+		installed.set(lockPath, {
+			digest: digest(currentLock),
+			previous: currentLock,
+		});
 	const files = [
 		planConfig(choices, currentConfig, installed.get(configPath)),
 		compareFile(
@@ -301,13 +268,13 @@ export function planInstallation(input: {
 			currentLock,
 			installed.get(lockPath),
 		),
-		...(mode === "new"
+		...(mode === "new" || installed.get(agentsPath)?.pending
 			? [
 					compareFile(
 						agentsPath,
 						readFileSync(join(factoryRoot, "templates/AGENTS.md"), "utf8"),
-						undefined,
-						undefined,
+						readProjectFile(projectRoot, agentsPath),
+						installed.get(agentsPath),
 					),
 				]
 			: []),
@@ -339,7 +306,7 @@ export function planInstallation(input: {
 export type InstallationPlan = ReturnType<typeof planInstallation>;
 
 /** Shows names from the project as text, never as terminal instructions. */
-const printable = (text: string) =>
+export const printable = (text: string) =>
 	text.replace(
 		/[\p{Cc}\p{Cf}\u2028\u2029]/gu,
 		(character) =>
