@@ -141,3 +141,14 @@ The record of resources the factory created or changed and their prior settings.
 
 **Certification**:
 A controlled exercise of the installed factory using disposable test resources.
+
+## Execution and distribution
+
+**Execution Plan**:
+The operations the **Orchestrator** selects from current state, an incoming event, and project policy.
+
+**Simulation**:
+An evaluation of an **Execution Plan** that shows expected outcomes without changing the project or its external services.
+
+**Compatibility Manifest**:
+A release record identifying compatible CLI, runtime, workflow, registry, and configuration schema versions.

@@ -1,0 +1,56 @@
+# Runtime, distribution, and testing
+
+This is the target design. The public repository is still in the design stage.
+
+## Workspace
+
+Use strict TypeScript, native ES modules, and Node.js LTS. Keep production dependencies small. Projects managed by the factory can use other languages. Use pnpm workspaces and Nx for boundaries, task ordering, caching, and affected tests. Create modules as working features need them.
+
+| Location | Responsibility |
+| --- | --- |
+| `apps/cli` | Local commands and wizard |
+| `packages/` | Core decisions, orchestration, registries, policy, configuration, installation, reporting, and shared contracts |
+| `adapters/` | Git host, ticket tracker, execution, deployment, and observability integrations |
+| `agents/`, `skills/`, `teams/` | Versioned specialist definitions and guidance |
+| `presets/`, `templates/`, `schemas/` | Configuration defaults, generated files, and editor support |
+| `tests/` | Shared fixtures, integration scenarios, and opt-in end-to-end exercises |
+| `.github/workflows/` | Triggers, runner selection, and credential boundaries |
+
+## Decide, then execute
+
+Use [one runtime](adr/0008-shared-runtime.md) on demand from the CLI and GitHub Actions. The first installation requires no dedicated server, database, or queue. Define ports around external services. Start with GitHub for tickets and source control and Claude Code for execution.
+
+Pure functions use discriminated unions to represent states and events. Given the same state, event, and policy, the planner returns the same execution plan. Treat model assessments as inputs. Trusted code checks authorization and current state before side effects, then records outcomes. Keep the initial state machine in TypeScript.
+
+For example, if a review of commit A arrives after the branch advances to B, retain the evidence for A and leave B awaiting review. Duplicate deliveries must not repeat an operation. Test concurrent claims, stale ownership, and recovery after interruption, including a write that succeeds before its receipt is recorded.
+
+## Store state on GitHub
+
+| Evidence | Initial home |
+| --- | --- |
+| Configuration, agent definitions, and skill revisions | Versioned files and factory lockfile |
+| Ticket state, dependencies, claims, and attempts | Issues, issue relationships, and factory-managed ticket records |
+| Implementation and review history | Commits, branches, pull requests, and reviews |
+| Run logs and temporary outputs | Actions logs and workflow artifacts |
+| Release history | Releases and tags |
+| Audit evidence | Structured records under the project's retention policy |
+
+Keep persistence behind an adapter. A later provider can replace GitHub-backed coordination if needed.
+
+## Validate configuration
+
+Use Markdown with YAML frontmatter for AGENT.md, the SKILL.md convention for instructions, and team.yml for team composition. Resolve explicit skill bundle dependencies and reject cycles or missing dependencies. Validate human-authored YAML and external inputs at runtime. Derive editor JSON Schema from the same canonical validation definition. Zod is a candidate for this work.
+
+## Distribute compatible releases
+
+Publish one installable npm CLI including its runtime. Keep internal workspace packages private initially. Use semantic versioning. Each release includes a compatibility manifest identifying CLI and runtime versions, workflow commit, agent and skill registry revisions, and schema version.
+
+Consumers own their configuration, approved customizations, and short workflow entry points. Pin reusable workflows to full commit SHAs and explicitly obtain the matching runtime. Load versioned agent and skill libraries from pinned Git revisions. Keep upgrades reviewable through the [installation process](installation.md).
+
+## Simulate and verify
+
+Simulation reports complexity, risk, team selection, required reviewers, checks, human approvals, and projected transitions. Mock provider responses by default. A live assessment requires explicit authorization and still makes no project changes.
+
+Use Vitest for unit, adapter contract, integration, fixture, security, failure injection, and regression tests. Normal CI uses deterministic fakes. Require explicit opt-in for live provider calls and remote end-to-end runs in disposable repositories.
+
+Once mature, use the factory on its own repository alongside a separate reference project. Evaluate proposed changes with the previous trusted release, preserve human approval for protected changes, and maintain a manual recovery path independent of the factory.
