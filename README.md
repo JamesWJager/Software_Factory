@@ -47,6 +47,7 @@ Human review is the default. Owners explicitly enable further automation. Protec
 
 - [Runtime, distribution, and testing](docs/architecture.md)
 - [Shared runtime decision](docs/adr/0008-shared-runtime.md)
+- [State on a Git reference decision](docs/adr/0009-state-on-a-git-reference.md)
 - [Engineering instructions](AGENTS.md)
 - [Installation, upgrades, and removal](docs/installation.md)
 - [Why setup shares one installation plan](docs/adr/0007-installation-plan.md)

@@ -356,6 +356,9 @@ it("settles problems with a ticket before asking who authorized it", () => {
 	expect(
 		triageTicket({ blockedBy: [3], authorizedBy: "owner" }, unclear),
 	).toMatchObject({ event: { outcome: "blocked", by: [3] } });
+	expect(triageTicket({ blockedBy: [3, "acme/api#4"] }, unclear)).toMatchObject(
+		{ reason: "Waiting for #3, acme/api#4" },
+	);
 	expect(
 		triageTicket(
 			{ authorizedBy: "owner" },

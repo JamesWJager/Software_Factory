@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
+	type Prerequisite,
 	type TicketState,
 	ticketStates,
 } from "../../../packages/lifecycle/src/index.js";
@@ -28,6 +29,7 @@ const commentSchema = z.object({
 });
 /** Other events are kept only as far as their name. */
 const eventSchema = z.object({
+	id: z.number().optional(),
 	event: z.string().optional(),
 	actor: user.nullish(),
 	label: z.object({ name: z.string() }).optional(),
@@ -51,10 +53,9 @@ const asState = (label: string) =>
 const isCompleted = (issue: Issue) =>
 	issue.state === "closed" && issue.state_reason === "completed";
 
-function readState(issue: Issue): TicketState | "conflicting" | undefined {
-	const states = new Set(issue.labels.flatMap((l) => asState(l.name) ?? []));
-	return states.size > 1 ? "conflicting" : [...states][0];
-}
+const statesOf = (issue: Issue) => [
+	...new Set(issue.labels.flatMap((label) => asState(label.name) ?? [])),
+];
 
 /**
  * The parts of a text that list prerequisites: everything below a "Blocked by"
@@ -112,6 +113,13 @@ export function issueTracker(client: GitHubClient, self: string) {
 	const own = (number: number) => nameOf(client.repository, number);
 	const fullName = (found: Issue) =>
 		nameOf(found.repository_url.split("/").slice(-2).join("/"), found.number);
+	async function canWrite(login: string) {
+		const { permission } = await client.get(
+			`/collaborators/${encodeURIComponent(login)}/permission`,
+			permissionSchema,
+		);
+		return permission === "admin" || permission === "write";
+	}
 	const ignoring = (kind: GitHubError["kind"]) => (error: unknown) => {
 		if (!(error instanceof GitHubError) || error.kind !== kind) throw error;
 	};
@@ -127,12 +135,21 @@ export function issueTracker(client: GitHubClient, self: string) {
 				author: found.user?.login ?? "ghost",
 				open: found.state === "open",
 				completed: isCompleted(found),
-				state: readState(found),
+				/** One in order. A change under way, or a person, can add another. */
+				states: statesOf(found),
 				/** Changes with the words, so edits after authorization show. */
 				contentDigest: createHash("sha256")
 					.update(JSON.stringify([found.title, body]))
 					.digest("hex"),
 			};
+		},
+
+		/** Open tickets, which are the open issues that carry a state label. */
+		async open(): Promise<number[]> {
+			const issues = await client.list("/issues?state=open", issueSchema);
+			return issues
+				.filter((found) => !found.pull_request && statesOf(found).length)
+				.map((found) => found.number);
 		},
 
 		/** Adds the new state before removing old ones, so one always remains. */
@@ -159,7 +176,10 @@ export function issueTracker(client: GitHubClient, self: string) {
 		 * Prerequisites that still hold the ticket back. One that was closed
 		 * without being completed, or that cannot be read, does too.
 		 */
-		async openBlockers(number: number) {
+		async openBlockers(
+			number: number,
+			others: Prerequisite[] = [],
+		): Promise<Prerequisite[]> {
 			const path = `/issues/${number}/dependencies/blocked_by`;
 			// GitHub answers 404 where dependencies are not available.
 			const linked =
@@ -167,7 +187,10 @@ export function issueTracker(client: GitHubClient, self: string) {
 				[];
 			const known = new Map(linked.map((b) => [fullName(b), isCompleted(b)]));
 			const written = writtenBlockers(await issue(number), client.repository);
-			for (const name of written) {
+			const further = others.map((other) =>
+				typeof other === "number" ? own(other) : other.toLowerCase(),
+			);
+			for (const name of [...written, ...further]) {
 				if (known.has(name) || name === own(number)) continue;
 				const [repository, reference] = name.split("#");
 				const found =
@@ -187,10 +210,7 @@ export function issueTracker(client: GitHubClient, self: string) {
 					tickets.push(Number(reference));
 				else elsewhere.push(name);
 			}
-			return {
-				tickets: tickets.sort((a, b) => a - b),
-				elsewhere: elsewhere.sort(),
-			};
+			return [...tickets.sort((a, b) => a - b), ...elsewhere.sort()];
 		},
 
 		async addBlocker(number: number, blocker: number) {
@@ -209,7 +229,7 @@ export function issueTracker(client: GitHubClient, self: string) {
 		 */
 		async authorization(
 			number: number,
-		): Promise<{ authorizedBy: string } | undefined> {
+		): Promise<{ authorizedBy: string; grant: string } | undefined> {
 			if ((await issue(number)).state !== "open") return undefined;
 			const events = await client.list(
 				`/issues/${number}/timeline`,
@@ -224,16 +244,13 @@ export function issueTracker(client: GitHubClient, self: string) {
 			if (
 				last?.event !== "labeled" ||
 				last.actor?.type !== "User" ||
-				last.performed_via_github_app
+				last.performed_via_github_app ||
+				last.id === undefined
 			)
 				return undefined;
 			const { login } = last.actor;
-			const { permission } = await client.get(
-				`/collaborators/${encodeURIComponent(login)}/permission`,
-				permissionSchema,
-			);
-			return permission === "admin" || permission === "write"
-				? { authorizedBy: login }
+			return (await canWrite(login))
+				? { authorizedBy: login, grant: String(last.id) }
 				: undefined;
 		},
 
@@ -252,6 +269,32 @@ export function issueTracker(client: GitHubClient, self: string) {
 				return;
 			const body = `${marker}\n${text}`;
 			await client.send("POST", path, { body }, z.unknown());
+		},
+
+		/**
+		 * Whether the reporter, or someone with write access, wrote after the
+		 * App's last comment of this kind. Others cannot make the factory work.
+		 */
+		async hasReply(number: number, kind: string) {
+			const path = `/issues/${number}/comments`;
+			const comments = await client.list(path, commentSchema);
+			const asked = comments.findLastIndex(
+				({ user: author, body }) =>
+					author?.login === self && body?.startsWith(`<!-- factory:${kind}-`),
+			);
+			if (asked < 0) return false;
+			const people = new Set(
+				comments
+					.slice(asked + 1)
+					.flatMap(({ user: author }) =>
+						author?.type === "User" ? [author.login] : [],
+					),
+			);
+			if (!people.size) return false;
+			const reporter = (await issue(number)).user?.login;
+			if (reporter && people.has(reporter)) return true;
+			for (const login of people) if (await canWrite(login)) return true;
+			return false;
 		},
 
 		async close(number: number) {

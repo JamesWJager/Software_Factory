@@ -21,6 +21,12 @@ export type TicketState = keyof typeof ticketStates;
 
 const text = z.string().trim().min(1);
 const number = z.number().int().positive();
+/** A ticket here by its number, or one elsewhere as `owner/repository#7`. */
+const prerequisite = z.union([
+	number,
+	z.string().regex(/^[\w.-]+\/[\w.-]+#[1-9]\d*$/),
+]);
+export type Prerequisite = z.infer<typeof prerequisite>;
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
 
 export const ticketRecordSchema = z.strictObject({
@@ -37,7 +43,7 @@ export const ticketRecordSchema = z.strictObject({
 	/** Earlier merges for this ticket, whose verification failed. */
 	pastMerges: z.array(commit).optional(),
 	/** Tickets that must be completed first. */
-	blockedBy: z.array(number).optional(),
+	blockedBy: z.array(prerequisite).optional(),
 	authorizedBy: text.optional(),
 	/** The human who approved `head`. */
 	approvedBy: text.optional(),
@@ -63,15 +69,18 @@ export const ticketEventSchema = z.union([
 	eventSchema("triaged", { outcome: z.literal("unclear"), question: text }),
 	eventSchema("triaged", {
 		outcome: z.literal("blocked"),
-		by: z.array(number).min(1),
+		by: z.array(prerequisite).min(1),
 	}),
 	eventSchema("clarified", {}),
 	eventSchema("unblocked", {}),
 	eventSchema("claimed", { runId: text }),
 	/** The run stopped without a result, for example because it went stale. */
 	eventSchema("released", { runId: text }),
-	/** The run found a prerequisite that has to be completed first. */
-	eventSchema("blocked", { runId: text, by: z.array(number).min(1) }),
+	/** A prerequisite was found, by a run or before one could start. */
+	eventSchema("blocked", {
+		runId: text.optional(),
+		by: z.array(prerequisite).min(1),
+	}),
 	eventSchema("failed", { runId: text, attemptsLeft: z.boolean() }),
 	eventSchema("published", {
 		runId: text,
@@ -101,22 +110,41 @@ export const ticketEventSchema = z.union([
 export type TicketEvent = z.infer<typeof ticketEventSchema>;
 
 /** One step of an execution plan. Nothing here performs it. */
-export type PlannedOperation =
-	| { type: "set-state"; state: TicketState }
-	| { type: "schedule"; task: "triage" | "implement" }
-	| { type: "schedule"; task: "review" | "rework" | "verify"; head: string }
-	| { type: "ask-reporter"; question: string }
-	| { type: "request-approval"; head: string }
-	| {
-			type: "notify-owner";
-			reason:
-				| "attempts-exhausted"
-				| "merged-before-ready"
-				| "review-needed"
-				| "verification-failed";
-	  }
-	| { type: "notify-owner"; reason: "escalated"; detail: string }
-	| { type: "close-ticket" };
+export const plannedOperationSchema = z.union([
+	z.strictObject({
+		type: z.literal("set-state"),
+		state: z.enum(Object.keys(ticketStates) as [TicketState]),
+	}),
+	z.strictObject({
+		type: z.literal("schedule"),
+		task: z.enum(["triage", "implement"]),
+	}),
+	z.strictObject({
+		type: z.literal("schedule"),
+		task: z.enum(["review", "rework", "verify"]),
+		head: commit,
+	}),
+	z.strictObject({ type: z.literal("ask-reporter"), question: text }),
+	z.strictObject({ type: z.literal("request-authorization") }),
+	z.strictObject({ type: z.literal("request-approval"), head: commit }),
+	z.strictObject({
+		type: z.literal("notify-owner"),
+		reason: z.enum([
+			"attempts-exhausted",
+			"merged-before-ready",
+			"review-needed",
+			"verification-failed",
+		]),
+	}),
+	z.strictObject({
+		type: z.literal("notify-owner"),
+		reason: z.literal("escalated"),
+		detail: text,
+	}),
+	z.strictObject({ type: z.literal("close-ticket") }),
+]);
+export type PlannedOperation = z.infer<typeof plannedOperationSchema>;
+export type ScheduledWork = Extract<PlannedOperation, { type: "schedule" }>;
 
 export type Transition =
 	| { kind: "applied"; record: TicketRecord; plan: PlannedOperation[] }
@@ -144,7 +172,7 @@ const from: Record<TicketEvent["type"], TicketState[]> = {
 	unblocked: ["blocked"],
 	claimed: ["ready-for-agent", "needs-rework"],
 	released: ["in-progress"],
-	blocked: ["in-progress"],
+	blocked: ["ready-for-agent", "needs-rework", "in-progress"],
 	failed: ["in-progress"],
 	published: ["in-progress"],
 	"head-changed": except("verifying", "completed"),
@@ -157,6 +185,29 @@ const from: Record<TicketEvent["type"], TicketState[]> = {
 	escalated: except("completed", "ready-for-human"),
 	returned: ["ready-for-human"],
 };
+
+/**
+ * The work that moves a ticket on from where it is, if the autonomy level lets
+ * the factory do it. Recovery uses this to start work whose signal was lost.
+ */
+export function nextWork(
+	config: ProjectConfig,
+	{ state, head, mergeCommit }: TicketRecord,
+): ScheduledWork | undefined {
+	const canImplement = authorize(config, "implementer", "edit-files").allowed;
+	const canReview = authorize(config, "reviewer", "recommend-approval").allowed;
+	const type = "schedule";
+	if (state === "needs-triage") return { type, task: "triage" };
+	if (state === "ready-for-agent" && canImplement)
+		return { type, task: "implement" };
+	if (state === "needs-rework" && canImplement && head)
+		return { type, task: "rework", head };
+	if (state === "in-review" && canReview && head)
+		return { type, task: "review", head };
+	if (state === "verifying" && mergeCommit)
+		return { type, task: "verify", head: mergeCommit };
+	return undefined;
+}
 
 /** States in which a new commit has to be reviewed. */
 const underReview: TicketState[] = [
@@ -180,7 +231,10 @@ function outdated(
 			return record.runId === event.runId ? undefined : otherRun;
 		case "published":
 			if (record.runId !== event.runId) return otherRun;
-			return record.head === event.previous ? undefined : otherRevision;
+			// The push itself may have been noticed before its run reported it.
+			return record.head === event.previous || record.head === event.head
+				? undefined
+				: otherRevision;
 		case "reviewed":
 		case "approved":
 			return record.head === event.head ? undefined : otherRevision;
@@ -234,15 +288,13 @@ export function transition(
 		return { kind: "rejected", reason: "other-pull-request" };
 	if (!from[event.type].includes(record.state)) return invalid;
 
-	const canImplement = authorize(config, "implementer", "edit-files").allowed;
-	const canReview = authorize(config, "reviewer", "recommend-approval").allowed;
 	/** Fields set to undefined are removed from the record. */
-	const update = (
-		change: { [K in keyof TicketRecord]?: TicketRecord[K] | undefined },
-		plan: PlannedOperation[],
-	): Transition => ({
-		kind: "applied",
-		record: ticketRecordSchema.parse(
+	const changed = (
+		change: {
+			[K in keyof TicketRecord]?: TicketRecord[K] | undefined;
+		},
+	) =>
+		ticketRecordSchema.parse(
 			JSON.parse(
 				JSON.stringify({
 					...record,
@@ -250,57 +302,44 @@ export function transition(
 					handled: [...record.handled, event.id],
 				}),
 			),
-		),
-		plan,
-	});
+		);
+	/** Moves the ticket and starts the work that its new state calls for. */
 	const moveTo = (
 		state: TicketState,
-		change: Parameters<typeof update>[0] = {},
+		change: Parameters<typeof changed>[0] = {},
 		...steps: PlannedOperation[]
-	) =>
+	): Transition => {
 		// Only work in progress has an owner.
-		update({ runId: undefined, ...change, state }, [
-			{ type: "set-state", state },
-			...steps,
-		]);
+		const next = changed({ runId: undefined, ...change, state });
+		const work = nextWork(config, next);
+		return {
+			kind: "applied",
+			record: next,
+			plan: [{ type: "set-state", state }, ...(work ? [work] : []), ...steps],
+		};
+	};
 	const toHuman = (reason: "attempts-exhausted" | "verification-failed") =>
 		moveTo("ready-for-human", {}, { type: "notify-owner", reason });
-	const toRework = (head: string) =>
-		moveTo(
-			"needs-rework",
-			{ approvedBy: undefined },
-			...(canImplement
-				? [{ type: "schedule", task: "rework", head } as const]
-				: []),
-		);
+	const toRework = () => moveTo("needs-rework", { approvedBy: undefined });
 	/** Work starts from the open pull request when there is one. */
-	const queue = (change: Parameters<typeof update>[0] = {}) =>
-		record.head !== undefined
-			? toRework(record.head)
-			: moveTo(
-					"ready-for-agent",
-					change,
-					...(canImplement
-						? [{ type: "schedule", task: "implement" } as const]
-						: []),
-				);
+	const queue = (change: Parameters<typeof changed>[0] = {}) =>
+		record.head !== undefined ? toRework() : moveTo("ready-for-agent", change);
 	const newHead = (head: string) => ({
 		head,
 		approvedBy: undefined,
-		...(record.head !== undefined && {
-			pastHeads: [...(record.pastHeads ?? []), record.head],
-		}),
+		...(record.head !== undefined &&
+			record.head !== head && {
+				pastHeads: [...(record.pastHeads ?? []), record.head],
+			}),
 	});
 	const toReview = (head: string, pullRequest = record.pullRequest) =>
 		moveTo(
 			"in-review",
 			{ ...newHead(head), pullRequest },
-			canReview
-				? { type: "schedule", task: "review", head }
-				: { type: "notify-owner", reason: "review-needed" },
+			...(authorize(config, "reviewer", "recommend-approval").allowed
+				? []
+				: [{ type: "notify-owner", reason: "review-needed" } as const]),
 		);
-	const toTriage = (change: Parameters<typeof update>[0] = {}) =>
-		moveTo("needs-triage", change, { type: "schedule", task: "triage" });
 
 	switch (event.type) {
 		case "triaged":
@@ -314,14 +353,14 @@ export function transition(
 				return moveTo("blocked", { blockedBy: event.by });
 			return queue({ authorizedBy: event.authorizedBy });
 		case "clarified":
-			return toTriage();
+			return moveTo("needs-triage");
 		case "unblocked":
-			return toTriage({ blockedBy: undefined });
+			return moveTo("needs-triage", { blockedBy: undefined });
 		case "returned":
 			// Merged work cannot be reworked, so a fix needs a new pull request.
 			return record.mergeCommit === undefined
-				? toTriage()
-				: toTriage({
+				? moveTo("needs-triage")
+				: moveTo("needs-triage", {
 						pullRequest: undefined,
 						head: undefined,
 						pastHeads: undefined,
@@ -329,7 +368,7 @@ export function transition(
 						pastMerges: [...(record.pastMerges ?? []), record.mergeCommit],
 					});
 		case "claimed":
-			return canImplement
+			return authorize(config, "implementer", "edit-files").allowed
 				? moveTo("in-progress", { runId: event.runId })
 				: { kind: "rejected", reason: "not-permitted" };
 		case "released":
@@ -344,12 +383,14 @@ export function transition(
 			// A push settles nothing while somebody still has to act first.
 			return underReview.includes(record.state)
 				? toReview(event.head)
-				: update(newHead(event.head), []);
+				: {
+						kind: "applied",
+						record: changed(newHead(event.head)),
+						plan: [],
+					};
 		case "reviewed":
 			if (event.verdict === "changes-requested")
-				return event.attemptsLeft
-					? toRework(event.head)
-					: toHuman("attempts-exhausted");
+				return event.attemptsLeft ? toRework() : toHuman("attempts-exhausted");
 			if (record.state !== "in-review") return invalid;
 			return event.humanApprovalRequired
 				? moveTo(
@@ -367,7 +408,6 @@ export function transition(
 			return moveTo(
 				"verifying",
 				{ pullRequest, head, mergeCommit },
-				{ type: "schedule", task: "verify", head: mergeCommit },
 				...(expected
 					? []
 					: [{ type: "notify-owner", reason: "merged-before-ready" } as const]),
