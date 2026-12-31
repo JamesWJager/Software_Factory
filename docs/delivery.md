@@ -52,14 +52,31 @@ Within the configured autonomy level, investigate the cause, create deduplicated
 
 ## Emergency controls
 
-Recheck applicable controls immediately before consequential operations. Pausing forward deployments leaves investigation, development, review, and separately authorized automatic rollback available. Turning off the master switch blocks both forward deployments and automatic rollback. Neither switch grants authority on its own. A disabled mandatory review blocks progression.
+An owner stops the factory, or one kind of its work, with a switch. Each switch is a [GitHub repository variable](adr/0014-switches-in-repository-variables.md). None of them exists yet. Until v0.2.0, disable the workflow in GitHub Actions instead.
 
-| Control | Operation governed |
+Recheck applicable controls immediately before consequential operations. Turning off forward deployments leaves investigation, development, review, and separately authorized automatic rollback available. Turning off the master switch blocks both forward deployments and automatic rollback. Neither switch grants authority on its own. A disabled mandatory review blocks progression.
+
+| Control | Operation governed | Added in |
+| --- | --- | --- |
+| `FACTORY_ENABLED` | Master automation switch | [v0.2.0](specs/v0.2.0.md) |
+| `IMPLEMENTATION_ENABLED` | Starting implementation work, corrections included | [v0.2.0](specs/v0.2.0.md) |
+| `REVIEW_ENABLED` | Automated reviews | [v0.2.0](specs/v0.2.0.md) |
+| `MERGE_ENABLED` | Automatic merges | [v0.2.0](specs/v0.2.0.md) |
+| `TICKET_CREATION_ENABLED` | Automated ticket creation | [v0.2.0](specs/v0.2.0.md) |
+| `DEPLOYMENT_ENABLED` | Forward deployments | [v0.6.0](specs/v0.6.0.md) |
+| `AUTO_ROLLBACK_ENABLED` | Automatic application rollback | [v0.7.0](specs/v0.7.0.md) |
+
+### How a switch behaves
+
+| Situation | Effect |
 | --- | --- |
-| `FACTORY_ENABLED` | Master automation switch |
-| `IMPLEMENTATION_ENABLED` | Starting implementation work |
-| `REVIEW_ENABLED` | Automated reviews |
-| `MERGE_ENABLED` | Automatic merges |
-| `DEPLOYMENT_ENABLED` | Forward deployments |
-| `AUTO_ROLLBACK_ENABLED` | Automatic application rollback |
-| `TICKET_CREATION_ENABLED` | Automated ticket creation |
+| The value is `true`, or the variable does not exist | On. The operation still needs everything else that authorizes it. |
+| The variable has any other value | Off. The factory names a value that is neither `true` nor `false`. |
+| GitHub does not answer, or the App lacks the permission | Nothing that the switch governs starts. The factory says why and tries again later. |
+| The organization or an environment has a variable of the same name | No effect. Only the repository's own variables count. |
+
+- **Work under way:** a switch takes effect before the next operation. It does not interrupt an agent. Cancel the workflow run to stop one early. Except for the master switch, what an agent delivers after a switch was turned off is still published.
+- **Master switch:** while it is off, the factory starts nothing and writes nothing to issues, pull requests or checks. It may only record an operation that GitHub had already accepted. Checks from before stay on their commits and can be out of date, so look before you merge. Once the switch is on again, the factory first compares its records with GitHub and catches up, for example with merges to verify.
+- **Merges:** `MERGE_ENABLED` covers merges by the factory, including those of repairs. People can still merge, and the factory still verifies the result.
+- **Tickets:** while `TICKET_CREATION_ENABLED` is off, a failed merge is recorded on its own ticket. The issue that announces a pause still opens, because a person ends the pause there.
+- **Pauses:** switches and [pauses](security.md#pauses) are independent. Turning a switch on ends no pause, and ending a pause turns no switch on.

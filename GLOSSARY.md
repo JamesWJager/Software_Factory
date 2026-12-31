@@ -125,6 +125,10 @@ An explicit grant for a specific operation during a **Run**. An **Agent** may ha
 **Circuit Breaker**:
 A control that pauses an affected operation when a configured pattern of failures or excessive usage occurs.
 
+**Switch**:
+A control with which a person stops one kind of the factory's operations until someone turns it on again. Unlike a **Circuit Breaker**, it never changes by itself.
+_Avoid_: Flag, toggle.
+
 ## Installation
 
 **Team**:

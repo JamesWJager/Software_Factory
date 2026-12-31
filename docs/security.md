@@ -136,7 +136,18 @@ A problem counts for a week. A pause takes effect with the result that caused it
 
 The factory opens an issue that lists what happened. A person ends the pause by closing that issue. The factory checks on GitHub that they have write access. It opens the issue again when somebody else closed it, or a commit or a merged pull request did. Every pause needs such a decision, and counting starts again after it.
 
-Counting repeated rollbacks and incidents is part of the [recovery proposal](specs/v0.7.0.md). So do the switches among the [emergency controls](delivery.md#emergency-controls). Until then, disable the workflow in GitHub Actions to stop the factory at once.
+Counting repeated rollbacks and incidents is part of the [recovery proposal](specs/v0.7.0.md).
+
+### Switches
+
+A pause comes from the factory. A person who wants to stop the factory uses one of the [switches](delivery.md#emergency-controls), which are planned from [v0.2.0](specs/v0.2.0.md) on. Until then, disable the workflow in GitHub Actions to stop the factory at once.
+
+The switches are repository variables, so these can change them:
+
+- everyone with write access to a repository of an organization, and every collaborator of a personal repository
+- every App and token with write access to Variables
+
+That is no protection against people who can write to the repository. Those people can already authorize work and end a pause. The factory itself may only read the switches, and agents have no access to them at all. The audit record of an operation that a switch stopped will name the switch, its value and when GitHub says it last changed. GitHub does not tell the factory who changed it. [A decision record](adr/0014-switches-in-repository-variables.md) has the reasons.
 
 ## Audit records
 

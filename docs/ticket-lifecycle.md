@@ -4,7 +4,7 @@ This document describes the agreed design. The runtime decides how events move a
 
 ## Planning and eligibility
 
-The [planned prompt intake](specs/v0.3.0.md) describes this path. A planning agent uses `/grill-with-docs` for open questions, `/to-spec` for agreed requirements, and `/to-tickets` for independently deliverable work and dependencies. A complete request can proceed unattended within the project's autonomy level. If a decision is missing, the agent asks in the ticket tracker and ends the run. An answer triggers reassessment.
+The [planned prompt intake](specs/v0.3.0.md) describes this path. It starts with an idea in a GitHub issue that has the label `factory-idea`. The label alone authorizes nothing. Planning begins once the factory has checked that a person with write access added it. A planning agent uses `/grill-with-docs` for open questions, `/to-spec` for agreed requirements, and `/to-tickets` for independently deliverable work and dependencies. A complete request can proceed unattended within the project's autonomy level. If a decision is missing, the agent asks in the ticket tracker and ends the run. An answer triggers reassessment.
 
 The orchestrator maps these states to the project's ticket tracker. Only eligible tickets can enter implementation. An explicitly trusted source may bypass manual triage under project policy. Dependency, capacity, risk, and approval rules still apply.
 
