@@ -224,29 +224,32 @@ function parseOrNothing(text: string): unknown {
 const adjustable = z.looseObject({
 	jobs: z.record(z.string(), z.looseObject({ "timeout-minutes": minutes })),
 });
-const writtenJobs = z.object({
-	jobs: z.record(
-		z.string(),
-		z.object({
-			steps: z.array(
-				z.object({
-					uses: z.string().optional(),
-					with: z.record(z.string(), z.unknown()).optional(),
-				}),
-			),
-		}),
-	),
-});
+const object = z.record(z.string(), z.unknown()).catch({});
+/** Every step of a workflow. What does not look like one is left out. */
+function stepsOf(text: string) {
+	const { jobs } = object.parse(parseOrNothing(text));
+	return Object.values(object.parse(jobs)).flatMap((job) =>
+		z
+			.array(object)
+			.catch([])
+			.parse(object.parse(job).steps)
+			.map(({ uses, with: inputs }) => ({
+				uses,
+				inputs: object.parse(inputs),
+			})),
+	);
+}
 /**
  * What a workflow names as the factory's runtime: a commit, or anything else
  * that the project put there. Nothing when it does not run the factory.
  */
 export function runtimeOf(text: string): string | undefined {
-	const { data } = writtenJobs.safeParse(parseOrNothing(text));
-	return Object.values(data?.jobs ?? {})
-		.flatMap(({ steps }) => steps)
+	return stepsOf(text)
 		.flatMap(
-			({ uses }) => /\/actions\/runtime@(.+)$/.exec(uses ?? "")?.[1] ?? [],
+			({ uses }) =>
+				/\/actions\/runtime@(.+)$/.exec(
+					typeof uses === "string" ? uses : "",
+				)?.[1] ?? [],
 		)
 		.at(0);
 }
@@ -283,13 +286,10 @@ export function withoutAdjustments(text: string): string | undefined {
 
 /** The secrets a workflow uses, whatever the configuration names today. */
 export function writtenSecrets(text: string): EntryPointSecrets | undefined {
-	const { data } = writtenJobs.safeParse(parseOrNothing(text));
 	const inputs = Object.assign(
 		{},
-		...Object.values(data?.jobs ?? {}).flatMap(({ steps }) =>
-			steps.map((step) => step.with),
-		),
-	);
+		...stepsOf(text).map((step) => step.inputs),
+	) as Record<string, unknown>;
 	const [engineering, provider, review] = [
 		"engineering-key",
 		"provider-key",

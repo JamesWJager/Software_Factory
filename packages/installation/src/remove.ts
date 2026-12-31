@@ -88,6 +88,11 @@ export function planRemoval(factoryRoot: string, projectRoot: string) {
 			};
 		},
 	);
+	// The workflow goes first. It starts the factory, and telling whether it is the
+	// factory's own can need the configuration.
+	files.sort(
+		(a, b) => Number(b.path === workflowPath) - Number(a.path === workflowPath),
+	);
 	return { files, digest: digest(JSON.stringify([files, source, current])) };
 }
 

@@ -293,6 +293,8 @@ it("keeps a workflow with other edits, and warns if it still runs", () => {
 	for (const edited of [
 		before.replace("fail-fast: false", "fail-fast: true"),
 		`${before}  ours:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+		`${before}  ours:\n    uses: ./.github/workflows/x.yml\n`,
+		`${before}  ours:\n    steps:\n      - with:\n      - run: 1\n        with: {a: 1}\n`,
 		before.replace("      - CI", "      - CI\n      - Ours"),
 		before.replace("timeout-minutes: 90", "timeout-minutes: 900"),
 		before.replaceAll("CLAUDE_KEY", "OTHER_KEY"),
@@ -349,6 +351,13 @@ it("accepts every way to write the same workflow", () => {
 			).toBe("delete");
 		}
 	}
+});
+
+it("removes the workflow first, so that an interruption leaves nothing running", () => {
+	const root = project();
+	install(root, complete);
+	const [first] = planRemoval(process.cwd(), root).files;
+	expect(first).toEqual({ path: workflowPath, action: "delete" });
 });
 
 it("does not bring a workflow of the factory back", () => {
