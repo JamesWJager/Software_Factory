@@ -78,6 +78,35 @@ it("gives the agent trusted instructions and the time its job leaves", async () 
 	});
 });
 
+it("works on what a named App passed on, and says so", async () => {
+	const settings = { authorization: { viaApps: [33] } };
+	const world = setup([works], settings);
+	const { github } = world;
+	github.addIssue(7, ticket);
+	await world.run(world.authorize(7, { id: 34, slug: "other" }));
+	await world.settle("needs-rework");
+	expect(world.labels()).toContain("needs-triage");
+	expect(github.comments.get(7)?.at(-1)?.body).toContain("needs approval");
+	expect(github.pulls.size).toBe(0);
+	await world.run(world.authorize(7, { id: 33, slug: "helper" }));
+	await world.settle("needs-rework");
+	const [pull] = [...github.pulls.values()];
+	expect(pull?.body).toContain(
+		'owner approved the start of this work through the App "helper"',
+	);
+	const { entries } = github.recorded("audit/7.json");
+	expect(entries).toContainEqual(
+		expect.objectContaining({ event: "triaged", by: "owner", via: "helper" }),
+	);
+	expect(entries).toContainEqual(
+		expect.objectContaining({
+			type: "run-started",
+			initiator: "owner",
+			initiatedVia: "helper",
+		}),
+	);
+});
+
 it("does nothing for a ticket nobody authorized", async () => {
 	const world = setup([works]);
 	const issue = world.github.addIssue(7, ticket);

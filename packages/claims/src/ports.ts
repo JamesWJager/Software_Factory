@@ -27,6 +27,8 @@ export type StateStore = {
 
 export type Authorization = {
 	authorizedBy: string;
+	/** The name of the App that passed it on. Absent when done by hand. */
+	authorizedVia?: string;
 	/** Tells this act of authorizing from an earlier or later one. */
 	grant: string;
 	at: Date;

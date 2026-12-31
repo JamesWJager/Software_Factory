@@ -976,3 +976,27 @@ it("tracks the repair of several merges in one ticket", async () => {
 	await breakWith(9, "e2e");
 	expect(repairs()).toHaveLength(2);
 });
+
+it("records the App through which somebody handed a ticket back", async () => {
+	const helper = { id: 33, slug: "helper" };
+	const world = setup("{autonomyLevel: 3, authorization: {viaApps: [33]}}");
+	const factory = await ready(world);
+	await factory.record(7, { id: "stop", type: "escalated", reason: "Look" });
+	world.github.label(7, "ready-for-agent", "owner", "labeled", helper);
+	await factory.sync(7);
+	expect(world.github.recorded("audit/7.json").entries).toContainEqual(
+		expect.objectContaining({ event: "returned", by: "owner", via: "helper" }),
+	);
+});
+
+it("stops trusting an App once the project no longer names it", async () => {
+	const helper = { id: 33, slug: "helper" };
+	const trusting = setup("{autonomyLevel: 3, authorization: {viaApps: [33]}}");
+	const { github } = trusting;
+	await ready(trusting, 7, helper);
+	const factory = trusting.start("autonomyLevel: 3");
+	expect(await claim(factory)).toEqual({ claimed: false, reason: "escalated" });
+	expect(github.comments.get(7)?.at(-1)?.body).toContain(
+		"Nobody with write access authorizes this work any more",
+	);
+});

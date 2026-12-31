@@ -741,7 +741,10 @@ export function ticketOrchestrator(options: {
 						: decision.event),
 					id: input.id,
 					// GitHub says who authorized it, whatever the assessment assumed.
-					...(isReady && { authorizedBy: authorization?.authorizedBy }),
+					...(isReady && {
+						authorizedBy: authorization?.authorizedBy,
+						authorizedVia: authorization?.authorizedVia,
+					}),
 				} as TicketEvent;
 				const next = advance(document, event);
 				return {
@@ -875,11 +878,12 @@ export function ticketOrchestrator(options: {
 	async function describe(ticket: number, runs: RunDescription[]) {
 		await update(ticket, (state) => {
 			const current = known(state, ticket);
-			const { authorizedBy: initiator } = current.record;
+			const { authorizedBy: initiator, authorizedVia } = current.record;
 			const entries = runs.map((run) => ({
 				type: "run-started" as const,
 				at: now().toISOString(),
 				...(initiator !== undefined && { initiator }),
+				...(authorizedVia !== undefined && { initiatedVia: authorizedVia }),
 				...run,
 			}));
 			return {
@@ -1582,7 +1586,12 @@ export function ticketOrchestrator(options: {
 				return undefined;
 			return state === "needs-info"
 				? { id, type: "clarified" }
-				: { id, type: "returned", returnedBy: authorization.authorizedBy };
+				: {
+						id,
+						type: "returned",
+						returnedBy: authorization.authorizedBy,
+						returnedVia: authorization.authorizedVia,
+					};
 		}
 		return undefined;
 	}

@@ -29,7 +29,7 @@ The GitHub adapter follows these rules.
 
 Each state is an issue label. A ticket needs exactly one. The factory adds the new label before it removes the old one, so an interrupted change leaves two rather than none, and repeating it finishes the job. It leaves the labels alone while an approval waits to be read, which takes about a minute.
 
-Someone with write, maintain or admin access authorizes work by adding `ready-for-agent`. The factory checks who added it, because an issue form or a person with less access can set the same label. A label added by another App does not count, even with a person's token, and neither does one on a closed ticket.
+Someone with write, maintain or admin access authorizes work by adding `ready-for-agent`. The factory checks who added it, because an issue form or a person with less access can set the same label. A label added by an App does not count, even with a person's token, unless the project [names that App](configuration.md#let-an-app-approve-work-for-you) and the person has that access. One on a closed ticket never counts.
 
 Prerequisites come from GitHub's issue dependencies and from a `Blocked by` line or section in the text. Each must be closed as completed. One closed as not planned, or one the factory cannot read, still holds the ticket back. The factory reads only its own repository, so link a prerequisite in another one as a dependency. Named only in the text, it holds the ticket until someone removes it.
 

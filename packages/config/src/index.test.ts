@@ -131,6 +131,37 @@ it("keeps App keys apart from the credential agents run with", () => {
 	).toThrow("credentials.providerSecret");
 });
 
+it("lets a project name the Apps that may pass on an authorization", () => {
+	const { authorization } = parseProjectConfig(
+		"authorization: {viaApps: [33]}",
+	);
+	expect(authorization).toEqual({ viaApps: [33] });
+	expect(parseProjectConfig("{}")).not.toHaveProperty("authorization");
+	for (const source of [
+		"authorization: {viaApps: []}",
+		"authorization: {viaApps: [claude]}",
+		"authorization: {viaApps: 33}",
+		"authorization: {}",
+		"authorization: {anyApp: true}",
+	])
+		expect(() => parseProjectConfig(source)).toThrow(
+			"Invalid project configuration at authorization",
+		);
+});
+
+it.each([
+	"engineering",
+	"review",
+])("never lets the factory's %s App authorize work", (role) => {
+	expect(() =>
+		parseProjectConfig(
+			`{identities: {${role}: {appId: 11}}, authorization: {viaApps: [33, 11]}}`,
+		),
+	).toThrow(
+		"Invalid project configuration at authorization.viaApps (The factory's own Apps cannot authorize work)",
+	);
+});
+
 it("does not echo submitted secret values or unknown keys in errors", () => {
 	expect(() =>
 		parseProjectConfig("credentials: {sk-ant-fake: sk-ant-example}"),

@@ -81,6 +81,19 @@ App on every repository where it is installed. Create a separate pair for a proj
 that is sensitive or that people you trust less can administer. To replace a key,
 generate a new one, update it in every project, and then delete the old one.
 
+### Let an App approve work for you
+
+By default, only a person who adds the `ready-for-agent` label by hand can approve work on a ticket. If you want an assistant to do it for you, name the GitHub App it uses:
+
+```yaml
+authorization:
+  viaApps: [1236702]
+```
+
+`viaApps` holds App IDs. The number above belongs to the GitHub App of Claude. To find another one, open the timeline of an issue that the App labeled (`GET /repos/{owner}/{repo}/issues/{number}/timeline`) and read `performed_via_github_app.id`.
+
+The App has to act for a person who has write access. A label that it adds in its own name does not count. The factory's own two Apps cannot be listed. Read [what this gives away](security.md#approvals-through-an-app) first.
+
 ## Connect Claude Code
 
 The factory implements tickets from `autonomyLevel: 2` and reviews pull requests from level 3, which also needs `identities.review`. Name the secret with your Claude credential in `credentials.providerSecret`. It can be an API key, or a subscription token made with `claude setup-token`. Costs in the budget are Claude Code's own estimates and can differ from your bill. See [how a run is limited](security.md#claude-code).

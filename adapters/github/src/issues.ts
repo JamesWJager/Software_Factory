@@ -52,7 +52,9 @@ const eventSchema = z.object({
 	/** Set when a commit did it through its message. */
 	commit_id: z.string().nullish(),
 	/** Set when an App acted with a person's token. */
-	performed_via_github_app: z.unknown().optional(),
+	performed_via_github_app: z
+		.object({ id: z.number().optional(), slug: z.string().optional() })
+		.nullish(),
 });
 
 /** The label by which someone with authority starts work on a ticket. */
@@ -119,9 +121,14 @@ function writtenBlockers(issue: Issue, repository: string) {
 /**
  * GitHub Issues as the ticket tracker. Every change can be repeated safely, so
  * an interrupted one is finished by doing it again. `self` is the login of the
- * App whose token the client uses, such as `factory-engineering[bot]`.
+ * App whose token the client uses, such as `factory-engineering[bot]`. `viaApps`
+ * are the IDs of the Apps that may pass on a person's authorization.
  */
-export function issueTracker(client: GitHubClient, self: string) {
+export function issueTracker(
+	client: GitHubClient,
+	self: string,
+	viaApps: number[] = [],
+) {
 	async function issue(number: number) {
 		const found = await client.get(`/issues/${number}`, issueSchema);
 		if (found.pull_request) throw Error(`#${number} is a pull request`);
@@ -233,7 +240,8 @@ export function issueTracker(client: GitHubClient, self: string) {
 		/**
 		 * Who authorized work on the ticket, if anyone with authority did. The
 		 * label alone proves nothing: issue forms and people without write
-		 * access can set it. The factory's own changes to it are ignored.
+		 * access can set it. An App that acts for a person counts only when the
+		 * project names it. The factory's own changes to it are ignored.
 		 */
 		async authorization(number: number): Promise<Authorization | undefined> {
 			if ((await issue(number)).state !== "open") return undefined;
@@ -247,10 +255,11 @@ export function issueTracker(client: GitHubClient, self: string) {
 					label?.name.toLowerCase() === authorizingLabel &&
 					actor?.login !== self,
 			);
+			const app = last?.performed_via_github_app;
 			if (
 				last?.event !== "labeled" ||
 				last.actor?.type !== "User" ||
-				last.performed_via_github_app ||
+				(app && !(app.id !== undefined && viaApps.includes(app.id))) ||
 				last.id === undefined ||
 				last.created_at === undefined
 			)
@@ -259,6 +268,7 @@ export function issueTracker(client: GitHubClient, self: string) {
 			return (await canWrite(login))
 				? {
 						authorizedBy: login,
+						...(app && { authorizedVia: app.slug ?? String(app.id) }),
 						grant: String(last.id),
 						at: new Date(last.created_at),
 					}

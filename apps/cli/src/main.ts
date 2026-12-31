@@ -226,6 +226,7 @@ const commands: Record<
 				autonomyLevel: config.autonomyLevel,
 				permissions: effectivePermissions(config),
 				humanApproval: approvalCategories(config),
+				authorization: config.authorization,
 			});
 		},
 	},

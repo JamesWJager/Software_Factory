@@ -302,6 +302,25 @@
       },
       "additionalProperties": false
     },
+    "authorization": {
+      "type": "object",
+      "properties": {
+        "viaApps": {
+          "minItems": 1,
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "required": [
+        "viaApps"
+      ],
+      "additionalProperties": false
+    },
     "credentials": {
       "default": {},
       "type": "object",

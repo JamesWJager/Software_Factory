@@ -103,7 +103,11 @@ async function prepare(options: {
 	/** An agent can leave the team while its work is still open. */
 	const nameOf = (agent: string) =>
 		team.agents.find(({ id }) => id === agent)?.name ?? agent;
-	const tracker = issueTracker(tickets.client, tickets.login);
+	const tracker = issueTracker(
+		tickets.client,
+		tickets.login,
+		config.authorization?.viaApps,
+	);
 	const pulls = pullRequests(changes.client, {
 		self: changes.login,
 		baseBranch: await changes.client.defaultBranch(),

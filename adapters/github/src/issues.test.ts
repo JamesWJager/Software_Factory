@@ -11,8 +11,11 @@ function setup() {
 		wait: async () => {},
 		now: () => new Date(),
 	});
-	return { github, tracker: issueTracker(client, app.login) };
+	/** A tracker for a project that names Apps to pass on an authorization. */
+	const trust = (viaApps: number[]) => issueTracker(client, app.login, viaApps);
+	return { github, tracker: issueTracker(client, app.login), trust };
 }
+const helper = { id: 33, slug: "helper" };
 const labels = (github: FakeGitHub, number = 7) =>
 	github.issues.get(number)?.labels.map((label) => label.name);
 
@@ -226,7 +229,7 @@ it.each([
 	[
 		"an App labeled it with the owner's token",
 		(github: FakeGitHub) =>
-			github.label(7, "ready-for-agent", "owner", "labeled", "helper"),
+			github.label(7, "ready-for-agent", "owner", "labeled", helper),
 	],
 	[
 		"an outsider labeled it again after the owner",
@@ -255,6 +258,66 @@ it.each([
 	github.addIssue(7);
 	arrange(github);
 	expect(await tracker.authorization(7)).toBeUndefined();
+});
+
+it("accepts an authorization that a named App passed on", async () => {
+	const { github, trust } = setup();
+	github.addIssue(7);
+	github.label(7, "ready-for-agent", "owner", "labeled", helper);
+	expect(await trust([99, helper.id]).authorization(7)).toEqual({
+		authorizedBy: "owner",
+		authorizedVia: "helper",
+		grant: expect.any(String),
+		at: github.now,
+	});
+	// By hand, no App is named.
+	github.label(7, "ready-for-agent", "owner");
+	expect(await trust([helper.id]).authorization(7)).not.toHaveProperty(
+		"authorizedVia",
+	);
+});
+
+it.each<[string, (github: FakeGitHub) => void]>([
+	[
+		"another App passed it on, whatever it calls itself",
+		(github) =>
+			github.label(7, "ready-for-agent", "owner", "labeled", {
+				id: 99,
+				slug: helper.slug,
+			}),
+	],
+	[
+		"the person behind the App has no write access",
+		(github) =>
+			github.label(7, "ready-for-agent", "reporter", "labeled", helper),
+	],
+	[
+		"the App did it in its own name",
+		(github) => {
+			github.permissions.set("helper[bot]", "admin");
+			const bot = { login: "helper[bot]", type: "Bot" };
+			github.label(7, "ready-for-agent", bot, "labeled", helper);
+		},
+	],
+	[
+		"GitHub does not say which App it was",
+		(github) =>
+			github.label(7, "ready-for-agent", "owner", "labeled", {
+				slug: helper.slug,
+			} as typeof helper),
+	],
+	[
+		"the App took the label off again",
+		(github) => {
+			github.label(7, "ready-for-agent", "owner", "labeled", helper);
+			github.label(7, "ready-for-agent", "owner", "unlabeled", helper);
+		},
+	],
+])("trusts one App and still finds no authorization when %s", async (_case, arrange) => {
+	const { github, trust } = setup();
+	github.addIssue(7);
+	arrange(github);
+	expect(await trust([helper.id]).authorization(7)).toBeUndefined();
 });
 
 it("does not guess about authorization when GitHub fails", async () => {

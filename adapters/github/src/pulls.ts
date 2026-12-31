@@ -58,7 +58,10 @@ const emptyBlob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
 /** GitHub lists no more files than this, and does not say that some are left out. */
 const mostFiles = 300;
 
-type Subject = Pick<TicketRecord, "ticket" | "pastMerges">;
+type Subject = Pick<
+	TicketRecord,
+	"ticket" | "pastMerges" | "authorizedBy" | "authorizedVia"
+>;
 /** One branch per ticket, and another for a fix after each merge. */
 function branchOf({ ticket, pastMerges = [] }: Subject) {
 	const round = pastMerges.length + 1;
@@ -144,7 +147,11 @@ export function pullRequests(
 	}
 
 	/** The words of the pull request come from its commit, so any run can add it. */
-	async function openPullRequest(branch: string, { message }: Commit) {
+	async function openPullRequest(
+		branch: string,
+		{ message }: Commit,
+		{ authorizedBy, authorizedVia }: Subject,
+	) {
 		const [title = "", ...rest] = message.split("\n");
 		const agent = readTrailer(
 			rest.find((line) => line.startsWith(agentTrailer)),
@@ -160,8 +167,14 @@ export function pullRequests(
 			)
 			.join("\n")
 			.trim();
+		const approval =
+			authorizedBy !== undefined && authorizedVia !== undefined
+				? inert(
+						` ${authorizedBy} approved the start of this work through the App "${authorizedVia}".`,
+					)
+				: "";
 		const body = [
-			`Written by ${agent ? `the **${nameOf(agent)}** agent` : "an agent"} for ticket #${ticket}.`,
+			`Written by ${agent ? `the **${nameOf(agent)}** agent` : "an agent"} for ticket #${ticket}.${approval}`,
 			...(words ? [words] : []),
 			`---\n*${whoseWord}*`,
 		].join("\n\n");
@@ -279,7 +292,8 @@ export function pullRequests(
 					z.unknown(),
 				);
 			return {
-				pullRequest: pull?.number ?? (await openPullRequest(branch, head)),
+				pullRequest:
+					pull?.number ?? (await openPullRequest(branch, head, record)),
 				head: head.sha,
 			};
 		},
@@ -390,7 +404,8 @@ export function pullRequests(
 			const found = await publishedCommit(branch, pull, runId);
 			return (
 				found && {
-					pullRequest: pull?.number ?? (await openPullRequest(branch, found)),
+					pullRequest:
+						pull?.number ?? (await openPullRequest(branch, found, record)),
 					head: found.sha,
 				}
 			);

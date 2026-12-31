@@ -144,6 +144,15 @@ it.concurrent("explains the effective permissions of a project configuration", a
 	});
 });
 
+it.concurrent("shows which Apps may pass on an authorization", async () => {
+	const file = join(workspace, "via-apps.yml");
+	writeFileSync(file, "authorization: {viaApps: [33]}");
+	const { stdout } = await start(["permissions", file]);
+	expect(JSON.parse(stdout)).toMatchObject({
+		authorization: { viaApps: [33] },
+	});
+});
+
 it.concurrent.each([
 	["invalid", "autonomyLevel: 4"],
 	["missing", undefined],
