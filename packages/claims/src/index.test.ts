@@ -774,3 +774,95 @@ it.each([
 		expect((await factory.read(7)).record?.state).toBe("needs-rework");
 	} else expect(record?.state).toBe("ready-for-human");
 });
+
+it("covers only the words a person saw when they authorized a ticket", async () => {
+	const world = setup();
+	const { github, start } = world;
+	const issue = github.addIssue(7, { labels: [{ name: "needs-triage" }] });
+	const factory = start();
+	const seen = (await factory.read(7)).contentDigest;
+	github.label(7, "ready-for-agent", "owner");
+	// Somebody edits the ticket before the factory gets to look at it.
+	issue.body = "## Acceptance criteria\n- [ ] Something else";
+	await factory.authorize({
+		ticket: 7,
+		contentDigest: seen,
+		at: github.now,
+	});
+	await factory.sync(7);
+	const { contentDigest } = await factory.read(7);
+	const event = {
+		type: "triaged",
+		outcome: "ready",
+		authorizedBy: "owner",
+	} as const;
+	const triage = () =>
+		factory.triage({
+			ticket: 7,
+			id: `triage-${github.requests.length}`,
+			contentDigest,
+			decision: { kind: "decided", event },
+		});
+	expect(await triage()).toEqual({ kind: "unauthorized" });
+	// The label is added again, now for the new words.
+	github.label(7, "ready-for-agent", "owner");
+	await factory.authorize({ ticket: 7, contentDigest, at: github.now });
+	expect(await triage()).toMatchObject({ kind: "applied" });
+});
+
+it("looks after a ticket only once it carries a state", async () => {
+	const world = setup();
+	world.github.addIssue(7);
+	const factory = world.start();
+	await factory.sync(7);
+	expect((await factory.read(7)).record).toBeUndefined();
+	world.github.label(7, "needs-triage", "owner");
+	await factory.sync(7);
+	expect(world.tasks()).toEqual([[7, "triage"]]);
+	Object.assign(world.github.issues.get(7) ?? {}, { state: "closed" });
+	await factory.sync(7);
+	expect(world.labels()).toEqual(["ready-for-human"]);
+});
+
+it("stops when runs keep ending without a result", async () => {
+	const world = setup();
+	const factory = await ready(world);
+	world.tasks();
+	const release = async (runId: string) => {
+		expect((await claim(factory, runId)).claimed).toBe(true);
+		await factory.finish({
+			ticket: 7,
+			runId,
+			usage,
+			result: { type: "released" },
+		});
+	};
+	await release("run-1");
+	await release("run-2");
+	expect(world.tasks()).toEqual([
+		[7, "implement"],
+		[7, "implement"],
+	]);
+	await release("run-3");
+	expect(world.tasks()).toEqual([]);
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.github.comments.get(7)?.at(-1)?.body).toContain(
+		"3 runs in a row",
+	);
+	// Whoever fixed the cause hands it back, and the count starts again.
+	world.github.label(7, "ready-for-agent", "owner");
+	await factory.sync(7);
+	expect(world.tasks()).toEqual([[7, "triage"]]);
+});
+
+it("keeps a run within the time its job has", async () => {
+	const world = setup("autonomyLevel: 3\nbudgets: { maxRuntimeSeconds: 600 }");
+	const factory = await ready(world);
+	expect(
+		await factory.claim({
+			ticket: 7,
+			runId: "run-1",
+			atMost: { runtimeSeconds: 300 },
+		}),
+	).toMatchObject({ claimed: true, limits: { runtimeSeconds: 300 } });
+});

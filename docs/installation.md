@@ -27,7 +27,7 @@ Pass `--mode` to stop if the project is not what you expected.
 
 Inspect manifests, frameworks, databases, test commands, documentation, existing agent guidance, CI, deployment configuration, and safeguards. Offer an optional AI assessment of architecture and gaps. Obtain explicit authorization before sending repository contents to a provider. Present the proposed team, configuration, and documentation needs for review.
 
-Keep the minimal project configuration in `.factory/config.yml` and exact revisions in `.factory/factory.lock`. Setup also writes `.github/workflows/software-factory.yml`, a [thin workflow](adr/0010-thin-entry-points.md) that runs the pinned factory. For now it only checks that the runtime fits the project when you start it by hand. Projects can add local `agents/`, `skills/`, `policies/`, and `environments/` under `.factory/`. Keep secret values out of these files.
+Keep the minimal project configuration in `.factory/config.yml` and exact revisions in `.factory/factory.lock`. Setup also writes `.github/workflows/software-factory.yml`, a [thin workflow](adr/0010-thin-entry-points.md) that runs the pinned factory. Until the configuration names the engineering App and the provider secret, it only checks that the runtime fits the project when you start it by hand. After that, run setup again to get the jobs that [work on tickets](ticket-lifecycle.md#from-a-ticket-to-a-pull-request). Projects can add local `agents/`, `skills/`, `policies/`, and `environments/` under `.factory/`. Keep secret values out of these files.
 
 ### Preview the plan
 

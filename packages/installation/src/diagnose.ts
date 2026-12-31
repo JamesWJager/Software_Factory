@@ -109,7 +109,12 @@ export function diagnose(input: {
 					"warning",
 					"Belongs to another factory revision. Run setup to update it.",
 				);
-			const problem = assessWorkflow(factoryRoot, projectRoot, factory);
+			const problem = assessWorkflow(
+				factoryRoot,
+				projectRoot,
+				loadProjectConfig(join(projectRoot, configPath)),
+				factory,
+			);
 			if (problem) throw Error(problem);
 			report("workflow", "ok", "What setup wrote, apart from your time limits");
 		});

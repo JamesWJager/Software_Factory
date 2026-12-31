@@ -1,34 +1,43 @@
+import type { ProjectConfig } from "../../config/src/index.js";
 import {
+	entryPointOf,
 	readAdjustments,
-	readCompatibility,
 	renderEntryPoint,
 	workflowPath,
+	writtenSecrets,
 } from "../../distribution/src/index.js";
 import { readProjectFile } from "./files.js";
 
 /** What setup would write, keeping the project's own time limits if it can. */
 export function proposeWorkflow(
 	factoryRoot: string,
+	config: ProjectConfig,
 	revision: string,
 	current: string | undefined,
 ): { content: string; isOurs: boolean } {
-	const compatibility = readCompatibility(factoryRoot);
+	const entryPoint = entryPointOf(factoryRoot, config, revision);
 	const pinned = /runtime@([a-f0-9]{40})\b/.exec(current ?? "")?.[1];
 	const read =
 		current !== undefined && pinned !== undefined
-			? readAdjustments(current, { compatibility, revision: pinned })
+			? readAdjustments(current, {
+					...entryPoint,
+					revision: pinned,
+					// The project may have named other secrets since.
+					secrets: writtenSecrets(current),
+				})
 			: undefined;
 	if (!read || "problem" in read)
 		return {
-			content: renderEntryPoint({ compatibility, revision }),
+			content: renderEntryPoint(entryPoint),
 			isOurs: false,
 		};
 	return {
 		// Comments and formatting stay until there is something to change.
 		content:
-			pinned === revision && current !== undefined
+			current !== undefined &&
+			!("problem" in readAdjustments(current, entryPoint))
 				? current
-				: renderEntryPoint({ compatibility, revision }, read.adjustments),
+				: renderEntryPoint(entryPoint, read.adjustments),
 		isOurs: true,
 	};
 }
@@ -37,13 +46,16 @@ export function proposeWorkflow(
 export function assessWorkflow(
 	factoryRoot: string,
 	projectRoot: string,
+	config: ProjectConfig,
 	revision: string,
 ): string | undefined {
 	const current = readProjectFile(projectRoot, workflowPath);
 	if (current === undefined)
 		return `${workflowPath} is missing. Run setup to write it`;
-	const compatibility = readCompatibility(factoryRoot);
-	const read = readAdjustments(current, { compatibility, revision });
+	const read = readAdjustments(
+		current,
+		entryPointOf(factoryRoot, config, revision),
+	);
 	return "problem" in read
 		? `${workflowPath}: ${read.problem}. Undo the edit, or delete the file and run setup`
 		: undefined;

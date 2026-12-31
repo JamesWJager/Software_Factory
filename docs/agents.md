@@ -40,7 +40,7 @@ Validation rejects missing references and cycles, including in unused bundles. R
 
 ## Give an agent its instructions
 
-[Each run](../packages/instructions/src/index.ts) gets one text, in this order. No workflow starts a run yet.
+[Each run](../packages/instructions/src/index.ts) gets one text, in this order.
 
 1. The factory's own rules for the run and the task. Nothing after them can change them.
 2. The guidance of the specialist, after that of the agents it extends.

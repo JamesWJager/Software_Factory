@@ -181,6 +181,7 @@ it.each([
 	expect(await tracker.authorization(7)).toEqual({
 		authorizedBy: "dev",
 		grant: expect.any(String),
+		at: github.now,
 	});
 });
 
@@ -193,6 +194,7 @@ it("accepts a role an organization based on write access", async () => {
 	expect(await tracker.authorization(7)).toEqual({
 		authorizedBy: "dev",
 		grant: expect.any(String),
+		at: github.now,
 	});
 });
 

@@ -35,8 +35,10 @@ const requestSchema = z.strictObject({
 	ticket: z.number().int().positive(),
 	role: z.enum(runRoles),
 	at: z.iso.datetime(),
+	/** When the run can no longer be alive, if whoever starts it knows. */
+	until: z.iso.datetime().optional(),
 	/** Ask for less than everything left, so that parallel runs can share it. */
-	atMost: usageSchema.partial().strict().optional(),
+	atMost: limitsSchema.optional(),
 });
 export type RunRequest = z.infer<typeof requestSchema>;
 
@@ -212,7 +214,10 @@ export function admitRun(
 
 	const limits: RunLimits = { ...atMost };
 	if (budgets.maxRuntimeSeconds !== undefined)
-		limits.runtimeSeconds = budgets.maxRuntimeSeconds;
+		limits.runtimeSeconds = Math.min(
+			budgets.maxRuntimeSeconds,
+			limits.runtimeSeconds ?? Number.POSITIVE_INFINITY,
+		);
 	const remaining = (cap: number, meter: Meter, runs: LedgerRun[]) => {
 		const unspent = total([cap, ...runs.map((run) => -used(run, meter))]);
 		const held = runs.map((run) => -reserved(run, meter));

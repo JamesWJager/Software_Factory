@@ -66,7 +66,7 @@ credential in `factory-agents`. [Provisioning](installation.md#provision-github)
 
 ## Connect Claude Code
 
-Name the secret with your Claude credential in `credentials.providerSecret`. It can be an API key, or a subscription token made with `claude setup-token`. Costs in the budget are Claude Code's own estimates and can differ from your bill. See [how a run is limited](security.md#claude-code).
+The factory implements tickets from `autonomyLevel: 2`. Name the secret with your Claude credential in `credentials.providerSecret`. It can be an API key, or a subscription token made with `claude setup-token`. Costs in the budget are Claude Code's own estimates and can differ from your bill. See [how a run is limited](security.md#claude-code).
 
 ## Size the work
 

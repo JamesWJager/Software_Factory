@@ -77,6 +77,10 @@ export function createClient(options: {
 		async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
 			return (await perform(request("GET", root + path), schema)).data;
 		},
+		async defaultBranch() {
+			const schema = z.object({ default_branch: z.string().min(1) });
+			return (await perform(request("GET", root), schema)).data.default_branch;
+		},
 		/** Reads a whole list, or fails. It never returns only part of one. */
 		async list<T>(
 			path: string,

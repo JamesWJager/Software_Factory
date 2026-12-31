@@ -2,12 +2,14 @@ import { isDeepStrictEqual } from "node:util";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
-import type { Compatibility } from "./compatibility.js";
+import { type Compatibility, readCompatibility } from "./compatibility.js";
 
 /** Holds the App keys. Only trusted jobs, which run no agent's code, use it. */
 export const trustedEnvironment = "factory-trusted";
 /** Holds what agents need, which is never a GitHub credential. */
 export const agentEnvironment = "factory-agents";
+/** The message by which the factory starts its own work. */
+export const workEvent = "factory-work";
 export const workflowPath = ".github/workflows/software-factory.yml";
 
 /** Every credential the factory uses, and the one environment it belongs in. */
@@ -39,40 +41,184 @@ export type EntryPoint = {
 	compatibility: Pick<Compatibility, "repository" | "entryPoint">;
 	/** The factory commit to run. */
 	revision: string;
+	/** Names of the secrets. Without all of them, the factory cannot work yet. */
+	secrets?: EntryPointSecrets | undefined;
 };
+export type EntryPointSecrets = { engineering: string; provider: string };
+
+/** The secrets a workflow needs, once the project has named every one. */
+export function entryPointSecrets({
+	identities,
+	credentials,
+}: ProjectConfig): EntryPointSecrets | undefined {
+	const engineering = identities.engineering?.privateKeySecret;
+	const provider = credentials.providerSecret;
+	return engineering && provider ? { engineering, provider } : undefined;
+}
 
 const minutes = z.number().int().min(1).max(360);
 /** What a project may change: how long each job may take. */
 export type Adjustments = { timeouts: Record<string, number> };
 
 function workflow(
-	{ compatibility, revision }: EntryPoint,
+	{ compatibility, revision, secrets }: EntryPoint,
 	{ timeouts }: Adjustments,
 ) {
+	const runtime = {
+		uses: `${compatibility.repository}/.github/actions/runtime@${revision}`,
+		with: { revision, "entry-point": compatibility.entryPoint },
+	};
+	const stage = (name: string, inputs: object) => ({
+		...runtime,
+		with: { ...runtime.with, stage: name, ...inputs },
+	});
+	const checkout = (inputs: object = {}) => ({
+		uses: checkoutAction,
+		with: { ...inputs, "persist-credentials": false },
+	});
+	const expression = (text: string) => `\${{ ${text} }}`;
+	const secret = (name: string) => expression(`secrets.${name}`);
 	const job = (name: string, timeout: number, definition: object) => ({
 		[name]: {
-			"runs-on": "ubuntu-latest",
+			// Fixed, since an agent's sandbox depends on how the system is set up.
+			"runs-on": "ubuntu-24.04",
 			"timeout-minutes": timeouts[name] ?? timeout,
 			...definition,
 		},
 	});
+	const name = "Software Factory";
+	const contents = { contents: "read" };
+	if (!secrets)
+		return {
+			name,
+			on: { workflow_dispatch: {} },
+			permissions: {},
+			jobs: job("verify", 10, {
+				permissions: contents,
+				steps: [checkout(), runtime],
+			}),
+		};
+	const handoff = {
+		base: expression("needs.decide.outputs.base"),
+		request: expression("needs.decide.outputs.request"),
+	};
 	return {
-		name: "Software Factory",
-		on: { workflow_dispatch: {} },
+		name,
+		// All of these run the workflow of the default branch, not a proposed one.
+		on: {
+			issues: { types: ["opened", "edited", "labeled", "reopened", "closed"] },
+			issue_comment: { types: ["created"] },
+			pull_request_target: { types: ["synchronize", "closed"] },
+			repository_dispatch: { types: [workEvent] },
+			schedule: [{ cron: "17 * * * *" }],
+			workflow_dispatch: {},
+		},
 		permissions: {},
 		jobs: {
-			...job("verify", 10, {
-				permissions: { contents: "read" },
+			...job("decide", 20, {
+				// The factory's own changes to tickets need no answer.
+				if: "github.event_name == 'repository_dispatch' || github.event.sender.type != 'Bot'",
+				environment: trustedEnvironment,
+				permissions: contents,
+				outputs: Object.fromEntries(
+					["trusted", "base", "request"].map((output) => [
+						output,
+						expression(`steps.factory.outputs.${output}`),
+					]),
+				),
 				steps: [
-					{ uses: checkoutAction, with: { "persist-credentials": false } },
+					checkout({
+						ref: expression("github.event.repository.default_branch"),
+					}),
 					{
-						uses: `${compatibility.repository}/.github/actions/runtime@${revision}`,
-						with: { revision, "entry-point": compatibility.entryPoint },
+						id: "factory",
+						...stage("decide", {
+							"engineering-key": secret(secrets.engineering),
+						}),
 					},
+				],
+			}),
+			...job("agent", 90, {
+				needs: "decide",
+				if: "needs.decide.outputs.request != ''",
+				environment: agentEnvironment,
+				permissions: contents,
+				steps: [
+					stage("agent", {
+						...handoff,
+						"provider-key": secret(secrets.provider),
+					}),
+				],
+			}),
+			...job("publish", 20, {
+				needs: ["decide", "agent"],
+				// Also when the agent's job broke, so that its ticket is let go.
+				if: "always() && needs.decide.outputs.request != ''",
+				environment: trustedEnvironment,
+				permissions: contents,
+				steps: [
+					checkout({ ref: expression("needs.decide.outputs.trusted") }),
+					stage("publish", {
+						...handoff,
+						"engineering-key": secret(secrets.engineering),
+					}),
 				],
 			}),
 		},
 	};
+}
+
+/** What the workflow of a project depends on, at one factory revision. */
+export const entryPointOf = (
+	factoryRoot: string,
+	config: ProjectConfig,
+	revision: string,
+): EntryPoint => ({
+	compatibility: readCompatibility(factoryRoot),
+	revision,
+	secrets: entryPointSecrets(config),
+});
+
+/** Every time limit setup writes, by the name of its job. */
+export const defaultTimeouts = (entryPoint: EntryPoint) =>
+	Object.fromEntries(
+		Object.entries(workflow(entryPoint, { timeouts: {} }).jobs).map(
+			([name, job]) => [name, job["timeout-minutes"]],
+		),
+	);
+
+const writtenJobs = z.object({
+	jobs: z.record(
+		z.string(),
+		z.object({
+			steps: z.array(
+				z.object({ with: z.record(z.string(), z.unknown()).optional() }),
+			),
+		}),
+	),
+});
+/** The secrets a workflow uses, whatever the configuration names today. */
+export function writtenSecrets(text: string): EntryPointSecrets | undefined {
+	let found: unknown;
+	try {
+		found = parse(text);
+	} catch {
+		return undefined;
+	}
+	const { data } = writtenJobs.safeParse(found);
+	const inputs = Object.assign(
+		{},
+		...Object.values(data?.jobs ?? {}).flatMap(({ steps }) =>
+			steps.map((step) => step.with),
+		),
+	);
+	const [engineering, provider] = ["engineering-key", "provider-key"].map(
+		(input) =>
+			/^\$\{\{ secrets\.([A-Z_][A-Z0-9_]*) \}\}$/.exec(
+				String(inputs[input]),
+			)?.[1],
+	);
+	return engineering && provider ? { engineering, provider } : undefined;
 }
 
 /**

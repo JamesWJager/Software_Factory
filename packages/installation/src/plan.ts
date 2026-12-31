@@ -207,6 +207,7 @@ export function planInstallation(input: {
 		});
 	const workflow = proposeWorkflow(
 		factoryRoot,
+		choices,
 		factoryRevision,
 		currentWorkflow,
 	);

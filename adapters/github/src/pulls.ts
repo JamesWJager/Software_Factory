@@ -37,6 +37,13 @@ function branchOf({ ticket, pastMerges = [] }: Subject) {
 	return `factory/ticket-${ticket}${round > 1 ? `-${round}` : ""}`;
 }
 
+/** The ticket that a branch of the factory belongs to. */
+export function ticketOfBranch(branch: string) {
+	const [, ticket] =
+		/^factory\/ticket-([1-9]\d{0,9})(-\d+)?$/.exec(branch) ?? [];
+	return ticket === undefined ? undefined : Number(ticket);
+}
+
 const trailer = "Factory-Run: ";
 /** The run that made a commit. Its text cannot contain such a line itself. */
 const runOf = ({ message }: Commit) => {
@@ -181,6 +188,16 @@ export function pullRequests(
 	}
 
 	return {
+		/**
+		 * The branch for this ticket, if somebody else put commits on it. Work on
+		 * the ticket could not be published there.
+		 */
+		async foreignBranch(record: Subject & Pick<TicketRecord, "head">) {
+			const branch = branchOf(record);
+			const found = await readRef(client, `heads/${branch}`);
+			return found === undefined || found === record.head ? undefined : branch;
+		},
+
 		async publish(
 			input: Publication,
 		): Promise<{ pullRequest: number; head: string }> {

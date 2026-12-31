@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, posix } from "node:path";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import { defaultTeam, type ProjectConfig } from "../../config/src/index.js";
@@ -239,6 +239,15 @@ function loadTeam(root: string, name: string) {
 		if (!team.agents.includes(required))
 			throw Error(`Required agent is not in the team: ${required}`);
 	return team;
+}
+
+/** The factory revision that code belongs to, wherever it was built or runs. */
+export function findFactoryRoot(directory: string): string {
+	if (existsSync(join(directory, "vendor/mattpocock/provenance.json")))
+		return directory;
+	const parent = dirname(directory);
+	if (parent === directory) throw Error("Cannot find the factory registry");
+	return findFactoryRoot(parent);
 }
 
 /** Everything the factory ships, read and validated from its own revision. */

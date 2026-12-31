@@ -29,6 +29,7 @@ export type Authorization = {
 	authorizedBy: string;
 	/** Tells this act of authorizing from an earlier or later one. */
 	grant: string;
+	at: Date;
 };
 
 /** The ticket tracker. Every change can be repeated without a second effect. */
