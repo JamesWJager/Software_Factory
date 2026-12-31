@@ -43,7 +43,20 @@ const provenanceSchema = z.strictObject({
 	skills: z.record(id, z.record(z.string(), digest)),
 });
 
-/** The SHA-256 digest of every file below a folder of guidance. */
+/**
+ * The SHA-256 digest of a text file. Git for Windows changes the line endings of
+ * a checkout by default, and the same text has to give the same digest there.
+ */
+function fileDigest(path: string) {
+	return (
+		createHash("sha256")
+			// Latin-1 keeps every other byte as it is.
+			.update(readFileSync(path, "latin1").replaceAll("\r\n", "\n"), "latin1")
+			.digest("hex")
+	);
+}
+
+/** The digest of every file below a folder of guidance. */
 function guidanceFiles(root: string, directory = ""): Record<string, string> {
 	const hashes: Record<string, string> = Object.create(null);
 	for (const entry of readdirSync(join(root, directory), {
@@ -51,10 +64,7 @@ function guidanceFiles(root: string, directory = ""): Record<string, string> {
 	})) {
 		const path = posix.join(directory, entry.name);
 		if (entry.isDirectory()) Object.assign(hashes, guidanceFiles(root, path));
-		else if (entry.isFile())
-			hashes[path] = createHash("sha256")
-				.update(readFileSync(join(root, path)))
-				.digest("hex");
+		else if (entry.isFile()) hashes[path] = fileDigest(join(root, path));
 		else throw Error(`Invalid guidance file: ${path}`);
 	}
 	return hashes;
@@ -408,10 +418,7 @@ function loadProjectTeam(
 		for (const capability of member.capabilities)
 			if (member.source === "project" && reserved.includes(capability))
 				throw Error(`Reserved capability for ${member.id}: ${capability}`);
-	const shipped = (path: string) =>
-		createHash("sha256")
-			.update(readFileSync(join(factoryRoot, path)))
-			.digest("hex");
+	const shipped = (path: string) => fileDigest(join(factoryRoot, path));
 	// Includes disabled agents that others still inherit from.
 	const guidance = new Set(agents.flatMap((member) => member.lineage));
 	const resolved = {
