@@ -126,8 +126,7 @@ export async function execute(options: {
 		const reject = (reason: string) =>
 			finish({ outcome: "rejected", reason, ...spent, hasChange: false });
 		const exceeded = answer.stoppedAt ?? exceededLimit(usage, limits);
-		if (exceeded)
-			return reject(`It used up the ${limitNames[exceeded]} it was given`);
+		if (exceeded) return reject(usedUp(exceeded));
 		const parsed = answerSchemas[request.task].safeParse(
 			withoutCredentials(answer.output),
 		);
@@ -161,7 +160,11 @@ export async function execute(options: {
 	}
 }
 
-const limitNames = { tokens: "tokens", requests: "requests", aiCost: "money" };
+const limitNames = {
+	tokens: "tokens",
+	requests: "requests",
+	aiCost: "money",
+};
 type Failure = Extract<ProviderResult, { status: "failed" }>;
 type Reported = ExecutionReport["usage"];
 
@@ -194,6 +197,10 @@ async function withinTime(
 		clearTimeout(timer);
 	}
 }
+
+/** Says to a person that a run ended at a limit. */
+export const usedUp = (limit: LimitName) =>
+	`It used up the ${limitNames[limit]} it was given`;
 
 /** The first limit that a run went over, if any. */
 export function exceededLimit(

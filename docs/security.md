@@ -40,7 +40,7 @@ The [autonomy level](../README.md#autonomy) decides which roles receive these gr
 
 Every agent run, including review and investigation, gets a fresh disposable environment. Keep writable workspaces separate, restrict network access where supported, and transfer only explicitly selected artifacts. Treat all outputs as untrusted. [How a run works](#one-run-of-an-agent) describes what the runtime does so far. Separate trusted jobs validate proposed operations, revisions, and artifacts before performing GitHub writes, approvals, merges, deployments, or rollbacks. They never execute agent-supplied code with privileged credentials.
 
-Agents may propose changes to factory configuration, definitions, skills, workflows, authentication, credential handling, permissions, approval and merge logic, security controls, budget enforcement, deployment, and rollback policies. A human must approve these changes before activation.
+Agents may propose changes to factory configuration, definitions, skills, workflows, authentication, credential handling, permissions, approval and merge logic, security controls, budget enforcement, deployment, and rollback policies. A human must approve these changes before activation. Files under `.github/workflows/` are the exception for now: the factory's Apps have no permission to write them, so a person makes those changes.
 
 ### One run of an agent
 
@@ -52,6 +52,18 @@ A run gets one request that holds everything it may know: the task, the commit, 
 - It leaves a report and at most one commit on top of the base. The factory reads the changes with Git data that it makes after the agent has stopped, so nothing the agent does to its own copy of that data counts. Files the project ignores are left out, as in any commit. Work that a commit would lose, such as another repository inside the project, is refused with a reason.
 - The provider has to stop every process it started.
 - An answer of another form, more use than it was given, or completed work without a change is a rejected attempt. An outage, a rate limit, a refused credential or a crash is not an attempt.
+
+#### Check what a run left
+
+The job that ran an agent may be under the agent's control, so [a trusted job checks its files](../packages/validation/src/index.ts) before anything is published. No job uses it yet. That job has its own checkout and request, and executes nothing that the run left. It refuses:
+
+- a report that has another form, belongs to another run or contradicts itself, and any file nobody asked for
+- a change that is not exactly one commit directly on the commit the run was given
+- links, submodules, workflow files, names that cannot be shown as they are, and new names that differ from another only in case
+- Git data that Git itself would not write, such as two files of one name
+- more than 50 MB, or more files or lines than the project's `medium` size. Pictures, fonts and other media count as files without lines.
+
+What remains is the exact content and the name of the resulting tree, so publishing can prove that nothing else reached the repository. It also lists the files a person has to approve. Nobody measured the use that a report states, so a budget is only as reliable as the job that ran the agent.
 
 #### Claude Code
 

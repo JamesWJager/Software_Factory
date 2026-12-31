@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { limitsSchema, settlementSchema } from "../../budget/src/index.js";
+import { megabyte } from "../../git/src/index.js";
 
 const text = z.string().trim().min(1);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
@@ -64,6 +65,8 @@ export type ExecutionReport = z.infer<typeof executionReportSchema>;
 /** The files a run leaves for the job that validates them. */
 export const reportFile = "report.json";
 export const changeFile = "change.bundle";
+/** All files of a change together, in bytes. */
+export const largestChange = 50 * megabyte;
 
 /** Limits on what a provider reports, as opposed to the time a run takes. */
 export type LimitName = "tokens" | "requests" | "aiCost";
