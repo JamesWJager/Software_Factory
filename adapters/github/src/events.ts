@@ -23,6 +23,7 @@ const pullRequestEvent = z.object({
 });
 const workflowEvent = z.object({
 	workflow_run: z.object({ head_branch: z.string().nullable() }),
+	repository: z.object({ default_branch: z.string() }),
 });
 const dispatchEvent = z.object({
 	action: z.literal(workEvent),
@@ -64,7 +65,9 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 				: { kind: "ticket", ticket };
 		}
 		case "workflow_run": {
-			const { workflow_run: run } = workflowEvent.parse(payload);
+			const { workflow_run: run, repository } = workflowEvent.parse(payload);
+			if (run.head_branch === repository.default_branch)
+				return { kind: "development-checks" };
 			const ticket = ticketOfBranch(run.head_branch ?? "");
 			return ticket === undefined
 				? { kind: "ignored", reason: "The factory did not start this" }

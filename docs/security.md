@@ -1,6 +1,6 @@
 # Security and operating limits
 
-This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, the factory so far enforces them from a ticket to a pull request that a human can merge, for its own work only. A human still has to judge and merge every change. Owners choose a security profile independently of how much work they automate.
+This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, the factory so far enforces them from a ticket to a pull request that a human can merge and to the verified merge, for its own work only. A human still has to judge and merge every change. Owners choose a security profile independently of how much work they automate.
 
 ## Profiles
 
@@ -91,7 +91,7 @@ Support subscriptions, metered APIs, and local execution. Let owners limit concu
 
 The runtime keeps a ledger with one entry per run. A repeated start or result changes nothing. Starting a run reserves everything its caps have left, unless the caller asks for less so that parallel runs can share it. Finishing it replaces the reservation with actual use.
 
-New work is denied when a concurrency slot, attempt, ticket limit or monthly limit has nothing left. The result names each limit and says whether waiting for active runs could free it. An active implementation counts as an attempt until it finishes. Outages count toward spending but never toward attempts. Reaching `maxGeneratedTickets` stops ticket creation and lets other work on the ticket continue.
+New work is denied when a concurrency slot, attempt, ticket limit or monthly limit has nothing left. The result names each limit and says whether waiting for active runs could free it. An active implementation counts as an attempt until it finishes. Outages count toward spending but never toward attempts. Reaching `maxGeneratedTickets` stops ticket creation by agents and lets other work on the ticket continue. The one ticket that tracks the repair of a failed merge does not count.
 
 Runtime is a limit the runtime can enforce. Tokens, requests and costs depend on what the provider reports, so a run can exceed its share before it stops, and the next run sees the difference. Totals say when they include estimates. A run whose use is unknown is charged everything it was given. Months are UTC, and a run counts toward the month it started in.
 

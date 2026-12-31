@@ -27,6 +27,11 @@ const purposes = {
 		identity: "engineering",
 		permissions: { contents: "write", pull_requests: "write" },
 	},
+	/** Reads what the project's checks say after a merge. */
+	"read-results": {
+		identity: "engineering",
+		permissions: { checks: "read", contents: "read", statuses: "read" },
+	},
 	"publish-review": {
 		identity: "review",
 		permissions: {

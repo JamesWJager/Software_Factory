@@ -15,7 +15,10 @@ import {
 vi.setConfig({ testTimeout: 30_000 });
 
 type World = Awaited<ReturnType<typeof published>>;
-const ended = { workflow_run: { head_branch: "factory/ticket-7" } };
+const ended = {
+	workflow_run: { head_branch: "factory/ticket-7" },
+	repository: { default_branch: "main" },
+};
 const pending = [{ name: "ci", status: "in_progress" }];
 const failed = [
 	{

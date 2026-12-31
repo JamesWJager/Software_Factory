@@ -303,6 +303,16 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 	/** GitHub reports something that has no words of its own. */
 	const tell = (name: string, payload: object = {}) =>
 		run(workflow(name, payload));
+	/** What the factory wrote down about a ticket. */
+	const records = (number: number) => {
+		const commit = github.commits.get(
+			github.refs.get("refs/factory/state") ?? "",
+		);
+		const blob = github.trees
+			.get(commit?.tree ?? "")
+			?.get(`tickets/${number}.json`);
+		return JSON.parse(github.blobs.get(blob?.sha ?? "")?.toString() ?? "null");
+	};
 	const labels = (number = 7) =>
 		github.issues.get(number)?.labels.map((label) => label.name);
 	return {
@@ -315,6 +325,7 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 		authorize,
 		nextWork,
 		labels,
+		records,
 		checks,
 		tell,
 		given,
@@ -361,5 +372,27 @@ export async function published(
 		world.github.refs.set(`refs/heads/${branch}`, sha);
 		return sha;
 	};
-	return { ...world, pull, head, push };
+	/** A person merges it, whatever the factory says about it. */
+	const merge = (more: Record<string, string> = {}) => {
+		const { tree } = world.github.commits.get(head()) ?? { tree: "" };
+		const files = new Map(world.github.trees.get(tree));
+		for (const [path, content] of Object.entries(more))
+			files.set(path, {
+				mode: "100644",
+				sha: world.github.addBlob(content),
+			});
+		const { sha } = world.github.addCommit(
+			world.github.addTree(files),
+			[world.github.branch("main") ?? "", head()],
+			"Merge",
+		);
+		world.github.refs.set("refs/heads/main", sha);
+		Object.assign(pull, {
+			state: "closed",
+			merged: true,
+			merge_commit_sha: sha,
+		});
+		return sha;
+	};
+	return { ...world, pull, head, push, merge };
 }

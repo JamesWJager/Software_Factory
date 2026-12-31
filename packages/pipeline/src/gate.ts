@@ -91,3 +91,17 @@ export function gateCheck({ state, approvedBy }: MergeGate) {
 			};
 	}
 }
+
+/** Hours after which a human has to look why there is no result. */
+const longestWait = { pending: 24, incomplete: 2 };
+
+/** Whether checks without a result still have time to get one. */
+export async function canStillWait(
+	factory: { waitForChecks(ticket: number, commit: string): Promise<Date> },
+	ticket: number,
+	commit: string,
+	state: keyof typeof longestWait,
+): Promise<boolean> {
+	const since = await factory.waitForChecks(ticket, commit);
+	return (Date.now() - since.getTime()) / 3_600_000 < longestWait[state];
+}

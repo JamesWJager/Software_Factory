@@ -296,16 +296,63 @@ export function issueTracker(client: GitHubClient, self: string) {
 
 		async close(number: number) {
 			const found = await issue(number);
-			if (isCompleted(found)) return;
 			// GitHub ignores a new reason, and someone decided on the old one.
-			if (found.state === "closed")
-				throw Error(`#${number} was closed without being completed`);
+			if (found.state === "closed") return;
 			await client.send(
 				"PATCH",
 				`/issues/${number}`,
 				{ state: "closed", state_reason: "completed" },
 				z.unknown(),
 			);
+		},
+
+		async openOnce(input: {
+			kind: string;
+			keys: string[];
+			title: string;
+			body: string;
+		}): Promise<{ number: number; isNew: boolean }> {
+			const { kind, keys, title, body } = input;
+			if (![kind, ...keys].every((word) => /^\w+$/.test(word)))
+				throw Error("Invalid ticket key");
+			const marker = `<!-- factory:${kind} ${keys.join(" ")} -->`;
+			const start = RegExp(`^<!-- factory:${kind} ([\\w ]+) -->`);
+			const existing = async () =>
+				(await client.list("/issues?state=open", issueSchema))
+					.filter(
+						(found) =>
+							!found.pull_request &&
+							found.user?.login === self &&
+							start
+								.exec(found.body ?? "")?.[1]
+								?.split(" ")
+								.some((key) => keys.includes(key)),
+					)
+					.map((found) => found.number)
+					.sort((a, b) => a - b);
+			const [known] = await existing();
+			if (known !== undefined) return { number: known, isNew: false };
+			const initial: TicketState = "needs-triage";
+			const { number } = await client.send(
+				"POST",
+				"/issues",
+				{
+					title: inert(title).slice(0, 200),
+					body: `${marker}\n${inert(body)}`.slice(0, 60_000),
+					labels: [initial],
+				},
+				z.object({ number: z.number() }),
+			);
+			// Whoever came first wins, so two processes never keep one each.
+			const [first = number] = await existing();
+			if (first >= number) return { number, isNew: true };
+			await client.send(
+				"PATCH",
+				`/issues/${number}`,
+				{ state: "closed", state_reason: "not_planned" },
+				z.unknown(),
+			);
+			return { number: first, isNew: false };
 		},
 	};
 }

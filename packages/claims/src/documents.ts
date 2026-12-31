@@ -5,7 +5,7 @@ import {
 	type Ledger,
 	ledgerSchema,
 } from "../../budget/src/index.js";
-import { parseInput } from "../../contracts/src/index.js";
+import { checkStates, parseInput } from "../../contracts/src/index.js";
 import { findingSchema } from "../../execution/src/index.js";
 import {
 	plannedOperationSchema,
@@ -90,6 +90,25 @@ export const ticketDocumentSchema = z.strictObject({
 				),
 				/** Whether the reviewers insisted, or a human took the ticket since. */
 				outcome: z.enum(["unresolved", "forgiven"]).optional(),
+			}),
+		)
+		.optional(),
+	/** What checks said after each merge. Failures stay, whatever happens later. */
+	verifications: z
+		.array(
+			z.strictObject({
+				at: z.iso.datetime(),
+				mergeCommit: z.string().regex(/^[a-f0-9]{40}$/),
+				/** The commit that the checks ran on. */
+				commit: z.string().regex(/^[a-f0-9]{40}$/),
+				passed: z.boolean(),
+				checks: z.array(
+					z.strictObject({
+						name: z.string(),
+						state: z.enum(checkStates),
+						detail: z.string().max(2_000),
+					}),
+				),
 			}),
 		)
 		.optional(),

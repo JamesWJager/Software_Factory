@@ -12,6 +12,11 @@ export function parseInput<T>(
 	throw Error(`Invalid ${name}: ${[...new Set(fields)].join(", ")}`);
 }
 export type { Change } from "./change.js";
-export { checkName, mergeCheck, type ProjectCheck } from "./checks.js";
+export {
+	checkName,
+	checkStates,
+	mergeCheck,
+	type ProjectCheck,
+} from "./checks.js";
 export { loggable, printable } from "./printable.js";
 export { joinWithin } from "./text.js";
