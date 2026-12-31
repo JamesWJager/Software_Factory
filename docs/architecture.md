@@ -30,6 +30,7 @@ For example, if a review of commit A arrives after the branch advances to B, ret
 | Evidence | Initial home |
 | --- | --- |
 | Configuration, agent definitions, and skill revisions | Versioned files and factory lockfile |
+| Switches that stop the factory (planned) | [Repository variables](adr/0014-switches-in-repository-variables.md) |
 | Ticket state, dependencies, claims, and attempts | Issues, issue relationships, and [factory-managed records](adr/0009-state-on-a-git-reference.md) |
 | Implementation and review history | Commits, branches, pull requests, and reviews |
 | Run logs and temporary outputs | Actions logs and workflow artifacts |
@@ -44,9 +45,9 @@ Use Markdown with YAML frontmatter for AGENT.md, the SKILL.md convention for ins
 
 ## Distribute compatible releases
 
-Publish one installable npm CLI including its runtime. Keep internal workspace packages private initially. Use semantic versioning. Each release includes a [compatibility manifest](../compatibility.json) identifying the runtime version, the version of the interface with a project's workflow, the formats it reads and writes, and the skill revision. The commit that holds it identifies everything else.
+Publish one installable npm CLI including its runtime, starting with [v1.0.0](specs/v1.0.0.md). Until then, the CLI runs from a checkout of the release. Keep internal workspace packages private initially. Use semantic versioning. Each release includes a [compatibility manifest](../compatibility.json) identifying the runtime version, the version of the interface with a project's workflow, the formats it reads and writes, and the skill revision. The commit that holds it identifies everything else.
 
-Consumers own their configuration, approved customizations, and short workflow entry points. [Entry points](adr/0010-thin-entry-points.md) pin an action to a full commit SHA, and it builds the runtime from that same commit. Before anything else runs, `verify-runtime` compares the runtime with the project's lockfile, configuration and workflow. Load versioned agent and skill libraries from pinned Git revisions. Keep upgrades reviewable through the [installation process](installation.md).
+Consumers own their configuration, approved customizations, and short workflow entry points. [Entry points](adr/0010-thin-entry-points.md) pin an action to a full commit SHA, and it builds the runtime from that same commit. Before anything else runs, `verify-runtime` compares the runtime with the project's lockfile, configuration and workflow. Load versioned agent and skill libraries from pinned Git revisions. Keep upgrades reviewable through the [installation process](installation.md#operate-and-maintain).
 
 ## Simulate and verify
 

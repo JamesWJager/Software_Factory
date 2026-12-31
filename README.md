@@ -54,6 +54,7 @@ Specialists will combine three sources of guidance:
 - [Approval through named Apps](docs/adr/0011-approvals-through-named-apps.md)
 - [Keeping one PR up to date at a time](docs/adr/0012-one-update-at-a-time.md)
 - [Proposed self-maintenance decision](docs/adr/0013-trusted-predecessor.md)
+- [Proposed switches decision](docs/adr/0014-switches-in-repository-variables.md)
 - [Runtime, distribution, and testing](docs/architecture.md)
 - [Shared runtime decision](docs/adr/0008-shared-runtime.md)
 - [Thin workflow entry points decision](docs/adr/0010-thin-entry-points.md)

@@ -22,8 +22,8 @@ The [live results](https://github.com/JamesWJager/Software_Factory/issues/32#iss
 
 | Specification | Phase | Exit |
 | --- | --- | --- |
-| [v0.2.0 · Automatic merge](v0.2.0.md) | 11 | One integration at a time, verified repair and no bypass |
-| [v0.3.0 · Prompt intake](v0.3.0.md) | 12 | One request, approved scope and a recoverable dependency graph |
+| [v0.2.0 · Automatic merge](v0.2.0.md) | 11 | One integration at a time, verified repair and no bypass. A v0.1.0 project can be upgraded, and stopped with a switch |
+| [v0.3.0 · Prompt intake](v0.3.0.md) | 12 | One idea submitted as an issue, approved scope and a recoverable dependency graph |
 | [v0.4.0 · Provider choice](v0.4.0.md) | 13 | Two real providers under one execution and trust contract |
 | [v0.5.0 · Staging](v0.5.0.md) | 14 | Only the frozen, independently reviewed candidate advances |
 | [v0.6.0 · Deployments](v0.6.0.md) | 15 | The running artifact and health are verified against a baseline |
@@ -41,7 +41,7 @@ The [live results](https://github.com/JamesWJager/Software_Factory/issues/32#iss
 ## Shared acceptance rules
 
 - **Keep authority separate.** Follow [security policy](../security.md). An Autonomy Level is a ceiling. An Agent recommendation, a scheduled Trigger, a completed prerequisite or a green status alone cannot authorize a write. Preserve protected human approval at every level.
-- **Preview changes.** When a release adds configuration, expose it through canonical validation, editor support, installation preview and compatibility checks. Keep existing behavior on upgrade unless a reviewed migration says otherwise. Include secret references, required grants and external costs in the preview without exposing values.
+- **Preview changes.** When a release adds configuration, expose it through canonical validation, editor support, installation preview and compatibility checks. Keep existing behavior on upgrade unless a reviewed migration says otherwise. From v0.2.0 on, show that the [upgrade command](v0.2.0.md) moves a project from the preceding release. Until v1.0.0 can convert state records, each release reads those of earlier ones as they are. Include secret references, required grants and external costs in the preview without exposing values.
 - **Test behavior.** Exercise setup through the CLI on disposable fixtures. Replay automation through the shared runtime with fake services, including duplicate, concurrent, delayed and lost responses. Observe actual writes, denials and recovery. Use explicitly authorized, cost-bounded disposable environments for live Certification. Keep live AI and remote end-to-end work opt-in.
 - **Prove the exit.** Identify evaluator and candidate revisions where applicable, environment, settings, expected and observed results, failed or skipped checks, redacted evidence and unresolved risk. A mock result demonstrates behavior under the supplied inputs. Live claims require live evidence.
 
@@ -58,3 +58,5 @@ The [live results](https://github.com/JamesWJager/Software_Factory/issues/32#iss
 ## Decisions left to the project or release
 
 The owner chooses branch names, schedules, budgets, environments, required checks, health thresholds and permitted data destinations. Preview those choices before activation. Select the second provider against the v0.4.0 contract and document supported rollout strategies per provider. Optional dedicated specialist Apps, a hosted dashboard, extra infrastructure providers and a marketplace carry no release commitment here.
+
+One question still needs an answer before [v0.6.0](v0.6.0.md) and [v0.7.0](v0.7.0.md) are split into Tickets: which monitoring service comes first, and how the owner is notified.
