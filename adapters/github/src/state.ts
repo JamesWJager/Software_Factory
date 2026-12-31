@@ -21,9 +21,9 @@ const name = "factory/state";
 
 /**
  * Keeps the factory's records as files on a Git reference of their own. A save
- * is a commit on top of the version it was based on. GitHub refuses to move a
- * reference to a commit that does not contain the current one, so when two
- * writers start from the same version, only one succeeds.
+ * is a commit on top of the version it was based on. GitHub moves the reference
+ * only from exactly that version, so when two writers start from the same one,
+ * only one succeeds.
  */
 export function stateStore(client: GitHubClient): StateStore {
 	const treeOf = async (version: string) =>

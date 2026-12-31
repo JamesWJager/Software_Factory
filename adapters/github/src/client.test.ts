@@ -168,3 +168,28 @@ it("refuses an answer that does not have the expected shape", async () => {
 		"Unexpected answer from GitHub",
 	);
 });
+
+it("reports what the GraphQL API refuses inside an answer that looks fine", async () => {
+	const { github, client } = setup();
+	const refuse = (type: string, headers = {}) =>
+		github.failures.push(() => ({
+			status: 200,
+			headers,
+			body: { data: null, errors: [{ type, message: "No" }] },
+		}));
+	const mutate = () =>
+		client.mutate("mutation", {}, z.object({})).catch((e) => e);
+	refuse("FORBIDDEN");
+	expect(await mutate()).toMatchObject({
+		kind: "invalid",
+		mayHaveSucceeded: false,
+		message: "GitHub refused POST /graphql: No",
+	});
+	refuse("RATE_LIMITED", {
+		"x-ratelimit-remaining": "0",
+		"x-ratelimit-reset": "1804683600",
+	});
+	const limited = await mutate();
+	expect(limited).toMatchObject({ kind: "rate-limited" });
+	expect(limited.retryAt.toISOString()).toBe("2027-03-10T13:00:00.000Z");
+});

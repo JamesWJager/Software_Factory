@@ -115,7 +115,7 @@ it("does not publish the same run twice", async () => {
 });
 
 it.each([
-	["the new branch", "POST", "/git/refs"],
+	["the new branch", "POST", "/graphql"],
 	["the pull request", "POST", "/pulls"],
 ])("recovers when the answer about %s is lost", async (_what, method, path) => {
 	const { github, publish } = setup();
