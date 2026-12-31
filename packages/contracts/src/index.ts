@@ -14,3 +14,4 @@ export function parseInput<T>(
 export type { Change } from "./change.js";
 export { checkName, mergeCheck } from "./checks.js";
 export { loggable, printable } from "./printable.js";
+export { joinWithin } from "./text.js";

@@ -91,6 +91,8 @@ export const ticketEventSchema = z.union([
 	}),
 	/** The run stands by the commit that was reviewed, and gives its reasons. */
 	eventSchema("disputed", { runId: text }),
+	/** The reviews judged a commit by words that have changed since. */
+	eventSchema("review-outdated", { head: commit }),
 	eventSchema("head-changed", { previous: commit, head: commit }),
 	/** The combined result of checks and reviews for one commit. */
 	eventSchema("reviewed", {
@@ -178,6 +180,7 @@ const from: Record<TicketEvent["type"], TicketState[]> = {
 	failed: ["in-progress"],
 	published: ["in-progress"],
 	disputed: ["in-progress"],
+	"review-outdated": ["needs-rework"],
 	"head-changed": except("verifying", "completed"),
 	reviewed: ["in-review", "needs-approval", "ready-to-merge"],
 	approved: ["needs-approval"],
@@ -240,6 +243,7 @@ function outdated(
 				? undefined
 				: otherRevision;
 		case "reviewed":
+		case "review-outdated":
 		case "approved":
 			return record.head === event.head ? undefined : otherRevision;
 		case "head-changed":
@@ -389,6 +393,8 @@ export function transition(
 			return toReview(event.head, event.pullRequest);
 		case "disputed":
 			return record.head === undefined ? invalid : toReview(record.head);
+		case "review-outdated":
+			return toReview(event.head);
 		case "head-changed":
 			// A push settles nothing while somebody still has to act first.
 			return underReview.includes(record.state)

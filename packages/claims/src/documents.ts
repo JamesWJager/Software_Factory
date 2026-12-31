@@ -62,20 +62,32 @@ export const ticketDocumentSchema = z.strictObject({
 			}),
 		)
 		.optional(),
-	/** Findings that runs did not follow, since a human last had the ticket. */
-	disputes: z
+	/** The run whose change is in the pull request, or that defended it last. */
+	delivered: z
+		.strictObject({ runId: z.string().min(1), agent: z.string().optional() })
+		.optional(),
+	/** What runs answered to their reviewers, on this pull request. */
+	answers: z
 		.array(
 			z.strictObject({
 				runId: z.string().min(1),
-				/** The commit that the run left. */
-				head: z.string().regex(/^[a-f0-9]{40}$/),
-				findings: z
-					.array(
-						findingSchema
-							.pick({ path: true, line: true, problem: true })
-							.extend({ agent: z.string().min(1), reason: z.string().min(1) }),
-					)
-					.min(1),
+				at: z.iso.datetime(),
+				/** The commit that the run left. Until it left one, nothing counts. */
+				head: z
+					.string()
+					.regex(/^[a-f0-9]{40}$/)
+					.optional(),
+				correction: z
+					.strictObject({ title: z.string(), description: z.string() })
+					.optional(),
+				/** Findings that the run did not follow. */
+				disputes: z.array(
+					findingSchema
+						.pick({ severity: true, path: true, line: true, problem: true })
+						.extend({ agent: z.string().min(1), reason: z.string().min(1) }),
+				),
+				/** Whether the reviewers insisted, or a human took the ticket since. */
+				outcome: z.enum(["unresolved", "forgiven"]).optional(),
 			}),
 		)
 		.optional(),
@@ -85,7 +97,7 @@ export const ticketDocumentSchema = z.strictObject({
 		.optional(),
 });
 export type TicketDocument = z.infer<typeof ticketDocumentSchema>;
-export type DisputeRound = NonNullable<TicketDocument["disputes"]>[number];
+export type Answer = NonNullable<TicketDocument["answers"]>[number];
 export type Review = NonNullable<TicketDocument["reviews"]>[number];
 
 const ledgerDocumentSchema = z.strictObject({

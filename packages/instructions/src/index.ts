@@ -3,12 +3,10 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
+import { type RunTask, runTaskSchema } from "../../execution/src/index.js";
+import { guidanceFor, withoutFrontmatter } from "../../registry/src/index.js";
 import {
-	guidanceFor,
-	type RunTask,
-	withoutFrontmatter,
-} from "../../registry/src/index.js";
-import {
+	type Correction,
 	type DisputedFinding,
 	type NumberedFinding,
 	quote,
@@ -17,7 +15,7 @@ import {
 	quoteFindings,
 } from "./ticket.js";
 
-export type { DisputedFinding, NumberedFinding } from "./ticket.js";
+export type { Correction, DisputedFinding, NumberedFinding } from "./ticket.js";
 
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
@@ -25,7 +23,7 @@ const commit = z.string().regex(/^[a-f0-9]{40}$/);
 /** Where each part of an agent's instructions came from. */
 export const provenanceSchema = z.strictObject({
 	agent: z.string(),
-	task: z.enum(["implement", "rework", "review"]),
+	task: runTaskSchema,
 	/** The trusted commit that the project's own guidance was read from. */
 	projectRevision: commit,
 	/** The commit of the factory, which wrote the rules. */
@@ -170,6 +168,8 @@ type ProposedChange = {
 	body: string;
 	/** What reviewers found in it, in the order of their numbers. */
 	findings?: NumberedFinding[];
+	/** What its author said about each correction since. */
+	corrections?: Correction[];
 	/** Earlier findings that its author did not follow. */
 	disputes?: DisputedFinding[];
 };
@@ -177,9 +177,9 @@ type ProposedChange = {
 function requestFor(task: RunTask, ticket: number, change?: ProposedChange) {
 	if (task === "implement") return `Implement ticket #${ticket}.`;
 	if (!change) throw Error(`A ${task} needs a change`);
-	const { against, findings = [], disputes = [] } = change;
+	const { against, corrections = [], findings = [], disputes = [] } = change;
 	return [
-		quoteChange(change),
+		quoteChange(change, corrections),
 		...(findings.length ? [quoteFindings(findings)] : []),
 		...(disputes.length ? [quoteDisputes(disputes)] : []),
 		[

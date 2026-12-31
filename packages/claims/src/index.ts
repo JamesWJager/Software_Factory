@@ -23,8 +23,8 @@ import {
 } from "../../lifecycle/src/index.js";
 import type { TriageDecision } from "../../routing/src/index.js";
 import {
+	type Answer,
 	change,
-	type DisputeRound,
 	load,
 	type Pending,
 	type Review,
@@ -41,7 +41,7 @@ import type {
 	TicketTracker,
 } from "./ports.js";
 
-export type { DisputeRound, Review } from "./documents.js";
+export type { Answer, Review } from "./documents.js";
 export type * from "./ports.js";
 
 type Of<T extends TicketEvent["type"]> = Extract<TicketEvent, { type: T }>;
@@ -50,6 +50,7 @@ export type PlainEvent = Of<
 	| "clarified"
 	| "unblocked"
 	| "head-changed"
+	| "review-outdated"
 	| "approved"
 	| "merged"
 	| "verified"
@@ -84,11 +85,9 @@ export type RunResult =
 			head: string;
 			/** The commit the run started from, when there was a pull request. */
 			previous?: string | undefined;
-			/** Findings of the last review that the run did not follow. */
-			disputes?: DisputeRound["findings"];
 	  }
 	/** The run changed nothing, because it stands by the reviewed commit. */
-	| { type: "disputed"; disputes: DisputeRound["findings"] }
+	| { type: "disputed" }
 	/** The run worked, but did not deliver an acceptable change. */
 	| { type: "failed" }
 	/** The run was stopped by an outage or a crash. It uses up no attempt. */
@@ -123,25 +122,68 @@ const usedUp: DenialReason[] = [
 	"ticket-cost",
 ];
 
-/** Keeps what a run answered to its reviewers, who then have to look again. */
-function withDisputes(
+/** Remembers whose work is under review, and what it answered to its reviewers. */
+function withDelivery(
 	document: TicketDocument,
 	runId: string,
-	findings: DisputeRound["findings"],
+	agent: string | undefined,
 ): TicketDocument {
 	const { head } = document.record;
-	if (!findings.length || head === undefined) return document;
+	const { answers = [], reviews = [] } = document;
+	const isDispute = answers.some(
+		(answer) => answer.runId === runId && answer.disputes.some(isBlocking),
+	);
 	return {
 		...document,
-		disputes: [...(document.disputes ?? []), { runId, head, findings }],
-		...(document.reviews && {
-			reviews: document.reviews.map((review) =>
-				review.head === head && review.result?.findings.some(isBlocking)
-					? { ...review, answered: true }
-					: review,
-			),
-		}),
+		delivered: { runId, ...(agent !== undefined && { agent }) },
+		answers: answers.map((answer) =>
+			answer.runId === runId && head !== undefined
+				? { ...answer, head }
+				: answer,
+		),
+		// Whoever insists has to say so again, knowing the reasons.
+		reviews: reviews.map((review) =>
+			isDispute &&
+			review.head === head &&
+			review.result?.findings.some(isBlocking)
+				? { ...review, answered: true }
+				: review,
+		),
 	};
+}
+
+/** A human had the ticket, so earlier disputes no longer count against it. */
+function forgiven(document: TicketDocument): TicketDocument {
+	// A fix of merged work starts a pull request with a story of its own.
+	const isNewStart = document.record.pullRequest === undefined;
+	const answers = isNewStart ? [] : (document.answers ?? []);
+	return {
+		...document,
+		answers: answers.map((answer) => ({ ...answer, outcome: "forgiven" })),
+	};
+}
+
+/** Finds disputes in which a reviewer insists on a place that it named before. */
+function withInsistence(document: TicketDocument, head: string) {
+	const { answers = [], reviews = [] } = document;
+	return answers.map((answer) => {
+		const insists = answer.disputes.some(
+			(dispute) =>
+				isBlocking(dispute) &&
+				reviews.some(
+					(review) =>
+						review.agent === dispute.agent &&
+						review.head === head &&
+						!review.answered &&
+						review.result?.findings.some(
+							(finding) => isBlocking(finding) && finding.path === dispute.path,
+						),
+				),
+		);
+		return answer.head === head && !answer.outcome && insists
+			? { ...answer, outcome: "unresolved" as const }
+			: answer;
+	});
 }
 
 /** Says what a ticket used up, if waiting cannot change that. */
@@ -227,7 +269,7 @@ export function ticketOrchestrator(options: {
 			...(event.type === "returned" &&
 				next.result.kind === "applied" && {
 					ledger: renewAttempts(state.ledger, ticket),
-					document: { ...next.document, disputes: [] },
+					document: forgiven(next.document),
 				}),
 		};
 	}
@@ -358,14 +400,9 @@ export function ticketOrchestrator(options: {
 			authorizedContent: document?.authorized?.content,
 			workers: document?.workers ?? [],
 			reviews: document?.reviews ?? [],
-			disputes: document?.disputes ?? [],
-			/** Who wrote the change that was published last. */
-			lead: ledger.runs.findLast(
-				(run) =>
-					run.ticket === ticket &&
-					run.role === "implementer" &&
-					run.settled?.outcome === "succeeded",
-			)?.agent,
+			answers: (document?.answers ?? []).filter(({ head }) => head),
+			/** Who wrote the change that is in the pull request. */
+			lead: document?.delivered?.agent,
 			ledger,
 			usage: ticketUsage(ledger, ticket),
 		};
@@ -590,6 +627,33 @@ export function ticketOrchestrator(options: {
 		return result;
 	}
 
+	/**
+	 * Saves what a run answers to its reviewers before anything of it becomes
+	 * visible, so that a crash cannot separate a commit from its reasons.
+	 */
+	async function answer(input: {
+		ticket: number;
+		runId: string;
+		correction?: Answer["correction"];
+		disputes: Answer["disputes"];
+	}) {
+		const { ticket, runId, correction, disputes } = input;
+		await update(ticket, (state) => {
+			const current = known(state, ticket);
+			const { answers = [] } = current;
+			const message = `Save the answer of a run for #${ticket}`;
+			if (answers.some((other) => other.runId === runId))
+				return { message, result: undefined };
+			const at = now().toISOString();
+			const own = { runId, at, disputes, ...(correction && { correction }) };
+			return {
+				message,
+				result: undefined,
+				document: { ...current, answers: [...answers, own] },
+			};
+		});
+	}
+
 	/** Ends a run and moves its ticket, in one step that can be repeated. */
 	function settle(
 		state: State,
@@ -619,11 +683,10 @@ export function ticketOrchestrator(options: {
 		});
 		const attemptsLeft =
 			ticketUsage(ledger, ticket).attempts < config.budgets.maxAttempts;
-		const { disputes = [], ...outcome } = { disputes: undefined, ...result };
 		const event =
-			outcome.type === "failed"
-				? { ...outcome, id, runId, attemptsLeft }
-				: { ...outcome, id, runId };
+			result.type === "failed"
+				? { ...result, id, runId, attemptsLeft }
+				: { ...result, id, runId };
 		const next = advance(current, clean(event));
 		// Trying forever would cost money and hide what is wrong.
 		if (
@@ -648,7 +711,10 @@ export function ticketOrchestrator(options: {
 				message,
 				ledger,
 				result: next.result,
-				document: withDisputes(next.document, runId, disputes),
+				document:
+					result.type === "published" || result.type === "disputed"
+						? withDelivery(next.document, runId, entry.agent)
+						: next.document,
 			};
 		// What the run used is charged even when its result does not count. If it
 		// still holds the ticket, it has to let go, because it is over.
@@ -861,16 +927,10 @@ export function ticketOrchestrator(options: {
 		const { ticket, ...verdict } = input;
 		const answer = await update(ticket, (state) => {
 			const current = known(state, ticket);
-			const last = state.ledger.runs.findLast(
-				(run) =>
-					run.ticket === ticket &&
-					run.role === "implementer" &&
-					run.settled?.outcome === "succeeded",
-			);
-			// A rejected implementation used up an attempt after all.
+			// The delivery that is returned used up an attempt after all.
 			const ledger =
-				verdict.verdict === "changes-requested" && last
-					? rejectAttempt(state.ledger, last.runId)
+				verdict.verdict === "changes-requested" && current.delivered
+					? rejectAttempt(state.ledger, current.delivered.runId)
 					: state.ledger;
 			const attemptsLeft =
 				ticketUsage(ledger, ticket).attempts < config.budgets.maxAttempts;
@@ -882,24 +942,25 @@ export function ticketOrchestrator(options: {
 			const message = `Review #${ticket}`;
 			if (next.result.kind !== "applied") return { message, ...next };
 			// More rounds between the same two opinions settle nothing.
-			const rounds = current.disputes ?? [];
+			const answers = withInsistence(next.document, verdict.head);
+			const document = { ...next.document, answers };
+			const { length } = answers.filter((a) => a.outcome === "unresolved");
 			const { maxDisagreementRounds: most } = config.budgets;
 			const isUnresolved =
-				next.document.record.state === "needs-rework" &&
+				document.record.state === "needs-rework" &&
 				most !== undefined &&
-				rounds.length >= most &&
-				rounds.at(-1)?.head === verdict.head;
+				length >= most;
 			return {
 				message,
 				ledger,
 				result: next.result,
 				document: isUnresolved
-					? advance(next.document, {
+					? advance(document, {
 							id: `${verdict.id}:unresolved`,
 							type: "escalated",
-							reason: `The author and the reviewers still disagree after ${rounds.length} round${rounds.length === 1 ? "" : "s"}. The pull request has both sides`,
+							reason: `The lead agent and the reviewers still disagree after ${length} round${length === 1 ? "" : "s"}. The pull request has both sides`,
 						}).document
-					: next.document,
+					: document,
 			};
 		});
 		await carryOut(ticket);
@@ -1092,6 +1153,7 @@ export function ticketOrchestrator(options: {
 		claim,
 		claimReviews,
 		finish,
+		answer,
 		finishReview,
 		review,
 		recover,

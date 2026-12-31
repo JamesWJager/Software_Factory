@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { FakeStep } from "../../../packages/execution/src/index.js";
 import {
@@ -7,6 +9,7 @@ import {
 	reviewing,
 	ticket,
 	usage,
+	works,
 } from "../../../tests/support/factory-world.js";
 
 // Each test starts many Git processes, which take longer on a busy machine.
@@ -61,7 +64,15 @@ it("returns blocking findings to the author on the same pull request", async () 
 	const second = world.head();
 	expect(github.commits.get(second)?.parents).toEqual([first]);
 	expect(world.labels()).toEqual(["in-review"]);
-	await world.settle();
+	expect(github.comments.get(world.pull.number)?.[0]?.body).toContain(
+		"Correction: Correct a",
+	);
+	const review = world.nextWork();
+	await review.decide();
+	const [again] = review.request().runs;
+	expect(again.request.prompt).toContain("Title: Correction 1: Correct a");
+	await review.agent();
+	await review.publish();
 	expect(given.slice(3)).toEqual([
 		`typescript rework ${first}`,
 		`reviewer review ${second}`,
@@ -71,9 +82,11 @@ it("returns blocking findings to the author on the same pull request", async () 
 	expect(world.labels()).toEqual(["ready-to-merge"]);
 });
 
-it("keeps the author when the ticket now names other work", async () => {
+it("reviews again before a correction when the approved words changed", async () => {
 	const world = await published([
 		reviewed(finding),
+		reviewed(),
+		reviewed({ ...finding, problem: "The new words ask for 4." }),
 		reviewed(),
 		reworked(correction),
 	]);
@@ -83,7 +96,14 @@ it("keeps the author when the ticket now names other work", async () => {
 	});
 	await world.run(world.authorize());
 	await world.settle("in-review");
-	expect(world.given.at(-1)).toMatch(/^typescript rework/);
+	await world.settle("needs-rework");
+	const work = world.nextWork();
+	await work.decide();
+	const { request } = work.request().runs[0];
+	// The author stays, although the ticket now names other work.
+	expect(request).toMatchObject({ agent: "typescript", task: "rework" });
+	expect(request.prompt).toContain("The new words ask for 4.");
+	expect(request.prompt).not.toContain("It is 2. See");
 });
 
 it("lets the author dispute a finding, and the reviewer look again", async () => {
@@ -129,6 +149,147 @@ it("takes a dispute that nobody can settle to a human", async () => {
 	);
 });
 
+it("does not take another finding for the same dispute", async () => {
+	const other = { ...finding, path: "src/b.ts" };
+	const minor = { ...finding, severity: "minor" };
+	for (const steps of [
+		[disputed(1), reviewed(other)],
+		[
+			reworked(correction, { finding: 2, reason: "It is fine." }),
+			reviewed(finding),
+			reviewed(),
+		],
+	]) {
+		const world = await published(
+			[reviewed(finding, minor), reviewed(), ...steps],
+			{ ...reviewing, budgets: { maxDisagreementRounds: 1 } },
+		);
+		await world.settle("needs-rework");
+		await world.settle("in-review");
+		await world.settle("needs-rework");
+		expect(world.labels()).toEqual(["needs-rework"]);
+	}
+});
+
+it("starts the count of rounds again when a human hands a ticket back", async () => {
+	const world = await published(
+		[
+			reviewed(finding),
+			reviewed(),
+			disputed(1),
+			reviewed(finding),
+			reworked(correction),
+			reviewed(),
+			reviewed(),
+		],
+		{ ...reviewing, budgets: { maxDisagreementRounds: 1 } },
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	await world.run(world.authorize());
+	await world.settle("needs-rework");
+	const work = world.nextWork();
+	await work.decide();
+	// The reasons are not forgotten.
+	expect(work.request().runs[0].request.prompt).toContain(
+		"The author's answer: The ticket asks for 2",
+	);
+	await work.agent();
+	await work.publish();
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("does not charge an old review twice", async () => {
+	const world = await published(
+		[
+			reviewed(finding),
+			reviewed(),
+			{
+				output: { status: "blocked", by: [8], reason: "It needs #8." },
+				usage,
+			},
+			reworked(correction),
+			reviewed(),
+			reviewed(),
+		],
+		{ ...reviewing, budgets: { maxAttempts: 2 } },
+	);
+	const { github } = world;
+	github.addIssue(8, { title: "First", body: "x", labels: [] });
+	await world.settle();
+	expect(world.labels()).toEqual(["blocked"]);
+	Object.assign(github.issues.get(8) ?? {}, {
+		state: "closed",
+		state_reason: "completed",
+	});
+	await world.run(world.workflow("schedule", {}));
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("does not let a dispute win because its reviewer left the team", async () => {
+	const work = {
+		...works,
+		edit: { ...works.edit, "db/report.sql": "select 1;\n" },
+	};
+	const world = await published(
+		[reviewed(), reviewed(), reviewed(finding), disputed(1)],
+		reviewing,
+		work,
+	);
+	await world.settle("needs-rework");
+	await world.settle("in-review");
+	const config = join(world.checkout, ".factory/config.yml");
+	writeFileSync(
+		config,
+		`${readFileSync(config, "utf8")}disabledAgents: [database]\n`,
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["needs-approval"]);
+	expect(world.github.checkRuns.at(-1)?.output.summary).toContain(
+		"it left the team",
+	);
+});
+
+it("keeps the reasons when publishing stops after the commit", async () => {
+	const world = await published([
+		reviewed(finding, { ...finding, line: 2 }),
+		reviewed(),
+		reworked(correction, { finding: 1, reason: "The ticket asks for 2." }),
+	]);
+	const { github } = world;
+	await world.settle("needs-rework");
+	const work = world.nextWork();
+	await work.decide();
+	await work.agent();
+	github.breakNext("POST", `/issues/${world.pull.number}/comments`);
+	await expect(work.publish()).rejects.toThrow();
+	vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 24 * 3_600_000 });
+	try {
+		await world.run(world.workflow("schedule", {}));
+		const review = world.nextWork();
+		await review.decide();
+		expect(review.request().runs[0].request.prompt).toContain(
+			"The author's answer: The ticket asks for 2.",
+		);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("does not accept a dispute where nothing was found", async () => {
+	const world = await published([disputed(1)], { autonomyLevel: 2 });
+	await world.settle();
+	Object.assign(world.pull, { state: "closed" });
+	await world.run(world.workflow("schedule", {}));
+	Object.assign(world.pull, { state: "open" });
+	await world.run(world.authorize());
+	await world.settle("needs-rework");
+	await world.run(world.nextWork());
+	expect(world.labels()).toEqual(["needs-rework"]);
+});
+
 it("gives up on a change after the attempts a ticket has", async () => {
 	const world = await published(
 		[
@@ -157,7 +318,11 @@ it("does not accept silence about a blocking finding", async () => {
 	await world.settle("needs-rework");
 	await world.run(world.nextWork());
 	expect(world.labels()).toEqual(["needs-rework"]);
+	expect(world.github.comments.get(world.pull.number) ?? []).toEqual([]);
 	await world.run(world.nextWork());
 	expect(world.labels()).toEqual(["in-review"]);
-	expect(world.github.comments.get(world.pull.number) ?? []).toEqual([]);
+	// The number that means nothing is not repeated anywhere.
+	expect(world.github.comments.get(world.pull.number)?.[0]?.body).not.toContain(
+		"There is none.",
+	);
 });

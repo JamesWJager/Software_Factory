@@ -270,7 +270,6 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 			notes.push(await started.agent(), await started.publish());
 		return notes;
 	}
-	/** Lets GitHub start a workflow for every message, until there are none. */
 	/** Does what the factory asks itself to do, until a ticket gets here. */
 	async function settle(state?: string) {
 		const notes: string[] = [];

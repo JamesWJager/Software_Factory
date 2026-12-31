@@ -115,12 +115,12 @@ Each review appears as a comment on the pull request as soon as it ends, with th
 
 ### Corrections after a review
 
-Critical and major findings go back to the agent that wrote the change. It works on the same branch and pull request, and gets the ticket, its own description, all findings with their numbers and its earlier answers. If it left the team, the rules choose another agent.
+Critical and major findings go back to the lead agent that wrote the change. It works on the same branch and pull request, and gets the ticket, the descriptions of the change and its corrections, all findings with their numbers and its earlier answers. If it left the team, the rules choose another lead.
 
-- The author corrects each blocking finding or disputes it with a reason. It cannot pass over one and leave the change as it is.
-- Its answers appear on the pull request, and the reviewers get them with their next task. If nothing changed, only those who found something blocking look again.
-- A corrected commit needs all its reviews again.
-- Each change that a review returns uses up one of the ticket's `maxAttempts`. `maxDisagreementRounds` can end a dispute earlier: that many answers that did not convince the reviewers, and a human decides.
+- The lead corrects each blocking finding or disputes it with a reason. It cannot pass over one and leave the change as it is.
+- What it says appears on the pull request, and the reviewers get it with their next task. If nothing changed, only those who found something blocking look again. If one of them left the team, a human has to approve.
+- A corrected commit needs all its reviews again. So does a commit whose ticket got new approved words, before anybody corrects it.
+- Each change that a review returns uses up one of the ticket's `maxAttempts`. `maxDisagreementRounds` can end a dispute earlier. A round counts when a reviewer still finds something blocking in the file whose finding was disputed.
 - Handing the ticket back starts both counts again.
 
 ### Pull requests and checks

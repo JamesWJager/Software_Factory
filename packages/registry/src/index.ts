@@ -440,7 +440,10 @@ const taskBundles = {
 	rework: ["implementation", "review"],
 	review: ["review", "improvement"],
 };
-export type RunTask = keyof typeof taskBundles;
+type RunTask = keyof typeof taskBundles;
+/** Whoever may write a change may also correct it. */
+export const canDo = ({ tasks }: { tasks: string[] }, task: RunTask) =>
+	tasks.includes(task === "rework" ? "implement" : task);
 
 /**
  * The folders with everything one agent should read for a task: first the
@@ -460,10 +463,7 @@ export function guidanceFor(
 	);
 	const member = resolved.agents.find(({ id }) => id === agent);
 	if (!member) throw Error(`Unknown agent: ${agent}`);
-	// Whoever may write a change may also correct it.
-	const needed = task === "rework" ? "implement" : task;
-	if (!member.tasks.includes(needed))
-		throw Error(`${agent} does not ${needed}`);
+	if (!canDo(member, task)) throw Error(`${agent} does not ${task}`);
 
 	const localAgents = new Map(localDefinitions.map((a) => [a.id, a]));
 	const localSkills = new Set(resolved.localSkills.map(({ name }) => name));

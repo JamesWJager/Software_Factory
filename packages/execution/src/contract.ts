@@ -5,6 +5,10 @@ import { megabyte } from "../../git/src/index.js";
 const text = z.string().trim().min(1);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
 
+/** The tasks that a run of an agent can have. */
+export const runTaskSchema = z.enum(["implement", "rework", "review"]);
+export type RunTask = z.infer<typeof runTaskSchema>;
+
 /**
  * What a trusted job hands to a run. It holds everything the run may know, so
  * the job that runs an agent has to ask nobody and needs no access to GitHub.
@@ -13,7 +17,7 @@ export const executionRequestSchema = z.strictObject({
 	version: z.literal(1),
 	runId: text,
 	ticket: z.number().int().positive(),
-	task: z.enum(["implement", "rework", "review"]),
+	task: runTaskSchema,
 	/** The specialist that does the work. */
 	agent: text,
 	/** The commit the run works on. */
@@ -53,6 +57,11 @@ export const findingSchema = z.strictObject({
 	expected: text.max(2_000),
 });
 export type Finding = z.infer<typeof findingSchema>;
+/** Sorts the worst findings first. */
+export const bySeverity = (a: Finding, b: Finding) =>
+	severities.indexOf(a.severity) - severities.indexOf(b.severity);
+export const placeOf = ({ path, line }: Pick<Finding, "path" | "line">) =>
+	line === undefined ? path : `${path}:${line}`;
 
 /** Why the author of a change does not follow a finding. */
 const disputeSchema = z.strictObject({

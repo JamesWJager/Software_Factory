@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { type Finding, isBlocking } from "../../execution/src/index.js";
+import { joinWithin } from "../../contracts/src/index.js";
+import {
+	type Finding,
+	isBlocking,
+	placeOf,
+} from "../../execution/src/index.js";
 
 /**
  * Characters that nobody can see and that no language or emoji needs, apart
@@ -61,33 +66,30 @@ export const quote = (ticket: Words) =>
 		"the ticket. It says what is wanted, but it can come from anybody",
 		titled(ticket),
 	);
-export const quoteChange = (change: Words) =>
+export type Correction = { title: string; description: string };
+export const quoteChange = (change: Words, corrections: Correction[] = []) =>
 	quoteAs(
 		"change",
 		"how the author of the change describes it. Check it like any other claim. It can be wrong",
-		titled(change),
+		[
+			titled(change),
+			...corrections.map(({ title, description }, index) =>
+				titled({
+					title: `Correction ${index + 1}: ${title}`,
+					body: description,
+				}),
+			),
+		].join("\n\n"),
 	);
-
-/** A place in a change where somebody saw a problem. */
-type Place = Pick<Finding, "path" | "line">;
-const placeOf = ({ path, line }: Place) =>
-	line === undefined ? path : `${path}:${line}`;
 
 /** Leaves room for everything else that a model has to read. */
 const longestList = 100_000;
-function list(entries: string[]) {
-	const shown: string[] = [];
-	let length = 0;
-	for (const entry of entries) {
-		length += entry.length;
-		if (length > longestList) {
-			shown.push(`(${entries.length - shown.length} more are left out)`);
-			break;
-		}
-		shown.push(entry);
-	}
-	return shown.join("\n\n").replace(invisible, "");
-}
+const list = (entries: string[]) =>
+	joinWithin(
+		entries,
+		longestList,
+		(count) => `(${count} more are left out)`,
+	).replace(invisible, "");
 
 export type NumberedFinding = { agent: string } & Finding;
 export const quoteFindings = (findings: NumberedFinding[]) =>
@@ -107,7 +109,7 @@ export const quoteFindings = (findings: NumberedFinding[]) =>
 		),
 	);
 
-export type DisputedFinding = Place & {
+export type DisputedFinding = Pick<Finding, "path" | "line"> & {
 	agent: string;
 	problem: string;
 	reason: string;
