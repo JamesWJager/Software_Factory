@@ -217,7 +217,8 @@ async function requireResolved(
 		if (!now.listed) continue;
 		if (
 			now.around > Math.max(a.around, b.around) ||
-			now.between > Math.max(0, a.between + b.between - shared) ||
+			now.between >
+				Math.max(a.between, b.between, a.between + b.between - shared) ||
 			movedAside.test(path)
 		)
 			throw new Refusal(`It left a conflict in ${name}`);

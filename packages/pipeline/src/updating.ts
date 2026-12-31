@@ -51,17 +51,14 @@ export function updateSteps(options: {
 		for (const change of line) {
 			// What was merged last is not known to work yet.
 			if (!change.isBegun && change.state !== "verifying") continue;
-			try {
-				// Nobody waits for a ticket that cannot go on, for example because
-				// its issue is gone.
-				await factory.sync(change.ticket);
-				// Another one goes through its checks and reviews.
-				if (!isFinished(change)) return answer();
-				begun = change;
-			} catch (error) {
-				left(change.ticket, messageOf(error));
+			if (await isGone(change)) {
+				left(change.ticket, "Its issue is gone");
 				ignored.push(change.ticket);
+				continue;
 			}
+			// Another one goes through its checks and reviews.
+			if (!isFinished(change)) return answer();
+			begun = change;
 		}
 		// Whoever has to approve a change should see the commit they can merge, so
 		// those come last.
@@ -71,9 +68,9 @@ export function updateSteps(options: {
 				if (change.state !== state || ignored.includes(change.ticket)) continue;
 				try {
 					const onto = await pulls.missing(change.head);
+					if (onto !== undefined) behind.push({ ...change, onto });
 					// This one can be merged as it is, which puts the others behind.
-					if (onto === undefined) return answer();
-					behind.push({ ...change, onto });
+					else if (!(await isGone(change))) return answer();
 				} catch (error) {
 					left(change.ticket, messageOf(error));
 				}
@@ -90,6 +87,19 @@ export function updateSteps(options: {
 				}
 		}
 		return answer();
+	}
+
+	/**
+	 * Whether nothing can move a ticket on any more, so that nobody waits for it.
+	 * A passing fault says nothing about that.
+	 */
+	async function isGone({ ticket }: InLine) {
+		try {
+			await factory.sync(ticket);
+			return false;
+		} catch (error) {
+			return (error as { kind?: unknown }).kind === "not-found";
+		}
 	}
 
 	/** Asks for a person where the factory does nothing more. */

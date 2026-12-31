@@ -936,6 +936,33 @@ describe("a change that is merged with the default branch", () => {
 		});
 	});
 
+	it("lets one side write a heading in another way", async () => {
+		const { source, resolve, side } = diverged();
+		const [underlined, short] = ["Title\n=======\n", "# Title\n"];
+		const start = side("base", () =>
+			write(source, "a.md", `${underlined}old\n`),
+		);
+		const from = (name: string, content: string) => {
+			git(source, "checkout", "-q", "-b", name, start);
+			write(source, "a.md", content);
+			git(source, "commit", "-qam", name);
+			return git(source, "rev-parse", "HEAD");
+		};
+		const one = from("one", `${underlined}theirs\n`);
+		const two = from("two", `${short}ours\n`);
+		for (const [own, merge] of [
+			[one, two],
+			[two, one],
+		] as const)
+			expect(
+				await resolve(
+					merge,
+					(root) => write(root, "a.md", `${underlined}theirs and ours\n`),
+					{ start: own },
+				),
+			).toMatchObject({ status: "accepted" });
+	});
+
 	it("finds marks that were moved to another file", async () => {
 		const { source, change, resolve } = diverged();
 		const merge = change(() => write(source, "src/a.ts", "theirs\n"));

@@ -30,6 +30,7 @@ async function updated(
 		current = [] as number[],
 		broken = [] as number[],
 		gone = [] as number[],
+		faulty = [] as number[],
 		problems = [] as { ticket: number; message: string }[],
 	} = {},
 ) {
@@ -40,7 +41,9 @@ async function updated(
 		beginUpdate: async () => true,
 		refuseUpdate: async () => {},
 		sync: async (ticket: number) => {
-			if (gone.includes(ticket)) throw Error("Gone");
+			if (gone.includes(ticket))
+				throw Object.assign(Error("Gone"), { kind: "not-found" });
+			if (faulty.includes(ticket)) throw Error("Bad gateway");
 		},
 		read: async (ticket: number) => ({
 			record: tickets.find((other) => other.ticket === ticket),
@@ -167,15 +170,21 @@ it("says again that a person has to act, in case nobody saw it", async () => {
 	expect(comments).toEqual([101]);
 });
 
-it("does not wait for a change that cannot go on", async () => {
-	const { merged, note } = await updated(
-		[
-			change(1, "in-review", { isBegun: true, updates: earlier }),
-			change(2, "verifying"),
-			change(3, "ready-to-merge"),
-		],
-		{ gone: [1, 2] },
-	);
+it("does not wait for a change whose issue is gone", async () => {
+	const waiting = [
+		change(1, "in-review", { isBegun: true, updates: earlier }),
+		change(2, "verifying"),
+		change(4, "ready-to-merge"),
+		change(3, "ready-to-merge"),
+	];
+	const { merged, note } = await updated(waiting, {
+		gone: [1, 2, 4],
+		current: [4],
+	});
 	expect(merged).toEqual([3]);
-	expect(note).toContain("#1 is left out: Gone");
+	expect(note).toContain("#1 is left out: Its issue is gone");
+	// Another fault can pass, so the others go on waiting.
+	expect(await updated(waiting, { faulty: [1] })).toMatchObject({
+		merged: [],
+	});
 });
