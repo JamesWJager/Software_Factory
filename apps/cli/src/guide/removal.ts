@@ -35,10 +35,8 @@ export async function remove(
 	walk.heading("Step 2 of 3: Take the files out of your project");
 	if (isHere) {
 		const plan = planRemoval(factoryRoot, root);
-		walk.show(
-			plan.files
-				.map(({ path, action }) => `${path}: ${outcomes[action]}`)
-				.join("\n"),
+		walk.list(
+			plan.files.map(({ path, action }) => `${path}: ${outcomes[action]}`),
 		);
 		if (plan.files.some(({ starts }) => starts))
 			walk.warn(

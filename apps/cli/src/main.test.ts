@@ -429,3 +429,11 @@ it.concurrent("previews GitHub settings with the owner's token and changes nothi
 	expect(preview.stdout).toMatch(/provision again with --approve [a-f0-9]{64}/);
 	expect(preview.stdout).not.toContain("ghp_owner");
 });
+
+it.concurrent("guides only a person at a terminal", async () => {
+	const { project, run } = setupProject("guide");
+	const result = await run(["guide", project], "yes\n");
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain("it needs a terminal");
+	expect(readdirSync(project)).toEqual(["package.json"]);
+});

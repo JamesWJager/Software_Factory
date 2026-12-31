@@ -25,7 +25,10 @@ import type { Problem, Walk } from "./walk.js";
 export const reasonOf = (
 	{ stdout, stderr }: { stdout: string; stderr: string },
 	secrets: Secret[] = [],
-) => redact((stderr.trim() || stdout.trim()).slice(-1500), secrets);
+) =>
+	redact((stderr.trim() || stdout.trim()).slice(-1500), secrets)
+		.split(/\s*\n\s*/)
+		.join(" ");
 
 function gitIn(machine: Machine, cwd: string) {
 	const run = (...args: string[]) => machine.run("git", args, { cwd });

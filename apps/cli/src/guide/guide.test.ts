@@ -442,7 +442,6 @@ it("leaves a configuration to the person who wrote it", async () => {
 		[/type again after you edited/, ""],
 		github,
 		[/already have an App/, "11"],
-		[/open it in your browser/, ""],
 		[
 			/look again/,
 			() => {
@@ -453,6 +452,7 @@ it("leaves a configuration to the person who wrote it", async () => {
 				return "";
 			},
 		],
+		[/open it in your browser/, ""],
 		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
 	);

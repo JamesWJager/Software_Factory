@@ -8,6 +8,7 @@ import {
 } from "../../../../packages/distribution/src/index.js";
 import {
 	applyInstallation,
+	manifestPath,
 	planInstallation,
 	renderPlan,
 	rulesetName,
@@ -185,9 +186,12 @@ async function writeFiles(
 	if (!isComplete || plan.mode !== "installed") {
 		walk.say("These files go into your project:");
 		walk.show(
-			plan.files
-				.map(({ path, action }) => `${actionNames[action].padEnd(9)}${path}`)
-				.join("\n"),
+			[
+				...plan.files.map(
+					({ path, action }) => `${actionNames[action].padEnd(9)}${path}`,
+				),
+				`${"".padEnd(9)}${manifestPath}, which records them for a removal`,
+			].join("\n"),
 		);
 		walk.say(
 			`I write them, commit only them, and push the commit to ${project.branch}. No key is in them.`,

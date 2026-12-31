@@ -296,6 +296,7 @@ export class GuideWorld {
 			heading: show,
 			say: show,
 			steps: (texts) => texts.forEach(show),
+			list: (texts) => texts.forEach(show),
 			show,
 			done: (text) => show(`✓ ${text}`),
 			warn: (text) => show(`! ${text}`),

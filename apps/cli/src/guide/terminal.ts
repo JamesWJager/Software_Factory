@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import { styleText } from "node:util";
+import { printable } from "../../../../packages/contracts/src/index.js";
 
 /** The person ended the guide. Whatever was finished stays. */
 export class Stopped extends Error {}
@@ -11,6 +12,8 @@ export type Terminal = {
 	say(text?: string): void;
 	/** Things for the person to do, in order. */
 	steps(texts: string[]): void;
+	/** Things that belong together, in no order. */
+	list(texts: string[]): void;
 	/** Shown exactly as it is: commands, addresses and previews. */
 	show(text: string): void;
 	done(text: string): void;
@@ -24,12 +27,15 @@ export type Terminal = {
 type Input = NodeJS.ReadStream;
 type Output = NodeJS.WriteStream;
 
-/** Breaks a text between words, with the later lines below the first. */
+/**
+ * Breaks a text between words, with the later lines below the first. Names from
+ * a project or from GitHub can be in it, so nothing in it controls the terminal.
+ */
 export function wrap(text: string, width: number, first = "  ", rest = first) {
 	const lines: string[] = [];
 	let line = first;
 	let isEmpty = true;
-	for (const word of text.split(" ")) {
+	for (const word of printable(text).split(" ")) {
 		if (!isEmpty && line.length + 1 + word.length > width) {
 			lines.push(line);
 			line = rest;
@@ -81,11 +87,14 @@ export function createTerminal(
 			for (const [index, text] of texts.entries())
 				print(wrap(text, width(), `  ${index + 1}. `, "     "));
 		},
+		list(texts) {
+			for (const text of texts) print(wrap(text, width(), "  - ", "    "));
+		},
 		show: (text) =>
 			print(
 				text
 					.split("\n")
-					.map((line) => line && `    ${line}`)
+					.map((line) => line && `    ${printable(line)}`)
 					.join("\n"),
 			),
 		done: (text) => print(marked("✓", text).replace("✓", style("green", "✓"))),
@@ -102,6 +111,7 @@ export function createTerminal(
 						reject(new Stopped());
 					} else resolve(answer);
 				});
+				output.write("\n");
 				reader.question(
 					`${style("bold", wrap(question, width()))} `,
 					(line) => {
@@ -112,7 +122,7 @@ export function createTerminal(
 			}),
 		askSecret: (question) =>
 			new Promise((resolve, reject) => {
-				output.write(`${style("bold", wrap(question, width()))} `);
+				output.write(`\n${style("bold", wrap(question, width()))} `);
 				const read = secretReader();
 				const finish = (settle: () => void) => {
 					input.off("data", receive);

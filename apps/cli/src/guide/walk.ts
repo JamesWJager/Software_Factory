@@ -5,6 +5,8 @@ export type Problem = {
 	text: string;
 	/** What to do about it, in order. */
 	steps?: string[];
+	/** Lines a file has to hold. */
+	lines?: string;
 	/** Commands to run, in another window. */
 	commands?: string[];
 	page?: string;
@@ -69,11 +71,13 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 	async function explain({
 		text,
 		steps: todo = [],
+		lines,
 		commands = [],
 		page,
 	}: Problem) {
 		warn(text);
 		if (todo.length) steps(todo);
+		if (lines) show(lines);
 		if (commands.length) {
 			say("Run this in another window:");
 			show(commands.join("\n"));

@@ -90,11 +90,10 @@ export async function openChoices(
 				config = readProject();
 				if (isDeepStrictEqual(configure(config, answers), config))
 					return undefined;
-				walk.say(
-					`You wrote ${configPath} yourself, so I leave it to you. Please make sure it says this:`,
-				);
-				walk.show(linesFor(next, names));
-				return { text: "It does not say that yet." };
+				return {
+					text: `${configPath} has to say this. You wrote that file yourself, so I leave it to you.`,
+					lines: linesFor(next, names),
+				};
 			});
 		},
 		reload() {

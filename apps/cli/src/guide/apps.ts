@@ -242,7 +242,8 @@ export async function connectApp(
 		otherId,
 		known,
 	);
-	if (appId === undefined) {
+	const isNew = appId === undefined;
+	if (isNew) {
 		walk.say("GitHub has a form for this, and I fill it in. On that page:");
 		walk.steps([
 			"If GitHub says the name is taken, choose another one. Any name works.",
@@ -250,18 +251,21 @@ export async function connectApp(
 			'On the page that follows, copy the number next to "App ID".',
 		]);
 		await walk.openPage(newAppPage(project, role), "The form");
-		while (appId === undefined)
-			appId = await askAppId(walk, "Type the App ID:", otherId);
-		walk.say("Now two more things, on the same page:");
-	} else {
-		walk.say(`Two things on the page of App ${appId}:`);
-		await walk.openPage(apps, 'Your Apps. Press "Edit" next to the right one');
 	}
+	while (appId === undefined)
+		appId = await askAppId(walk, "Type the App ID:", otherId);
 	await choices.set({ [setting]: String(appId) });
+	walk.say(
+		isNew
+			? "Now two more things, on the same page:"
+			: `Two things on the page of App ${appId}:`,
+	);
 	walk.steps([
 		'Scroll down to "Private keys" and press "Generate a private key". Your browser saves a file that ends in .pem.',
 		`Press "Install App" on the left, then "Install", or the gear if it is installed already. Choose "Only select repositories", pick ${project.repository} and save.`,
 	]);
+	if (!isNew)
+		await walk.openPage(apps, 'Your Apps. Press "Edit" next to the right one');
 	const { path, key } = await verifyApp(walk, project, {
 		role,
 		appId,

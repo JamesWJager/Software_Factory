@@ -63,15 +63,19 @@ export async function prepareGitHub(
 		}
 		const labels = missing.filter(({ kind }) => kind === "label");
 		walk.say("This is missing on GitHub, and I can create it:");
-		if (labels.length)
-			walk.show(
-				`${labels.length} labels that show where a ticket stands: ${labels.map(({ name }) => name).join(", ")}`,
-			);
-		for (const { kind, name, description } of missing)
-			if (kind !== "label")
-				walk.show(
-					`${kind === "ruleset" ? "Rule" : "Environment"} ${name}: ${description}`,
-				);
+		walk.list([
+			...(labels.length
+				? [
+						`${labels.length} labels that show where a ticket stands: ${labels.map(({ name }) => name).join(", ")}`,
+					]
+				: []),
+			...missing
+				.filter(({ kind }) => kind !== "label")
+				.map(
+					({ kind, name, description }) =>
+						`${kind === "ruleset" ? "Rule" : "Environment"} ${name}: ${description}`,
+				),
+		]);
 		walk.say("Nothing that exists is changed.");
 		if (
 			!(await walk.approve("Should I create this on GitHub?", () =>
