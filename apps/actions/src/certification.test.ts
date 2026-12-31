@@ -158,7 +158,9 @@ it("rehearses the certification of a release", async () => {
 	await world.run(world.authorize(8));
 	await world.settle();
 	expect(labels(8)).toEqual(["ready-for-human"]);
-	expect(github.comments.get(8)?.at(-1)?.body).toContain("ticket-cost");
+	expect(github.comments.get(8)?.at(-1)?.body).toContain(
+		"reached its limit of $5.00 (`maxCostPerTicket`)",
+	);
 	expect(github.pulls.size).toBe(1);
 
 	// Removing it keeps what people wrote.
