@@ -150,7 +150,7 @@ it("loads the same factory after Git changed the line endings, as on Windows", (
 	for (const path of readdirSync(root, { recursive: true, encoding: "utf8" }))
 		if (statSync(join(root, path)).isFile()) {
 			const text = readFileSync(join(root, path), "latin1");
-			writeFileSync(join(root, path), text.replaceAll("\n", "\r\n"), "latin1");
+			writeFileSync(join(root, path), text.replace(/\r?\n/g, "\r\n"), "latin1");
 		}
 	expect(registry(root)).toEqual(registry(process.cwd()));
 });

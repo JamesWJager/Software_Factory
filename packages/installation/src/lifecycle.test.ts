@@ -372,7 +372,7 @@ it("recognizes its files after Git changed the line endings, as on Windows", () 
 	const lock = read(root, lockPath);
 	const paths = [configPath, lockPath, workflowPath, manifestPath];
 	for (const path of [...paths, ...Object.keys(local)])
-		write(root, path, read(root, path).replaceAll("\n", "\r\n"));
+		write(root, path, read(root, path).replace(/\r?\n/g, "\r\n"));
 
 	expect(
 		new Set(
@@ -387,7 +387,7 @@ it("recognizes its files after Git changed the line endings, as on Windows", () 
 	install(root, complete, "b");
 	expect(read(root, lockPath)).toBe(lock.replace(/a{40}/, "b".repeat(40)));
 
-	write(root, lockPath, read(root, lockPath).replaceAll("\n", "\r\n"));
+	write(root, lockPath, read(root, lockPath).replace(/\r?\n/g, "\r\n"));
 	uninstall(root);
 	for (const path of paths) expect(existsSync(join(root, path))).toBe(false);
 });
