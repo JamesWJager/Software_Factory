@@ -6,7 +6,7 @@ During onboarding, an interactive wizard will use Matt Pocock’s `/wizard` and 
 
 Projects can [customize the team](configuration.md#customize-the-team): add specialists under `.factory/agents/`, supply skills under `.factory/skills/`, extend built-in specialists, and disable ones they do not need. Required reviewers always stay. Project permissions and protected change rules apply to these extensions.
 
-The default identity profile groups GitHub Apps by responsibility, such as engineering and review. Owners can instead give individual specialists dedicated Apps. Each run records the specialist separately so shared identities preserve attribution.
+The default identity profile groups GitHub Apps by responsibility, such as engineering and review. Owners can instead give individual specialists dedicated Apps. Each run records the specialist separately so shared identities preserve attribution. Pull requests, reviews and answers to reviews [start with the name of the agent](ticket-lifecycle.md#pull-requests-and-checks) for the same reason.
 
 ## Assign work
 

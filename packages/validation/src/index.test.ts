@@ -215,6 +215,7 @@ it("publishes what a run made, and nothing it refused", async () => {
 	const { head } = await pulls.publish({
 		record: { ticket: 7 },
 		runId: "run-1",
+		agent: "typescript",
 		title: verdict.title,
 		description: verdict.description,
 		// The stand-in for GitHub names its commits in its own way.

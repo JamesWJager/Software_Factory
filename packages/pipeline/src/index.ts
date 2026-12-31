@@ -73,6 +73,7 @@ type Publisher = ChangeReader &
 		publish(input: {
 			record: TicketRecord;
 			runId: string;
+			agent: string;
 			change: Change;
 			title: string;
 			description: string;
@@ -433,7 +434,7 @@ export function ticketPipeline(options: {
 
 	/** Publishes only an accepted change of the run that still holds the ticket. */
 	async function publishChange(
-		{ request: { runId, ticket, base, task }, provenance }: HandedRun,
+		{ request: { runId, ticket, agent, base, task }, provenance }: HandedRun,
 		verdict: Verdict,
 	): Promise<string> {
 		const { usage, estimated } = verdict.settlement;
@@ -480,11 +481,15 @@ export function ticketPipeline(options: {
 				const place = { path, ...(line !== undefined && { line }) };
 				return [{ agent, severity, ...place, problem, reason }];
 			});
-		type Said = Parameters<typeof renderAnswer>[0];
+		type Said = Parameters<typeof renderAnswer>[1];
 		const save = (said: Said) => factory.answer({ ticket, runId, ...said });
 		/** Puts it beside the reviews, before they start again. */
 		const show = (pullRequest: number, said: Said) =>
-			tracker.commentOnce(pullRequest, `answer-${runId}`, renderAnswer(said));
+			tracker.commentOnce(
+				pullRequest,
+				`answer-${runId}`,
+				renderAnswer(agent, said),
+			);
 		switch (verdict.status) {
 			case "accepted": {
 				const { change, title, description } = verdict;
@@ -496,6 +501,7 @@ export function ticketPipeline(options: {
 				const published = await pulls.publish({
 					record,
 					runId,
+					agent,
 					change,
 					title,
 					description,

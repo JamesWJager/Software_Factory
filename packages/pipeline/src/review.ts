@@ -103,23 +103,26 @@ export function renderReview({ agent, head, result }: Done) {
 }
 
 /** What the lead agent answers, as people read it on the pull request. */
-export const renderAnswer = ({
-	correction,
-	disputes,
-}: Pick<Answer, "correction" | "disputes">) =>
+export const renderAnswer = (
+	agent: string,
+	{ correction, disputes }: Pick<Answer, "correction" | "disputes">,
+) =>
 	joinWithin(
 		[
 			...(correction
-				? [`Correction: ${correction.title}`, correction.description]
+				? [
+						`**${agent}** corrected this change: ${correction.title}`,
+						correction.description,
+					]
 				: []),
 			...(disputes.length
 				? [
-						"The lead agent does not follow these findings. The reviewers look at them again.",
+						`**${agent}** does not follow these findings. The reviewers look at them again.`,
 					]
 				: []),
-			...disputes.map(({ agent, problem, reason, ...place }, index) =>
+			...disputes.map(({ agent: reviewer, problem, reason, ...place }, index) =>
 				[
-					`**${index + 1}.** ${describe(place)}, found by **${agent}**`,
+					`**${index + 1}.** ${describe(place)}, found by **${reviewer}**`,
 					problem,
 					`Answer: ${reason}`,
 				].join("\n\n"),

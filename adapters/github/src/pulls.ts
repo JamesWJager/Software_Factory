@@ -72,16 +72,22 @@ export function ticketOfBranch(branch: string) {
 	return ticket === undefined ? undefined : Number(ticket);
 }
 
-const trailer = "Factory-Run: ";
-/** The run that made a commit. Its text cannot contain such a line itself. */
-const runOf = ({ message }: Commit) => {
-	const last = message.trimEnd().split("\n").at(-1) ?? "";
-	return last.startsWith(trailer) ? last.slice(trailer.length) : undefined;
-};
+/**
+ * The last lines of a commit message, which name the agent and then the run that
+ * made it. The words of an agent cannot contain such lines themselves.
+ */
+const agentTrailer = "Factory-Agent: ";
+const runTrailer = "Factory-Run: ";
+const readTrailer = (line: string | undefined, trailer: string) =>
+	line?.startsWith(trailer) ? line.slice(trailer.length) : undefined;
+const runOf = ({ message }: Commit) =>
+	readTrailer(message.trimEnd().split("\n").at(-1), runTrailer);
 
 export type Publication = {
 	record: Subject & Pick<TicketRecord, "head">;
 	runId: string;
+	/** The agent that made the change. All of them share one App. */
+	agent: string;
 	change: Change;
 	title: string;
 	description: string;
@@ -127,10 +133,18 @@ export function pullRequests(
 	/** The words of the pull request come from its commit, so any run can add it. */
 	async function openPullRequest(branch: string, { message }: Commit) {
 		const [title = "", ...rest] = message.split("\n");
-		const body = rest
-			.filter((line) => !line.startsWith(trailer))
+		const agent = readTrailer(
+			rest.find((line) => line.startsWith(agentTrailer)),
+			agentTrailer,
+		);
+		const words = rest
+			.filter(
+				(line) =>
+					!line.startsWith(agentTrailer) && !line.startsWith(runTrailer),
+			)
 			.join("\n")
 			.trim();
+		const body = agent ? `**${agent}** wrote this change.\n\n${words}` : words;
 		try {
 			const { number } = await client.send(
 				"POST",
@@ -188,7 +202,7 @@ export function pullRequests(
 
 	/** Adds the change to the branch, or finds that another attempt just did. */
 	async function add(
-		{ record, runId, change, ...words }: Publication,
+		{ record, runId, agent, change, ...words }: Publication,
 		branch: string,
 		pull: Listed,
 	) {
@@ -204,7 +218,7 @@ export function pullRequests(
 			[
 				title.slice(0, 200),
 				...(text ? [text] : []),
-				`Refs #${record.ticket}\n${trailer}${runId}`,
+				`Refs #${record.ticket}\n${agentTrailer}${agent}\n${runTrailer}${runId}`,
 			].join("\n\n"),
 		);
 		// Only from the commit the run started from: others may have pushed.
