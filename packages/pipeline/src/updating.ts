@@ -16,6 +16,9 @@ export type BranchUpdater = {
 	difference(head: string): Promise<{ paths: string[] }>;
 };
 
+/** A change, and the latest commit of the default branch that it lacks. */
+type Behind = InLine & { onto: string };
+
 const isFinished = ({ state }: InLine) =>
 	state === "ready-to-merge" || state === "needs-approval";
 
@@ -33,44 +36,67 @@ export function updateSteps(options: {
 	const { config, factory, pulls } = options;
 	const { requireUpToDate = false, maxUpdates = 0 } = config.pullRequests ?? {};
 
-	/** The change whose turn it is, with the commit that it lacks. */
-	async function next(): Promise<{
-		change?: InLine & { onto: string };
-		problems: string[];
-	}> {
-		const problems: string[] = [];
-		const line = await factory.changesInLine();
+	/** Brings the next finished change up to date, if it is behind. */
+	async function updateNext(runId: string): Promise<string | undefined> {
+		if (!requireUpToDate) return undefined;
+		const { line, problems } = await factory.changesInLine();
+		const notes: string[] = [];
+		const left = (ticket: number, message: string) =>
+			void notes.push(`#${ticket} is left out: ${message}`);
+		for (const { ticket, message } of problems) left(ticket, message);
+		const answer = () => notes.join("\n") || undefined;
+
 		const begun = line.find(({ isBegun }) => isBegun);
-		// Another one goes through its checks and reviews. Whoever has to approve
-		// a change should see the commit they can merge, so those come last.
-		const steps = begun
-			? [[begun]]
-			: ["ready-to-merge", "needs-approval"].map((state) =>
-					line.filter((other) => other.state === state),
-				);
-		if (begun && !isFinished(begun)) return { problems };
+		// Another one goes through its checks and reviews.
+		if (begun && !isFinished(begun)) return answer();
 		// What was merged last is not known to work yet.
-		if (line.some(({ state }) => state === "verifying")) return { problems };
-		for (const changes of steps) {
-			const behind: (InLine & { onto: string })[] = [];
-			for (const change of changes)
+		if (line.some(({ state }) => state === "verifying")) return answer();
+		// Whoever has to approve a change should see the commit they can merge, so
+		// those come last.
+		for (const state of ["ready-to-merge", "needs-approval"]) {
+			const behind: Behind[] = [];
+			for (const change of begun ? [begun] : line) {
+				if (change.state !== state) continue;
 				try {
 					const onto = await pulls.missing(change.head);
-					if (onto === undefined) return { problems };
+					// This one can be merged as it is, which puts the others behind.
+					if (onto === undefined) return answer();
 					behind.push({ ...change, onto });
 				} catch (error) {
-					problems.push(`#${change.ticket}: ${messageOf(error)}`);
+					left(change.ticket, messageOf(error));
 				}
+			}
 			for (const change of behind)
-				if (await isPossible(change)) return { change, problems };
+				try {
+					if (!(await isPossible(change))) continue;
+					const note = await bringUpToDate(change, runId);
+					if (note === undefined) continue;
+					notes.push(note);
+					return answer();
+				} catch (error) {
+					left(change.ticket, messageOf(error));
+				}
 		}
-		return { problems };
+		return answer();
 	}
 
-	async function isPossible({ head, updates, pullRequest, isBegun }: InLine) {
-		if (isBegun) return true;
+	/** Asks for a person where the factory does nothing more. */
+	async function isPossible({
+		head,
+		updates,
+		pullRequest,
+		isInterrupted,
+	}: InLine) {
+		if (isInterrupted) return true;
 		const last = updates.at(-1);
-		if (last?.head === head && last.refused) return false;
+		if (last?.head === head && last.refused) {
+			await pulls.commentOnce(
+				pullRequest,
+				`update-refused-${head}`,
+				"This pull request is finished but behind the default branch, and GitHub did not let the factory update it. That usually happens when a workflow file changed there, which only a person may bring in. Press **Update branch**. The checks and reviews then run again.",
+			);
+			return false;
+		}
 		// A person did what GitHub refused.
 		const { length } = updates.filter(({ refused }) => !refused);
 		if (length < maxUpdates) return true;
@@ -82,17 +108,8 @@ export function updateSteps(options: {
 		return false;
 	}
 
-	/** Brings the next finished change up to date, if it is behind. */
-	async function updateNext(runId: string): Promise<string | undefined> {
-		if (!requireUpToDate) return undefined;
-		const { change, problems } = await next();
-		const notes = problems.map((what) => `Cannot be compared: ${what}`);
-		if (change) notes.push((await bringUpToDate(change, runId)) ?? "");
-		return notes.filter(Boolean).join("\n") || undefined;
-	}
-
 	async function bringUpToDate(
-		change: InLine & { onto: string },
+		change: Behind,
 		runId: string,
 	): Promise<string | undefined> {
 		const { ticket, head, onto, pullRequest } = change;
@@ -122,13 +139,15 @@ export function updateSteps(options: {
 		}
 		if (outcome === "refused") {
 			await factory.refuseUpdate(ticket, head);
-			await pulls.commentOnce(
-				pullRequest,
-				`update-refused-${head}`,
-				"This pull request is finished but behind the default branch, and GitHub did not let the factory update it. That usually happens when a workflow file changed there, which only a person may bring in. Press **Update branch**. The checks and reviews then run again.",
-			);
+			const last = { ...change.updates.at(-1), at: "", head, onto };
+			await isPossible({
+				...change,
+				isInterrupted: false,
+				updates: [{ ...last, refused: true }],
+			});
 			return `Only a person can bring #${ticket} up to date`;
 		}
+		if (outcome === "moved") await factory.refuseUpdate(ticket, head);
 		// Its new commit starts the checks and reviews again.
 		await factory.sync(ticket);
 		if (outcome === "moved") return `#${ticket} has a new commit`;

@@ -15,6 +15,7 @@ const change = (
 	head: `${ticket}`.repeat(40),
 	pullRequest: ticket + 100,
 	updates: [],
+	isInterrupted: false,
 	isBegun: false,
 	...more,
 });
@@ -25,14 +26,21 @@ const earlier = [
 /** Which tickets get an update, with these changes in line. */
 async function updated(
 	tickets: InLine[],
-	{ current = [] as number[], broken = [] as number[] } = {},
+	{
+		current = [] as number[],
+		broken = [] as number[],
+		gone = [] as number[],
+		problems = [] as { ticket: number; message: string }[],
+	} = {},
 ) {
 	const merged: number[] = [];
 	const comments: number[] = [];
 	const factory = {
-		changesInLine: async () => tickets,
+		changesInLine: async () => ({ line: tickets, problems }),
 		beginUpdate: async () => true,
-		sync: async () => {},
+		sync: async (ticket: number) => {
+			if (gone.includes(ticket)) throw Error("Gone");
+		},
 		read: async (ticket: number) => ({
 			record: tickets.find((other) => other.ticket === ticket),
 		}),
@@ -115,7 +123,7 @@ it("goes on with the approvals when no finished change can be updated", async ()
 it("finishes an update that was interrupted before it begins another", async () => {
 	const { merged } = await updated([
 		change(1, "ready-to-merge"),
-		change(2, "needs-approval", { isBegun: true }),
+		change(2, "needs-approval", { isBegun: true, isInterrupted: true }),
 	]);
 	expect(merged).toEqual([2]);
 });
@@ -133,5 +141,27 @@ it("leaves out a change that cannot be compared, and says so", async () => {
 		{ broken: [1] },
 	);
 	expect(merged).toEqual([2]);
-	expect(note).toContain("Cannot be compared: #1: Not found");
+	expect(note).toContain("#1 is left out: Not found");
+});
+
+it("goes on when a ticket cannot be read or is gone", async () => {
+	const { merged, note } = await updated(
+		[change(1, "ready-to-merge"), change(2, "ready-to-merge")],
+		{ gone: [1], problems: [{ ticket: 3, message: "Invalid" }] },
+	);
+	expect(merged).toEqual([2]);
+	expect(note).toContain("#1 is left out: Gone");
+	expect(note).toContain("#3 is left out: Invalid");
+});
+
+it("says again that a person has to act, in case nobody saw it", async () => {
+	const head = "1".repeat(40);
+	const updates = [
+		{ ...earlier[0], head, onto: latest, refused: true },
+	] as InLine["updates"];
+	const { merged, comments } = await updated([
+		change(1, "ready-to-merge", { updates }),
+	]);
+	expect(merged).toEqual([]);
+	expect(comments).toEqual([101]);
 });

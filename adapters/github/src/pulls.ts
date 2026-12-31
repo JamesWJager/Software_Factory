@@ -102,9 +102,14 @@ export type Publication = {
 };
 
 /** GitHub said no, and it would say so again. */
-const isRefused = (error: unknown) =>
+const isRefused = (error: unknown): error is GitHubError =>
 	error instanceof GitHubError &&
 	["forbidden", "not-found", "invalid"].includes(error.kind);
+
+/** An odd answer to one write can be a passing fault, so this asks for more. */
+const isAboutPermission = (error: unknown) =>
+	isRefused(error) &&
+	(error.kind !== "invalid" || /workflow/i.test(error.message));
 
 /**
  * Publishes changes as pull requests. Everything a repeated attempt needs to
@@ -294,7 +299,7 @@ export function pullRequests(
 				earlier ??
 				(await add(input, branch, pull).catch((error) => {
 					// What the default branch brings along can be the reason.
-					if (change.merge && isRefused(error)) return undefined;
+					if (change.merge && isAboutPermission(error)) return undefined;
 					throw error;
 				}));
 			if (!head) return "refused";

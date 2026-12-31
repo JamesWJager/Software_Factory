@@ -630,6 +630,15 @@ export function ticketPipeline(options: {
 				return `The run for #${ticket} waits for no open ticket`;
 			}
 			case "rejected":
+				if (verdict.needsPerson) {
+					await factory.record(ticket, {
+						id: `needs-person:${runId}`,
+						type: "escalated",
+						reason: `${verdict.reason}. Then add \`ready-for-agent\` yourself if the factory should go on`,
+					});
+					await finish({ type: "failed" });
+					return `#${ticket} needs a person: ${verdict.reason}`;
+				}
 				await explain(
 					`${author} did not deliver a usable change: ${verdict.reason}`,
 				);

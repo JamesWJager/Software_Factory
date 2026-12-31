@@ -126,7 +126,7 @@ export const ticketDocumentSchema = z.strictObject({
 				/** The finished commit, and the one of the default branch. */
 				head: z.string().regex(/^[a-f0-9]{40}$/),
 				onto: z.string().regex(/^[a-f0-9]{40}$/),
-				/** GitHub did not let the factory do it, so a person has to. */
+				/** GitHub did not do it, so nothing came of it. */
 				refused: z.literal(true).optional(),
 				/** Both change the same lines, so the author has to look at it. */
 				conflict: z.literal(true).optional(),

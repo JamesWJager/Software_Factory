@@ -462,3 +462,50 @@ it("begins only one update when two jobs want one", async () => {
 	expect(merges(world)).toEqual([]);
 	expect(labels()).toEqual(["ready-to-merge"]);
 });
+
+it("asks a person at once when a conflict leaves nothing to do", async () => {
+	const world = await published(
+		[...Array(2).fill(reviewed()), resolved("export const a = 9;\n")],
+		upToDate,
+	);
+	await world.settle();
+	// Only this file was changed, and the default branch wins.
+	moveOn(world, theirs);
+	await developed(world);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.given.filter((run) => run.includes("rework"))).toHaveLength(1);
+});
+
+it("lets others go on when an update fails for hours", async () => {
+	const world = await published(Array(4).fill(reviewed()), upToDate);
+	const { github } = world;
+	await world.settle();
+	const found = world.records(7) as {
+		record: { ticket: number; head: string };
+	};
+	moveOn(world, { "x.md": "x" });
+	github.addIssue(8, {
+		title: "Other",
+		body: "x",
+		labels: [{ name: "ready-to-merge" }],
+	});
+	const begun = (at: number) =>
+		github.record("tickets/8.json", {
+			...found,
+			record: { ...found.record, ticket: 8, head: "a".repeat(40) },
+			updates: [
+				{
+					at: new Date(at).toISOString(),
+					head: "a".repeat(40),
+					onto: "b".repeat(40),
+				},
+			],
+		});
+	begun(Date.now());
+	await developed(world);
+	expect(merges(world)).toEqual([]);
+	begun(Date.now() - 4 * 3_600_000);
+	await developed(world);
+	expect(merges(world)).toHaveLength(1);
+});

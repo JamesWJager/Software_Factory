@@ -18,7 +18,7 @@ import {
 } from "../../execution/src/index.js";
 import { megabyte } from "../../git/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
-import { Refusal, readChange } from "./change.js";
+import { NeedsPerson, Refusal, readChange } from "./change.js";
 
 /** What a trusted job may act on after a run. */
 export type Verdict = {
@@ -44,7 +44,12 @@ export type Verdict = {
 	| { status: "disputed"; disputes: Dispute[] }
 	/** Other tickets have to come first. */
 	| { status: "blocked"; by: number[]; reason: string }
-	| { status: "rejected" | "infrastructure-failure"; reason: string }
+	| {
+			status: "rejected" | "infrastructure-failure";
+			reason: string;
+			/** Another run would end in the same way. */
+			needsPerson?: true;
+	  }
 );
 
 /** Several times what the longest allowed answer takes. */
@@ -159,6 +164,7 @@ export async function validateRun(options: {
 			status: "rejected",
 			settlement: settle("rejected", spent),
 			reason: error.message,
+			...(error instanceof NeedsPerson && { needsPerson: true }),
 		};
 	}
 }

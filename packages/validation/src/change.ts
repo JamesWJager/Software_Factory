@@ -12,6 +12,8 @@ import {
 
 /** A reason not to use what a run left. The message is for a person. */
 export class Refusal extends Error {}
+/** One that no other run could avoid, so a person has to act. */
+export class NeedsPerson extends Refusal {}
 
 const unreadable = "The change cannot be read";
 const proposed = "refs/factory/proposed";
@@ -84,11 +86,10 @@ export async function readChange(
 		if (merge !== undefined)
 			for (const side of [start.base, merge])
 				await inCopy("fetch", "-q", "--no-tags", "--depth=1", source, side);
-		const lines = await countLines(
-			read,
-			base,
-			merge === undefined ? [] : [start.base, merge],
-		);
+		const lines = await countLines(read, base, {
+			sides: merge === undefined ? [] : [start.base, merge],
+			conflicts,
+		});
 		if (lines > most.lines)
 			throw new Refusal(
 				`It changes ${lines} lines, and the project allows ${most.lines}`,
@@ -104,14 +105,14 @@ export async function readChange(
 			// What the default branch brought is there already.
 			published = await compare(read, `${merge}^{tree}`, tree, Infinity);
 			if (!published.length)
-				throw new Refusal(
-					"Nothing is left of the change, because the default branch has the same files",
+				throw new NeedsPerson(
+					"Nothing is left of the change, because the default branch has the same files. A person has to decide whether the ticket is done",
 				);
 			try {
 				requireOrdinary(published);
 			} catch (error) {
 				if (!(error instanceof Refusal)) throw error;
-				throw new Refusal(
+				throw new NeedsPerson(
 					`A person has to resolve this conflict, because the pull request already has a file that agents may not publish. ${error.message}`,
 				);
 			}
@@ -146,8 +147,9 @@ export async function readChange(
 	}
 }
 
-/** Lines that Git writes around the two sides of a conflict. */
-const marks = /^(<{7} |={7}\r?$|>{7} )/gm;
+/** Lines that Git writes around the two sides of a conflict, and between them. */
+const around = /^(<{7}|>{7}) /gm;
+const between = /^={7}\r?$/gm;
 /** What Git calls a file whose place was taken by a folder or another file. */
 const movedAside = /~[a-f0-9]{40}(_\d+)?$/;
 
@@ -165,23 +167,53 @@ async function requireResolved(
 		kept: string[];
 	},
 ) {
+	const [own, theirs] = sides;
+	// A run could also move its marks to a file that had no conflict.
+	const left = await read(
+		"grep",
+		"--name-only",
+		"-z",
+		"--text",
+		"--fixed-strings",
+		...["-e", `<<<<<<< ${own}`, "-e", `>>>>>>> ${theirs}`],
+		proposed,
+	).catch((error) => {
+		// This also stands for finding nothing, and nothing can be missing here.
+		if (error instanceof Refusal) return "";
+		throw error;
+	});
+	const [place] = left.split("\0");
+	if (place)
+		throw new Refusal(
+			`It left a conflict in ${printable(place.slice(proposed.length + 1))}`,
+		);
+
 	const find = async (revision: string, path: string) => {
 		const listed = await read("ls-tree", "-z", revision, "--", path);
-		if (!listed.includes(" blob ")) return undefined;
+		if (listed.includes(" commit "))
+			throw new NeedsPerson(
+				`A person has to resolve this conflict, because ${printable(path)} is another repository`,
+			);
+		if (!listed.includes(" blob "))
+			return { listed: undefined, around: 0, between: 0 };
 		const text = await read("cat-file", "blob", `${revision}:${path}`);
-		return { listed, marks: text.match(marks)?.length ?? 0 };
+		const count = (marks: RegExp) => text.match(marks)?.length ?? 0;
+		return { listed, around: count(around), between: count(between) };
 	};
 	for (const path of conflicts) {
 		const name = printable(path);
 		const now = await find(proposed, path);
-		if (!now) continue;
-		// A document about Git can have such lines of its own.
-		const own = await Promise.all(sides.map((side) => find(side, path)));
-		const most = Math.max(...own.map((file) => file?.marks ?? 0));
-		if (now.marks > most || movedAside.test(path))
+		// A document can have such lines of its own, for example under a heading.
+		const [a, b] = [await find(own, path), await find(theirs, path)];
+		if (!now.listed) continue;
+		if (
+			now.around > Math.max(a.around, b.around) ||
+			now.between > a.between + b.between ||
+			movedAside.test(path)
+		)
 			throw new Refusal(`It left a conflict in ${name}`);
 		const before = await find(start, path);
-		if (now.listed === before?.listed && !kept.includes(path))
+		if (now.listed === before.listed && !kept.includes(path))
 			throw new Refusal(
 				`It did not say what becomes of ${name}, which both sides changed`,
 			);
@@ -330,16 +362,24 @@ async function requireDistinct(read: Git, base: string, commit: string) {
 }
 
 /**
- * Added and removed lines together. After a merge, a file counts from whichever
- * side it is closest to: taking over one side is no work of the agent's own.
+ * Added and removed lines together. After a merge, a file in conflict counts from
+ * whichever side it is closest to, because taking over one side is no work of
+ * the agent's own. All others count as they do in any change.
  */
-async function countLines(read: Git, base: string, sides: string[] = []) {
+async function countLines(
+	read: Git,
+	base: string,
+	{ sides, conflicts }: { sides: string[]; conflicts: string[] },
+) {
 	const [own = new Map<string, number>(), ...others] = await Promise.all(
 		[base, ...sides].map((side) => linesPerFile(read, side)),
 	);
 	return [...own].reduce(
 		(sum, [path, lines]) =>
-			sum + Math.min(lines, ...others.map((other) => other.get(path) ?? 0)),
+			sum +
+			(conflicts.includes(path)
+				? Math.min(lines, ...others.map((other) => other.get(path) ?? 0))
+				: lines),
 		0,
 	);
 }

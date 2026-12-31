@@ -1383,14 +1383,22 @@ export function ticketOrchestrator(options: {
 		return found;
 	}
 
-	/** Every open change that can be merged, as far as pauses go. */
+	/**
+	 * Every open change that can be merged, as far as pauses go. A ticket whose
+	 * records cannot be read is left out, and `problems` says so.
+	 */
 	const changesInLine = async (snapshot?: Snapshot) =>
 		lineIn(snapshot ?? (await store.snapshot()));
-	async function lineIn(snapshot: Snapshot): Promise<InLine[]> {
+	async function lineIn(snapshot: Snapshot) {
 		const isPaused = pauseOf(await loadOperations(snapshot), "merge");
 		const line: InLine[] = [];
+		const problems: { ticket: number; message: string }[] = [];
 		for (const ticket of ticketsIn(snapshot)) {
-			const { document } = await load(snapshot, ticket);
+			const found = await load(snapshot, ticket).catch((error) => {
+				const message = error instanceof Error ? error.message : String(error);
+				problems.push({ ticket, message });
+			});
+			const document = found?.document;
 			const { state, head, pullRequest } = document?.record ?? {};
 			if (!document || !state || !head || pullRequest === undefined) continue;
 			if (state === "completed") continue;
@@ -1398,13 +1406,21 @@ export function ticketOrchestrator(options: {
 			// While the default branch is broken, only its repair can be merged.
 			if (isPaused && !isRepair) continue;
 			const last = updates.at(-1);
-			const isBegun =
-				last?.head === head && !last.refused && !last.conflict
-					? finished.includes(state)
-					: updates.length > 0 && inProgress.includes(state);
-			line.push({ ticket, state, head, pullRequest, updates, isBegun });
+			const isInterrupted =
+				finished.includes(state) &&
+				last?.head === head &&
+				!last.refused &&
+				!last.conflict;
+			const isBegun = isInterrupted
+				? // One that fails again and again must not keep the others waiting.
+					now().getTime() - Date.parse(last.at) < longestUpdate
+				: updates.length > 0 && inProgress.includes(state);
+			line.push({
+				...{ ticket, state, head, pullRequest, updates },
+				...{ isInterrupted, isBegun },
+			});
 		}
-		return line;
+		return { line, problems };
 	}
 
 	/**
@@ -1422,7 +1438,7 @@ export function ticketOrchestrator(options: {
 			const current = known(state, ticket);
 			const { updates = [], record } = current;
 			const message = `Bring #${ticket} up to date`;
-			const line = await changesInLine(base);
+			const { line } = await changesInLine(base);
 			if (
 				record.head !== head ||
 				!finished.includes(record.state) ||
@@ -1443,12 +1459,12 @@ export function ticketOrchestrator(options: {
 		});
 	}
 
-	/** Remembers that only a person can bring this commit up to date. */
+	/** Remembers that nothing came of an update, so that it does not count. */
 	async function refuseUpdate(ticket: number, head: string) {
 		await update(ticket, (state) => {
 			const current = known(state, ticket);
 			return {
-				message: `Leave the update of #${ticket} to a person`,
+				message: `The update of #${ticket} came to nothing`,
 				result: undefined,
 				document: {
 					...current,
@@ -1843,6 +1859,8 @@ const markLast = (
 			: entry,
 	);
 
+/** Milliseconds after which an update no longer keeps others waiting. */
+const longestUpdate = 3 * 3_600_000;
 /** States of a change that a person can merge, or has to approve first. */
 const finished: TicketState[] = ["ready-to-merge", "needs-approval"];
 /** States that a change goes through again after an update. */
@@ -1855,7 +1873,9 @@ export type InLine = {
 	head: string;
 	pullRequest: number;
 	updates: NonNullable<TicketDocument["updates"]>;
-	/** An update of it is under way, and nothing came of it yet. */
+	/** An update of it began, and nobody knows what came of it. */
+	isInterrupted: boolean;
+	/** It is the turn of this one, and the others wait. */
 	isBegun: boolean;
 };
 

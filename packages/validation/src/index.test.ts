@@ -873,6 +873,7 @@ describe("a change that is merged with the default branch", () => {
 		).toMatchObject({
 			status: "rejected",
 			reason: expect.stringContaining("Nothing is left of the change"),
+			needsPerson: true,
 		});
 	});
 
@@ -909,6 +910,62 @@ describe("a change that is merged with the default branch", () => {
 		}
 	});
 
+	it("finds marks that were moved to another file", async () => {
+		const { source, change, resolve } = diverged();
+		const merge = change(() => write(source, "src/a.ts", "theirs\n"));
+		expect(
+			await resolve(merge, (root) =>
+				renameSync(join(root, "src/a.ts"), join(root, "src/z.ts")),
+			),
+		).toMatchObject({
+			status: "rejected",
+			reason: "It left a conflict in src/z.ts",
+		});
+	});
+
+	it("counts what an agent undoes beside the conflict", async () => {
+		const { source, change, resolve } = diverged();
+		const merge = change(() => {
+			write(source, "src/a.ts", "theirs\n");
+			write(source, "src/large.ts", "line\n".repeat(5_000));
+		});
+		expect(
+			await resolve(merge, (root) => {
+				write(root, "src/a.ts", "both\n");
+				rmSync(join(root, "src/large.ts"));
+			}),
+		).toMatchObject({
+			status: "rejected",
+			reason: expect.stringContaining("It changes 5002 lines"),
+		});
+	});
+
+	it("leaves a submodule in conflict to a person", async () => {
+		const { source, change, resolve, side } = diverged();
+		const point = (id: string) =>
+			git(source, "update-index", "--add", "--cacheinfo", `160000,${id},lib`);
+		const pointing = (name: string, id: string, from: string) => {
+			git(source, "checkout", "-q", "-b", name, from);
+			point(id);
+			git(source, "commit", "-qm", name);
+			return git(source, "rev-parse", "HEAD");
+		};
+		const first = pointing("lib", "1".repeat(40), "main");
+		const own = pointing("lib-own", "2".repeat(40), first);
+		const merge = pointing("lib-theirs", "3".repeat(40), first);
+		git(source, "checkout", "-q", "main");
+		void [change, side];
+		expect(
+			await resolve(merge, (root) => write(root, "x.md", "x\n"), {
+				start: own,
+			}),
+		).toMatchObject({
+			status: "rejected",
+			reason: expect.stringContaining("lib is another repository"),
+			needsPerson: true,
+		});
+	});
+
 	it("leaves marks alone that belong to a document", async () => {
 		const { source, change, resolve, side } = diverged();
 		const about = "Title\n=======\n";
@@ -919,7 +976,8 @@ describe("a change that is merged with the default branch", () => {
 		expect(
 			await resolve(
 				merge,
-				(root) => write(root, "src/a.ts", `${about}both\n`),
+				// Both sides added a heading, and the agent keeps both.
+				(root) => write(root, "src/a.ts", `${about}theirs\n${about}ours\n`),
 				{ start: own },
 			),
 		).toMatchObject({ status: "accepted" });
