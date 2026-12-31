@@ -983,11 +983,14 @@ const trusting = "{autonomyLevel: 3, authorization: {viaApps: [33]}}";
 it("leaves a ticket with a human when only an App hands it back", async () => {
 	const world = setup(trusting);
 	const { github } = world;
-	const factory = await ready(world, 7, helper);
+	const factory = await ready(world);
 	await factory.record(7, { id: "stop", type: "escalated", reason: "Look" });
 	github.label(7, "ready-for-agent", "owner", "labeled", helper);
+	const { record, contentDigest } = await factory.read(7);
+	await factory.authorize({ ticket: 7, contentDigest, at: github.now });
 	await factory.sync(7);
 	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect((await factory.read(7)).record).toEqual(record);
 	github.label(7, "ready-for-agent", "owner");
 	await factory.sync(7);
 	expect((await factory.read(7)).record?.state).toBe("needs-triage");

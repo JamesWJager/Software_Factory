@@ -102,7 +102,7 @@ it("says when an App passed on the approval", async () => {
 	};
 	const { pullRequest } = await publish({ record });
 	expect(github.pulls.get(pullRequest)?.body).toMatch(
-		/^Written by the \*\*TypeScript Engineer\*\* agent for ticket #7\. owner approved the start of this work through the App helper \(33\)\.\n\nRounds once\./,
+		/^Written by the \*\*TypeScript Engineer\*\* agent for ticket #7\. The latest approval of this work came from owner through the App helper \(33\)\.\n\nRounds once\./,
 	);
 });
 

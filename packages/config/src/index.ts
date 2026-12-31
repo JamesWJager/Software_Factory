@@ -113,7 +113,7 @@ export const projectConfigSchema = z
 				"Identities must differ",
 			)
 			.default({}),
-		/** Who may start work on a ticket, besides a person who does it by hand. */
+		/** What may start work on a ticket for a person with write access. */
 		authorization: z
 			.strictObject({
 				/**

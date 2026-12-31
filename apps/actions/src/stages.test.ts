@@ -92,7 +92,7 @@ it("works on what a named App passed on, and says so", async () => {
 	await world.settle("needs-rework");
 	const [pull] = [...github.pulls.values()];
 	expect(pull?.body).toContain(
-		"owner approved the start of this work through the App helper (33)",
+		"The latest approval of this work came from owner through the App helper (33)",
 	);
 	const { entries } = github.recorded("audit/7.json");
 	expect(entries).toContainEqual(
