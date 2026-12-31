@@ -1,4 +1,5 @@
 import type {
+	Answer,
 	RunResult,
 	TicketTracker,
 	ticketOrchestrator,
@@ -31,10 +32,10 @@ import {
 	type ChangeReader,
 	findingsOf,
 	type ReviewPublisher,
-	renderAnswer,
 	reviewSteps,
 	storyOf,
 } from "./review.js";
+import { type NameOf, renderAnswer } from "./texts.js";
 import {
 	type HistoryReader,
 	type ResultReader,
@@ -109,9 +110,19 @@ export function ticketPipeline(options: {
 	/** The trusted commit that this process works from. */
 	base: string;
 	times: Times;
+	nameOf: NameOf;
 }) {
-	const { config, team, factory, tracker, pulls, assemble, base, times } =
-		options;
+	const {
+		config,
+		team,
+		factory,
+		tracker,
+		pulls,
+		assemble,
+		base,
+		times,
+		nameOf,
+	} = options;
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
 
@@ -447,6 +458,7 @@ export function ticketPipeline(options: {
 				...("reason" in verdict && { detail: verdict.reason }),
 				result,
 			});
+		const author = `The ${nameOf(agent)} agent`;
 		const explain = (reason: string) =>
 			tracker.commentOnce(
 				ticket,
@@ -481,14 +493,14 @@ export function ticketPipeline(options: {
 				const place = { path, ...(line !== undefined && { line }) };
 				return [{ agent, severity, ...place, problem, reason }];
 			});
-		type Said = Parameters<typeof renderAnswer>[1];
+		type Said = Pick<Answer, "correction" | "disputes">;
 		const save = (said: Said) => factory.answer({ ticket, runId, ...said });
 		/** Puts it beside the reviews, before they start again. */
-		const show = (pullRequest: number, said: Said) =>
+		const show = (pullRequest: number, head: string, said: Said) =>
 			tracker.commentOnce(
 				pullRequest,
 				`answer-${runId}`,
-				renderAnswer(agent, said),
+				renderAnswer({ agent, head, ...said }, nameOf),
 			);
 		switch (verdict.status) {
 			case "accepted": {
@@ -506,7 +518,8 @@ export function ticketPipeline(options: {
 					title,
 					description,
 				});
-				if (task === "rework") await show(published.pullRequest, said);
+				if (task === "rework")
+					await show(published.pullRequest, published.head, said);
 				await finish({
 					type: "published",
 					...published,
@@ -527,13 +540,13 @@ export function ticketPipeline(options: {
 					record.pullRequest === undefined
 				) {
 					await explain(
-						"A run changed nothing and did not answer what the reviewers found.",
+						`${author} changed nothing and did not answer what the reviewers found.`,
 					);
 					await finish({ type: "failed" });
 					return `The run for #${ticket} answered nothing that was asked`;
 				}
 				await save(said);
-				await show(record.pullRequest, said);
+				await show(record.pullRequest, base, said);
 				await finish({ type: "disputed" });
 				return `The lead of #${record.pullRequest} disputes what the reviews found`;
 			}
@@ -541,27 +554,27 @@ export function ticketPipeline(options: {
 				const by = await realBlockers(verdict.by);
 				if (by.length) {
 					await explain(
-						`A run found that other work has to come first: ${verdict.reason}`,
+						`${author} found that other work has to come first: ${verdict.reason}`,
 					);
 					await finish({ type: "blocked", by });
 					return `#${ticket} waits for ${by.map((n) => `#${n}`).join(", ")}`;
 				}
 				await explain(
-					"A run said that it has to wait, but named no open ticket.",
+					`${author} said that it has to wait, but named no open ticket.`,
 				);
 				await finish({ type: "failed" });
 				return `The run for #${ticket} waits for no open ticket`;
 			}
 			case "rejected":
 				await explain(
-					`A run did not deliver a usable change: ${verdict.reason}`,
+					`${author} did not deliver a usable change: ${verdict.reason}`,
 				);
 				await finish({ type: "failed" });
 				return `The run for #${ticket} was rejected: ${verdict.reason}`;
 			case "reviewed":
 				throw Error(`${runId} answered another task`);
 			case "infrastructure-failure":
-				await explain(`A run ended without a result: ${verdict.reason}`);
+				await explain(`${author} ended without a result: ${verdict.reason}`);
 				await finish({ type: "released" });
 				return `The run for #${ticket} failed: ${verdict.reason}`;
 		}

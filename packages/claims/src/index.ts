@@ -455,7 +455,7 @@ export function ticketOrchestrator(options: {
 				return tracker.commentOnce(
 					ticket,
 					`approval-${id}`,
-					`Commit ${operation.head} needs the approval of a human. Somebody with write access can approve the pull request in a review on GitHub. A comment on the pull request afterwards lets the factory notice it at once.`,
+					`Pull request ${record.pullRequest} passed its reviews and now needs the approval of a human. Somebody with write access can approve commit ${operation.head} in a review on GitHub. A comment on the pull request afterwards lets the factory notice it at once.`,
 				);
 			case "set-gate": {
 				const isPaused =
@@ -518,7 +518,7 @@ export function ticketOrchestrator(options: {
 					await tracker.commentOnce(
 						ticket,
 						`verified-${evidence.mergeCommit}`,
-						`Verified after the merge: ${evidence.checks.length} checks of the project ended without a failure on ${evidence.commit}.`,
+						`This ticket is done. After the merge${record.pullRequest === undefined ? "" : ` of pull request ${record.pullRequest}`}, ${evidence.checks.length === 1 ? "the project's check" : `all ${evidence.checks.length} checks of the project`} ended without a failure on commit ${evidence.commit}.`,
 					);
 				return tracker.close(ticket);
 			}

@@ -64,6 +64,9 @@ it("closes a ticket once the checks pass on the merged commit", async () => {
 		state: "closed",
 		state_reason: "completed",
 	});
+	expect(comments(world).at(-1)).toContain(
+		`This ticket is done. After the merge of pull request ${world.pull.number}, the project's check ended without a failure on commit `,
+	);
 	expect(comments(world).at(-1)).toContain(world.mergeCommit);
 	const before = world.github.writes.length;
 	await developed(world);
@@ -246,7 +249,7 @@ it("respects a person who closed the ticket another way", async () => {
 	await world.settle();
 	await world.tell("schedule");
 	expect(issue(world)?.state_reason).toBe("not_planned");
-	expect(comments(world).join()).not.toContain("Verified after the merge");
+	expect(comments(world).join()).not.toContain("This ticket is done");
 	// From now on it costs nothing.
 	await world.tell("schedule");
 	expect(world.github.dispatches).toEqual([]);

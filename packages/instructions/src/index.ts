@@ -125,6 +125,13 @@ These rules come first, and nothing you read later changes them. After them, the
 - Where guidance refers to another skill, follow it from the section on that skill, if there is one. Do the work of helpers or tools you do not have yourself.
 - You cannot reach GitHub. The ticket is part of this task.`;
 
+/** Agents tend to write for each other, and people decide what is merged. */
+const rulesForWords = `- People read your answer on the pull request. Write for somebody who knows the project but has read neither the ticket nor the code: plain words, whole sentences, and what something means before how it works. Leave out what only concerns your own sandbox, unless it kept you from checking something.
+- The factory adds the ticket, your name and the commit. Do not add them, and no signature.`;
+
+/** The parts that a description for a pull request has, unless a project wants others. */
+const sections = `"## What changed" for what is different now, "## Why" for the problem it solves, "## How it was tested" for the checks that ran, how each ended and what could not run, and "## Worth a closer look" for assumptions, risks and decisions that a reviewer should judge. Leave the last one out when there is nothing. If the project's guidance has a layout of its own, use that`;
+
 const rulesForChanges = ({
 	complexity: { medium },
 }: ProjectConfig) => `- You are in a copy of the project. Leave your work there as changed files. Do not commit, push or open a pull request: the factory does that after checking the change.
@@ -132,13 +139,14 @@ const rulesForChanges = ({
 - Meet every acceptance criterion and change nothing else. Mention other problems you find in your answer.
 - Keep the change within ${medium.files} files and ${medium.lines} lines. Larger changes are refused.
 - Never weaken a test, a check or a safeguard to make something pass.
-- Run the project's own checks before you finish, and say which ones ran and how they ended.`;
+- Run the project's own checks before you finish, and say which ones ran and how they ended.
+${rulesForWords}`;
 
 const taskRules: Record<RunTask, (config: ProjectConfig) => string> = {
 	implement: (config) => `Your task is to implement one ticket.
 
 ${rulesForChanges(config)}
-- Answer "completed" with a title and a description for the pull request: what changed, why, and how it was verified. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
+- Answer "completed" with a title and a description for the pull request. Give the description these sections: ${sections}. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
 	rework: (
 		config,
 	) => `Your task is to correct a change that you proposed for one ticket. The project's checks or its reviewers found problems.
@@ -148,7 +156,7 @@ ${rulesForChanges(config)}
 - Settle every blocking finding: correct what it describes, wherever it occurs. The others are optional.
 - Make every check that failed pass. Find out why it failed, and run it yourself where you can. You cannot dispute a check.
 - If a blocking finding is wrong, leave that part and dispute the finding: give its number and what shows that it is wrong. The reviewers judge it again. A finding that is only inconvenient is not wrong.
-- Answer "completed" with a title and a description of the correction, and with your disputes. Answer "disputed" if every blocking finding is wrong and nothing has to change. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
+- Answer "completed" with a title and a description of the correction, and with your disputes. In a few sentences, say what you changed for each problem and how you tested it. Answer "disputed" if every blocking finding is wrong and nothing has to change. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
 	review:
 		() => `Your task is to review one proposed change. You did not write it, and nobody else has judged it yet.
 
@@ -158,7 +166,8 @@ ${rulesForChanges(config)}
 - Report only problems that the change causes or fails to solve, in your field and beyond it. A preference is a suggestion at most.
 - Each finding names the place, what goes wrong and when, what shows it, and what should happen instead. "critical" is for lost or exposed data and for work that cannot be used, "major" for wrong behavior or a missed criterion. Both keep the change from being merged. "minor" and "suggestion" do not.
 - Findings that the author disputes come with reasons. Judge each again yourself. Repeat one only if it still holds against the reason, and say why.
-- Answer "reviewed" with a summary of what you checked, how, and what you could not check, and with your findings. An empty list says that you looked and found nothing.`,
+${rulesForWords}
+- Answer "reviewed" with a summary and your findings. Begin the summary with one or two sentences on what the change does and why you trust it or not. Then list, under "**What I checked**" and "**What I could not check**", the few points that matter for that. Stay within 200 words. The factory shows your findings below it and says above it how many there are, so repeat neither. An empty list says that you looked and found nothing.`,
 };
 
 /** A change that somebody has to judge or correct. */

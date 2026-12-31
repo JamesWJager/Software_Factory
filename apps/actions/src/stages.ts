@@ -99,14 +99,18 @@ async function prepare(options: {
 	const config = loadProjectConfig(join(projectRoot, configPath));
 	const tickets = await connect("manage-tickets");
 	const changes = await connect("publish-change");
+	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
+	/** An agent can leave the team while its work is still open. */
+	const nameOf = (agent: string) =>
+		team.agents.find(({ id }) => id === agent)?.name ?? agent;
 	const tracker = issueTracker(tickets.client, tickets.login);
 	const pulls = pullRequests(changes.client, {
 		self: changes.login,
 		baseBranch: await changes.client.defaultBranch(),
+		nameOf,
 	});
 	const reviews = await reviewsBy(connect, config);
 	const base = headOf(projectRoot);
-	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	const pipeline = ticketPipeline({
 		config,
 		team: team.agents,
@@ -142,6 +146,7 @@ async function prepare(options: {
 			}),
 		base,
 		times: timesOf(factoryRoot, projectRoot, config, factoryRevision),
+		nameOf,
 	});
 	return { pipeline, config, base };
 }

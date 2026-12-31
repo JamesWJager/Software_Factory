@@ -78,6 +78,10 @@ export function ticketOfBranch(branch: string) {
  */
 const agentTrailer = "Factory-Agent: ";
 const runTrailer = "Factory-Run: ";
+const ticketTrailer = (ticket: number | undefined) => `Refs #${ticket}`;
+/** Nobody has checked an agent's description when its pull request opens. */
+const whoseWord =
+	"The agent wrote this description, including what it says about tests. The checks on this pull request do not rely on it.";
 const readTrailer = (line: string | undefined, trailer: string) =>
 	line?.startsWith(trailer) ? line.slice(trailer.length) : undefined;
 const runOf = ({ message }: Commit) =>
@@ -100,7 +104,16 @@ export type Publication = {
  */
 export function pullRequests(
 	client: GitHubClient,
-	{ self, baseBranch }: { self: string; baseBranch: string },
+	{
+		self,
+		baseBranch,
+		nameOf = (agent) => agent,
+	}: {
+		self: string;
+		baseBranch: string;
+		/** What people call an agent, for its ID. */
+		nameOf?: (agent: string) => string;
+	},
 ) {
 	const commit = (id: string) => client.get(`/git/commits/${id}`, commitSchema);
 
@@ -137,14 +150,21 @@ export function pullRequests(
 			rest.find((line) => line.startsWith(agentTrailer)),
 			agentTrailer,
 		);
+		const ticket = ticketOfBranch(branch);
 		const words = rest
 			.filter(
 				(line) =>
-					!line.startsWith(agentTrailer) && !line.startsWith(runTrailer),
+					line !== ticketTrailer(ticket) &&
+					!line.startsWith(agentTrailer) &&
+					!line.startsWith(runTrailer),
 			)
 			.join("\n")
 			.trim();
-		const body = agent ? `**${agent}** wrote this change.\n\n${words}` : words;
+		const body = [
+			`Written by ${agent ? `the **${nameOf(agent)}** agent` : "an agent"} for ticket #${ticket}.`,
+			...(words ? [words] : []),
+			`---\n*${whoseWord}*`,
+		].join("\n\n");
 		try {
 			const { number } = await client.send(
 				"POST",
@@ -218,7 +238,7 @@ export function pullRequests(
 			[
 				title.slice(0, 200),
 				...(text ? [text] : []),
-				`Refs #${record.ticket}\n${agentTrailer}${agent}\n${runTrailer}${runId}`,
+				`${ticketTrailer(record.ticket)}\n${agentTrailer}${agent}\n${runTrailer}${runId}`,
 			].join("\n\n"),
 		);
 		// Only from the commit the run started from: others may have pushed.
