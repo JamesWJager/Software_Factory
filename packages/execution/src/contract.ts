@@ -146,7 +146,12 @@ export type ProviderResult =
 	  }
 	| {
 			status: "failed";
-			kind: "outage" | "rate-limited" | "misconfigured" | "crashed";
+			kind:
+				| "outage"
+				| "rate-limited"
+				| "misconfigured"
+				| "no-credential"
+				| "crashed";
 			/** More about it, for a person. Credentials are taken out of it. */
 			detail?: string;
 			usage: ExecutionReport["usage"];

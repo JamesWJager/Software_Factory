@@ -84,7 +84,7 @@ The factory starts its own work by sending the workflow a message with a ticket 
 
 - The jobs exchange the request as a file. Its digest travels separately, so a job with an agent in it cannot replace it.
 - A run gets the time its job has, less 15 minutes for the steps around it.
-- When a run comes to nothing, a comment on the ticket says why. If publishing itself fails, the log of the job says so. Run that job again, or leave it to the recovery pass.
+- When a run comes to nothing, a comment on the ticket says why. When a limit stands in the way, a comment names it, what the runs reported, what is only set aside, and what to do. If publishing itself fails, the log of the job says so. Run that job again, or leave it to the recovery pass.
 - After three runs in a row that ended without any result, for example because the provider refused the credential, a human has to look.
 - `publish` can be run again. It finds what an earlier attempt did, so a ticket keeps one pull request. To repeat the agent's work, use "Re-run all jobs", which claims the ticket anew and is charged like any run.
 - The factory does not start when somebody else has commits on the ticket's branch.

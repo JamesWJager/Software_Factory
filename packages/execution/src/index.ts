@@ -24,6 +24,8 @@ const failures = {
 	outage: "The provider had an outage",
 	"rate-limited": "The provider refused work because of a rate limit",
 	misconfigured: "The provider refused the credential, account or model",
+	"no-credential":
+		"The provider got no credential, so nothing was used. Save it as an environment secret in `factory-agents`, under the name that `credentials.providerSecret` in `.factory/config.yml` gives",
 	crashed: "The run crashed",
 };
 

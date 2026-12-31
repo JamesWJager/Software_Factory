@@ -99,13 +99,7 @@ export function describeRun(
 }
 
 /** For a run that ended before an agent started. */
-export const nothingUsed = {
-	tokens: 0,
-	requests: 0,
-	aiCost: 0,
-	infrastructureCost: 0,
-	generatedTickets: 0,
-};
+export { nothingUsed } from "../../budget/src/index.js";
 
 export const messageOf = (error: unknown) =>
 	error instanceof Error ? error.message : String(error);

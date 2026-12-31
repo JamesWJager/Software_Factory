@@ -3,7 +3,15 @@ import { dirname, join } from "node:path";
 import type { ExecutionProvider, ProviderResult } from "./contract.js";
 
 export type FakeStep =
-	| { fail: "outage" | "rate-limited" | "misconfigured" | "crash" | "hang" }
+	| {
+			fail:
+				| "outage"
+				| "rate-limited"
+				| "misconfigured"
+				| "no-credential"
+				| "crash"
+				| "hang";
+	  }
 	| {
 			/** New contents by path, or null to delete the file. */
 			edit?: Record<string, string | null>;

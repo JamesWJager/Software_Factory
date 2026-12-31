@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { afterEach, expect, it } from "vitest";
+import { nothingUsed } from "../../../packages/budget/src/index.js";
 import type { ExecutionRequest } from "../../../packages/execution/src/index.js";
 import { claudeCode } from "./index.js";
 
@@ -360,6 +361,12 @@ it("does not wait for a refused credential to be accepted", async () => {
 		status: "failed",
 		kind: "misconfigured",
 		detail: "authentication_failed",
+		usage: nothingUsed,
+	});
+	// What an earlier request cost is not known.
+	const later = setup([assistant("m1", 5), retry(1), retry(2), { hang: true }]);
+	expect(await later.run()).toMatchObject({
+		kind: "misconfigured",
 		usage: "unknown",
 	});
 });
@@ -429,8 +436,12 @@ it("says so when Claude Code is not installed", async () => {
 	await expect(answer).rejects.toThrow("ENOENT");
 });
 
-it("needs its credential", async () => {
-	await expect(setup([]).run("")).rejects.toThrow("CLAUDE_KEY is not set");
+it("uses nothing without its credential", async () => {
+	expect(await setup([]).run("")).toEqual({
+		status: "failed",
+		kind: "no-credential",
+		usage: nothingUsed,
+	});
 });
 
 /** A process that has ended can stay listed until somebody collects it. */

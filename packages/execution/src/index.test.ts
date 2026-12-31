@@ -286,6 +286,12 @@ it.concurrent.each([
 	],
 	["a crash", { fail: "crash" }, "infrastructure-failure", "crashed"],
 	[
+		"a missing credential",
+		{ fail: "no-credential" },
+		"infrastructure-failure",
+		"`credentials.providerSecret`",
+	],
+	[
 		"output of another shape",
 		{ output: { ok: 1 }, usage },
 		"rejected",

@@ -2,7 +2,9 @@ import { expect, it } from "vitest";
 import { parseProjectConfig } from "../../config/src/index.js";
 import {
 	admitRun,
+	type DenialReason,
 	emptyLedger,
+	explainLimit,
 	type Ledger,
 	type RunRequest,
 	rejectAttempt,
@@ -318,6 +320,42 @@ it("charges everything a run was given when its use is unknown", () => {
 		aiCost: 5,
 		includesEstimates: true,
 	});
+});
+
+it("says which limit was reached and how sure the numbers are", () => {
+	const budgets = "maxCostPerTicket: 5, maxTokensPerTicket: 1000";
+	const explain = (ledger: Ledger, reason: DenialReason) =>
+		explainLimit(config(budgets), ledger, request(), reason);
+	const reported = finished(budgets, [{ used: { aiCost: 4.5, tokens: 1000 } }]);
+	expect(explain(reported, "ticket-tokens")).toBe(
+		"This ticket reached its limit of 1,000 tokens (`maxTokensPerTicket`). Its runs reported 1,000 tokens.",
+	);
+	const crashed = settleRun(
+		start(finished(budgets, [{ used: { aiCost: 0.42 } }]), budgets, {
+			runId: "crashed",
+		}),
+		{
+			runId: "crashed",
+			outcome: "infrastructure-failure",
+			usage: "unknown",
+		},
+	);
+	expect(explain(crashed, "ticket-cost")).toBe(
+		"This ticket reached its limit of $5.00 (`maxCostPerTicket`). Its runs reported $0.42. Another $4.58 is set aside, because 1 run ended without saying what it used. The real use can be lower.",
+	);
+});
+
+it("speaks of the whole project when a monthly limit is reached", () => {
+	const budgets = "maxMonthlyAiCost: 25";
+	const ledger = finished(budgets, [
+		{ over: { at: "2027-02-10T12:00:00Z" }, used: { aiCost: 9 } },
+		{ over: { ticket: 8 }, used: { aiCost: 25 } },
+	]);
+	expect(
+		explainLimit(config(budgets), ledger, request(), "monthly-ai-cost"),
+	).toBe(
+		"The project reached its limit of $25.00 for this month (`maxMonthlyAiCost`). Its runs reported $25.00.",
+	);
 });
 
 it("marks totals that include estimated costs", () => {
