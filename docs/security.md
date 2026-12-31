@@ -53,7 +53,16 @@ A run gets one request that holds everything it may know: the task, the commit, 
 - The provider has to stop every process it started.
 - An answer of another form, more use than it was given, or completed work without a change is a rejected attempt. An outage, a rate limit or a crash is not an attempt.
 
-The process is not a sandbox. It relies on the disposable machine of the job around it, and it can reach the network. Nothing it leaves is trusted until another job has checked it.
+#### Claude Code
+
+[The Claude Code provider](../adapters/claude-code/src/index.ts) runs the `claude` command without a terminal. It loads nothing from the project: no settings, hooks, skills, MCP servers or `CLAUDE.md`, because the change under work could have added them. The factory passes trusted guidance itself.
+
+- The credential is an API key or a subscription token. It reaches Claude Code only, not the commands an agent runs.
+- Claude Code runs those commands in its own sandbox, which needs `bubblewrap` and `socat` on Linux. They cannot write to package manifests and lockfiles, `.npmrc`, `.env` or `.gitmodules`. A ticket that needs a new dependency is work for a human for now.
+- The factory counts tokens and requests as they are reported and ends the run at its limit. Claude Code itself enforces the cost limit, with its own estimate.
+- A refused credential, account or model ends the run at once.
+
+The process around an agent is not a sandbox. It relies on the disposable machine of the job around it, and it can reach the network. Nothing it leaves is trusted until another job has checked it.
 
 ## Credentials and provider selection
 

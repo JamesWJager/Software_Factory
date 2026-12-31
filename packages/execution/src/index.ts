@@ -22,6 +22,7 @@ export { type FakeStep, fakeProvider } from "./fake.js";
 const failures = {
 	outage: "The provider had an outage",
 	"rate-limited": "The provider refused work because of a rate limit",
+	misconfigured: "The provider refused the credential, account or model",
 	crashed: "The run crashed",
 };
 
@@ -111,8 +112,9 @@ export async function execute(options: {
 		const spent = { usage, ...(estimated && { estimated }) };
 		const reject = (reason: string) =>
 			finish({ outcome: "rejected", reason, ...spent, hasChange: false });
-		const exceeded = exceededLimit(usage, limits);
-		if (exceeded) return reject(`It used more ${exceeded} than it was given`);
+		const exceeded = answer.stoppedAt ?? exceededLimit(usage, limits);
+		if (exceeded)
+			return reject(`It used up the ${limitNames[exceeded]} it was given`);
 		const parsed = answerSchemas[request.task].safeParse(answer.output);
 		if (!parsed.success)
 			return reject("Its output does not have the agreed form");
@@ -142,6 +144,7 @@ export async function execute(options: {
 	}
 }
 
+const limitNames = { tokens: "tokens", requests: "requests", aiCost: "money" };
 type Failure = Extract<ProviderResult, { status: "failed" }>;
 type Reported = ExecutionReport["usage"];
 

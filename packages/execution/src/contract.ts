@@ -70,12 +70,14 @@ export type ProviderResult =
 			status: "completed";
 			/** Whatever the agent answered. Nobody has checked it. */
 			output: unknown;
+			/** The limit at which the provider ended the run. */
+			stoppedAt?: "tokens" | "requests" | "aiCost";
 			usage: ExecutionReport["usage"];
 			estimated?: true;
 	  }
 	| {
 			status: "failed";
-			kind: "outage" | "rate-limited" | "crashed";
+			kind: "outage" | "rate-limited" | "misconfigured" | "crashed";
 			/** More about it, for a person. Credentials are taken out of it. */
 			detail?: string;
 			usage: ExecutionReport["usage"];

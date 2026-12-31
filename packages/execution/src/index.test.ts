@@ -278,6 +278,12 @@ it.concurrent("is not misled by what an agent does to its own Git data", async (
 it.concurrent.each([
 	["an outage", { fail: "outage" }, "infrastructure-failure", "outage"],
 	["a rate limit", { fail: "rate-limited" }, "infrastructure-failure", "rate"],
+	[
+		"a refused credential",
+		{ fail: "misconfigured" },
+		"infrastructure-failure",
+		"credential",
+	],
 	["a crash", { fail: "crash" }, "infrastructure-failure", "crashed"],
 	[
 		"output of another shape",
