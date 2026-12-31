@@ -398,7 +398,7 @@ const commands: Record<
 				options: { approve: text },
 			});
 			const root = positionals[0] ?? process.cwd();
-			const plan = planRemoval(root);
+			const plan = planRemoval(factoryRoot(), root);
 			console.log(renderRemoval(plan));
 			if (values.approve === undefined) {
 				console.log(
@@ -407,7 +407,7 @@ const commands: Record<
 				process.exitCode = 3;
 				return;
 			}
-			removeInstallation(root, values.approve);
+			removeInstallation(factoryRoot(), root, values.approve);
 			console.log(`\nRemoved the factory from ${root}`);
 		},
 	},

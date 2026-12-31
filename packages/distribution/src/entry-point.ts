@@ -298,6 +298,33 @@ export function readAdjustments(
 		: { problem: `${place} is not what setup writes for this revision` };
 }
 
+const waiting = z.object({
+	on: z.object({
+		workflow_run: z.object({ workflows: z.array(z.string()) }).optional(),
+	}),
+});
+/**
+ * Whether setup wrote a workflow, for whatever revision, secrets and checks,
+ * and nobody changed more in it than they may.
+ */
+export function isFromSetup(factoryRoot: string, text: string): boolean {
+	const revision = /runtime@([a-f0-9]{40})\b/.exec(text)?.[1];
+	if (revision === undefined) return false;
+	let found: unknown;
+	try {
+		found = parse(text);
+	} catch {
+		return false;
+	}
+	const read = readAdjustments(text, {
+		compatibility: readCompatibility(factoryRoot),
+		revision,
+		secrets: writtenSecrets(text),
+		waitsFor: waiting.safeParse(found).data?.on.workflow_run?.workflows,
+	});
+	return !("problem" in read);
+}
+
 function firstDifference(
 	expected: unknown,
 	found: unknown,

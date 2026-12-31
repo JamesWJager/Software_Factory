@@ -18,6 +18,7 @@ import {
 	planInstallation,
 	planRemoval,
 	removeInstallation,
+	renderRemoval,
 } from "./index.js";
 
 const configPath = ".factory/config.yml";
@@ -56,7 +57,11 @@ function install(root: string, yaml?: string, revision?: string) {
 	return applyInstallation(setup, planInstallation(setup).digest);
 }
 const uninstall = (root: string) =>
-	removeInstallation(root, planRemoval(root).digest);
+	removeInstallation(
+		process.cwd(),
+		root,
+		planRemoval(process.cwd(), root).digest,
+	);
 const actions = (files: { path: string; action: string }[]) =>
 	Object.fromEntries(files.map((file) => [file.path, file.action]));
 /** Makes the write of one file fail, as a crash or full disk would. */
@@ -112,9 +117,9 @@ it("still recognizes its own file after resuming with the choices on disk", () =
 	install(root);
 	interrupt(root, configPath, "autonomyLevel: 3");
 	install(root);
-	expect(planRemoval(root).files.every((f) => f.action === "delete")).toBe(
-		true,
-	);
+	expect(
+		planRemoval(process.cwd(), root).files.every((f) => f.action === "delete"),
+	).toBe(true);
 	expect(planInstallation(input(root, "autonomyLevel: 3")).conflicts).toEqual(
 		[],
 	);
@@ -125,7 +130,7 @@ it("still recognizes its own file after two interruptions", () => {
 	interrupt(root, lockPath, "autonomyLevel: 1");
 	interrupt(root, configPath, "autonomyLevel: 3");
 	expect(planInstallation(input(root)).conflicts).toEqual([]);
-	expect(actions(planRemoval(root).files)).toEqual({
+	expect(actions(planRemoval(process.cwd(), root).files)).toEqual({
 		[configPath]: "delete",
 		[lockPath]: "gone",
 		[workflowPath]: "gone",
@@ -148,7 +153,9 @@ it("keeps a file the owner replaced with a link, and removes the rest", () => {
 	rmSync(join(root, "AGENTS.md"));
 	write(root, "CLAUDE.md", "ours");
 	symlinkSync("CLAUDE.md", join(root, "AGENTS.md"));
-	expect(actions(planRemoval(root).files)["AGENTS.md"]).toBe("keep");
+	expect(actions(planRemoval(process.cwd(), root).files)["AGENTS.md"]).toBe(
+		"keep",
+	);
 	uninstall(root);
 	expect(readdirSync(root).sort()).toEqual(["AGENTS.md", "CLAUDE.md"]);
 	expect(read(root, "CLAUDE.md")).toBe("ours");
@@ -184,7 +191,7 @@ it("keeps the owner's edits on removal and says so", () => {
 	const root = project();
 	install(root);
 	write(root, configPath, "autonomyLevel: 1 # ours");
-	const plan = planRemoval(root);
+	const plan = planRemoval(process.cwd(), root);
 	expect(actions(plan.files)).toEqual({
 		[configPath]: "keep",
 		[lockPath]: "delete",
@@ -196,6 +203,55 @@ it("keeps the owner's edits on removal and says so", () => {
 	expect(readdirSync(join(root, ".factory"))).toEqual(["config.yml"]);
 });
 
+const complete =
+	"{autonomyLevel: 3, credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}, checks: {workflows: [CI]}}";
+
+it("removes a workflow in which only the time limits or comments changed", () => {
+	const root = project();
+	install(root, complete, "b");
+	const ours = `# Ours\n${read(root, workflowPath).replace("timeout-minutes: 90", "timeout-minutes: 30")}`;
+	expect(ours).toContain("timeout-minutes: 30");
+	write(root, workflowPath, ours);
+	// Whatever the configuration says by now.
+	write(root, configPath, "autonomyLevel: 1 # ours");
+	const plan = planRemoval(process.cwd(), root);
+	expect(actions(plan.files)).toMatchObject({
+		[configPath]: "keep",
+		[workflowPath]: "delete",
+	});
+	uninstall(root);
+	expect(existsSync(join(root, workflowPath))).toBe(false);
+});
+
+it("keeps a workflow with other edits, and warns that it still runs", () => {
+	const root = project();
+	install(root, complete);
+	const before = read(root, workflowPath);
+	for (const edited of [
+		before.replace("fail-fast: false", "fail-fast: true"),
+		`${before}  ours:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+		"on: push",
+		"{",
+	]) {
+		write(root, workflowPath, edited);
+		const plan = planRemoval(process.cwd(), root);
+		expect(actions(plan.files)[workflowPath]).toBe("keep");
+		expect(renderRemoval(plan)).toMatch(
+			/keep +\.github\/workflows\/software-factory\.yml: You edited it, so it stays and goes on starting the factory\. Delete it yourself/,
+		);
+	}
+	uninstall(root);
+	expect(read(root, workflowPath)).toBe("{");
+});
+
+it("says what stays on GitHub, and that its rule would block every merge", () => {
+	const root = project();
+	install(root);
+	const text = renderRemoval(planRemoval(process.cwd(), root));
+	expect(text).toContain("the ruleset Software Factory");
+	expect(text).toContain("no pull request can be merged");
+});
+
 it("restores the lockfile it replaced when it adopted a project", () => {
 	const source = project({ "main.go": "" });
 	install(source, undefined, "b");
@@ -204,7 +260,9 @@ it("restores the lockfile it replaced when it adopted a project", () => {
 	install(root);
 	install(root, undefined, "c");
 	expect(read(root, lockPath)).toContain("c".repeat(40));
-	expect(actions(planRemoval(root).files)[lockPath]).toBe("restore");
+	expect(actions(planRemoval(process.cwd(), root).files)[lockPath]).toBe(
+		"restore",
+	);
 	uninstall(root);
 	expect(read(root, lockPath)).toBe(original);
 	expect(existsSync(join(root, configPath))).toBe(false);
@@ -214,7 +272,9 @@ it("finishes a removal that was interrupted", () => {
 	const root = project();
 	install(root);
 	rmSync(join(root, lockPath));
-	expect(actions(planRemoval(root).files)[lockPath]).toBe("gone");
+	expect(actions(planRemoval(process.cwd(), root).files)[lockPath]).toBe(
+		"gone",
+	);
 	uninstall(root);
 	expect(readdirSync(root)).toEqual([]);
 });
@@ -222,13 +282,15 @@ it("finishes a removal that was interrupted", () => {
 it("removes nothing without approval of the current removal plan", () => {
 	const root = project();
 	install(root);
-	const { digest } = planRemoval(root);
+	const { digest } = planRemoval(process.cwd(), root);
 	write(root, "AGENTS.md", "edited");
-	expect(() => removeInstallation(root, digest)).toThrow(
+	expect(() => removeInstallation(process.cwd(), root, digest)).toThrow(
 		"Approval does not match the current plan",
 	);
 	expect(existsSync(join(root, lockPath))).toBe(true);
-	expect(() => planRemoval(project())).toThrow("No installation manifest");
+	expect(() => planRemoval(process.cwd(), project())).toThrow(
+		"No installation manifest",
+	);
 });
 
 it("refuses a record that claims files the factory never installs", () => {
@@ -238,7 +300,9 @@ it("refuses a record that claims files the factory never installs", () => {
 	for (const path of ["main.go", "../outside", "/etc/passwd"]) {
 		const files = { [path]: record.files[lockPath] };
 		write(root, manifestPath, JSON.stringify({ ...record, files }));
-		expect(() => planRemoval(root)).toThrow("Invalid installation manifest");
+		expect(() => planRemoval(process.cwd(), root)).toThrow(
+			"Invalid installation manifest",
+		);
 	}
 });
 

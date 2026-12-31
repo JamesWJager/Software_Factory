@@ -10,6 +10,7 @@ export {
 	entryPointOf,
 	entryPointSecrets,
 	factoryJob,
+	isFromSetup,
 	readAdjustments,
 	renderEntryPoint,
 	trustedEnvironment,
