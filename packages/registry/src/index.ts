@@ -135,11 +135,13 @@ function validate<T>(schema: z.ZodType<T>, input: unknown, path: string): T {
 	return result.data;
 }
 
+const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
+
 function metadata(root: string, path: string) {
 	if (!lstatSync(join(root, path)).isFile())
 		throw Error(`Invalid manifest: ${path}`);
 	const text = readFileSync(join(root, path), "utf8");
-	const header = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1];
+	const header = frontmatter.exec(text)?.[1];
 	if (!header) throw Error(`Missing frontmatter: ${path}`);
 	return parseManifest(header, path);
 }
@@ -338,6 +340,14 @@ export function resolveProjectTeam(
 	projectRoot: string,
 	config: ProjectConfig,
 ) {
+	return loadProjectTeam(factoryRoot, projectRoot, config).resolved;
+}
+
+function loadProjectTeam(
+	factoryRoot: string,
+	projectRoot: string,
+	config: ProjectConfig,
+) {
 	const factory = loadFactory(factoryRoot);
 	const team = factory.teams.get(config.team);
 	if (!team) throw Error(`Unknown team: ${config.team}`);
@@ -395,7 +405,7 @@ export function resolveProjectTeam(
 			.digest("hex");
 	// Includes disabled agents that others still inherit from.
 	const guidance = new Set(agents.flatMap((member) => member.lineage));
-	return {
+	const resolved = {
 		team: team.id,
 		teamDigest: shipped(`teams/${team.id}/team.yml`),
 		bundlesDigest: shipped("skills/bundles.yml"),
@@ -412,4 +422,78 @@ export function resolveProjectTeam(
 		localSkills,
 		revision: factory.revision,
 	};
+	return { factory, localDefinitions, resolved };
 }
+
+/** The shipped bundles that help with each task a run can do. */
+const taskBundles = {
+	implement: ["implementation", "review"],
+	review: ["review", "improvement"],
+};
+export type RunTask = keyof typeof taskBundles;
+
+/**
+ * The folders with everything one agent should read for a task: first the
+ * agents it extends and itself, then its skills. A shipped agent gets only the
+ * skills that fit the task. What a project gave its own agents always fits.
+ */
+export function guidanceFor(
+	factoryRoot: string,
+	projectRoot: string,
+	config: ProjectConfig,
+	{ agent, task }: { agent: string; task: RunTask },
+) {
+	const { factory, localDefinitions, resolved } = loadProjectTeam(
+		factoryRoot,
+		projectRoot,
+		config,
+	);
+	const member = resolved.agents.find(({ id }) => id === agent);
+	if (!member) throw Error(`Unknown agent: ${agent}`);
+	if (!member.tasks.includes(task)) throw Error(`${agent} does not ${task}`);
+
+	const localAgents = new Map(localDefinitions.map((a) => [a.id, a]));
+	const localSkills = new Set(resolved.localSkills.map(({ name }) => name));
+	const own = member.lineage.flatMap((id) => localAgents.get(id) ?? []);
+	const bundles = [
+		...taskBundles[task],
+		...own.flatMap((a) => a.bundles ?? []),
+	];
+	const fitting = new Set([
+		...factory.bundleSkills(bundles),
+		...own.flatMap((a) => a.skills ?? []),
+	]);
+	const skills = resolve(
+		member.skills.filter((name) => fitting.has(name)),
+		new Set(member.skills),
+	);
+	const place = (isLocal: boolean, local: string, shipped: string) =>
+		isLocal
+			? { origin: "project" as const, directory: join(projectRoot, local) }
+			: { origin: "factory" as const, directory: join(factoryRoot, shipped) };
+	return {
+		revision: resolved.revision,
+		agents: member.lineage.map((name) => ({
+			name,
+			version: (localAgents.get(name) ?? factory.definitions.get(name))
+				?.version,
+			...place(
+				localAgents.has(name),
+				`.factory/agents/${name}`,
+				`agents/${name}`,
+			),
+		})),
+		skills: skills.map((name) => ({
+			name,
+			...place(
+				localSkills.has(name),
+				`.factory/skills/${name}`,
+				`.agents/skills/${name}`,
+			),
+		})),
+	};
+}
+
+/** The text of an AGENT.md or SKILL.md without its metadata. */
+export const withoutFrontmatter = (text: string) =>
+	text.replace(frontmatter, "").trim();
