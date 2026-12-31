@@ -13,7 +13,11 @@ import { dirname, join } from "node:path";
 export const digest = (content: string) =>
 	createHash("sha256").update(content).digest("hex");
 
-/** Reads a regular file, refusing links so a plan never leaves the project. */
+/**
+ * Reads a regular file, refusing links so a plan never leaves the project. The
+ * lines end as the factory writes them. Git for Windows changes that in a
+ * checkout by default, and it must not look like an edit.
+ */
 export function readProjectFile(
 	root: string,
 	path: string,
@@ -28,7 +32,7 @@ export function readProjectFile(
 		if (index === parts.length - 1 && !found.isFile())
 			throw Error(`${current} is not a regular file`);
 	}
-	return readFileSync(join(root, path), "utf8");
+	return readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
 }
 
 export const temporarySuffix = ".factory-tmp";

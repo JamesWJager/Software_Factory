@@ -1,0 +1,3 @@
+# Windows gets the same files as everybody else. The factory compares them with
+# digests, and its instructions go to agents that work on Linux.
+* text=auto eol=lf

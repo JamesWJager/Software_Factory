@@ -1,8 +1,10 @@
 import {
 	cpSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -141,6 +143,16 @@ it("rejects valid-looking but modified pinned skill content", () => {
 	const path = join(root, ".agents/skills/tdd/tests.md");
 	writeFileSync(path, "Unverified replacement instructions");
 	expect(() => registry(root)).toThrow(/integrity/i);
+});
+
+it("loads the same factory after Git changed the line endings, as on Windows", () => {
+	const root = fixture();
+	for (const path of readdirSync(root, { recursive: true, encoding: "utf8" }))
+		if (statSync(join(root, path)).isFile()) {
+			const text = readFileSync(join(root, path), "latin1");
+			writeFileSync(join(root, path), text.replace(/\r?\n/g, "\r\n"), "latin1");
+		}
+	expect(registry(root)).toEqual(registry(process.cwd()));
 });
 
 it("rejects unresolved YAML tags even when values look valid", () => {
