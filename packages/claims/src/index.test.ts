@@ -1,89 +1,15 @@
 import { expect, it } from "vitest";
-import { createClient } from "../../../adapters/github/src/client.js";
-import { issueTracker } from "../../../adapters/github/src/issues.js";
-import { stateStore } from "../../../adapters/github/src/state.js";
-import { app, FakeGitHub } from "../../../tests/support/fake-github.js";
-import { parseProjectConfig } from "../../config/src/index.js";
-import type { ScheduledWork } from "../../lifecycle/src/index.js";
-import { ticketOrchestrator } from "./index.js";
-import type { PullRequests } from "./ports.js";
-
-const a = "a".repeat(40);
-const b = "b".repeat(40);
-const c = "c".repeat(40);
-const usage = {
-	tokens: 10,
-	requests: 1,
-	aiCost: 0,
-	infrastructureCost: 0,
-	generatedTickets: 0,
-};
-type Pull = Awaited<ReturnType<PullRequests["read"]>>;
-
-function setup(settings = "autonomyLevel: 3") {
-	const github = new FakeGitHub();
-	const clock = { now: new Date("2027-03-10T12:00:00Z") };
-	const scheduled: [number, ScheduledWork][] = [];
-	const pulls = new Map<number, Pull>();
-	const published = new Map<string, { pullRequest: number; head: string }>();
-	const client = () =>
-		createClient({
-			transport: github.transport,
-			repository: "acme/shop",
-			wait: async () => {},
-		});
-	/** A new process, which knows only what GitHub remembers. */
-	const start = () =>
-		ticketOrchestrator({
-			config: parseProjectConfig(settings),
-			store: stateStore(client()),
-			tracker: issueTracker(client(), app.login),
-			pulls: {
-				async read(number) {
-					const pull = pulls.get(number);
-					if (!pull) throw Error(`No pull request ${number}`);
-					return pull;
-				},
-				completePublication: async (_, runId) => published.get(runId),
-			},
-			schedule: async (ticket, work) => void scheduled.push([ticket, work]),
-			now: () => clock.now,
-			wait: async () => {},
-		});
-	const tasks = () => scheduled.splice(0).map(([n, work]) => [n, work.task]);
-	const labels = (n = 7) => github.issues.get(n)?.labels.map((l) => l.name);
-	const later = (hours: number) => {
-		clock.now = new Date(clock.now.getTime() + hours * 3_600_000);
-	};
-	return { github, start, tasks, labels, later, pulls, published };
-}
-type World = ReturnType<typeof setup>;
-
-/** Takes a ticket through triage, the way its owner and a planner would. */
-async function ready(world: World, ticket = 7) {
-	const { github, start } = world;
-	github.addIssue(ticket, { labels: [{ name: "needs-triage" }] });
-	const factory = start();
-	await factory.open(ticket);
-	github.label(ticket, "ready-for-agent", "owner");
-	const { contentDigest } = await factory.read(ticket);
-	const event = {
-		type: "triaged",
-		outcome: "ready",
-		authorizedBy: "owner",
-	} as const;
-	expect(
-		await factory.triage({
-			ticket,
-			id: `triage-${ticket}`,
-			contentDigest,
-			decision: { kind: "decided", event },
-		}),
-	).toMatchObject({ kind: "applied" });
-	return factory;
-}
-const claim = (factory: ReturnType<World["start"]>, runId = "run-1") =>
-	factory.claim({ ticket: 7, runId, agent: "typescript" });
+import {
+	a,
+	b,
+	c,
+	claim,
+	ready,
+	setup,
+	usage,
+	type World,
+} from "../../../tests/support/claims-world.js";
+import { app } from "../../../tests/support/fake-github.js";
 
 it("takes a ticket from triage to review", async () => {
 	const world = setup();
@@ -549,7 +475,8 @@ it("spends one request on a ticket that is long finished", async () => {
 	});
 	world.github.requests.length = 0;
 	await world.start().recover();
-	// The version, its commit, the file list, the open tickets, both documents.
+	// The version, its commit, the file list, the open tickets, and what is
+	// recorded about the ticket and the budget.
 	expect(world.github.requests).toHaveLength(6);
 });
 

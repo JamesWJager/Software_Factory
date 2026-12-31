@@ -36,7 +36,9 @@ const comments = ({ github }: World, number = 7) =>
 	(github.comments.get(number) ?? []).map(({ body }) => body);
 /** Tickets that the factory opened itself. */
 const correctives = ({ github }: World) =>
-	[...github.issues.values()].filter(({ user }) => user.type === "Bot");
+	[...github.issues.values()].filter(({ body }) =>
+		body?.startsWith("<!-- factory:corrective "),
+	);
 
 /** Somebody adds a commit to the development branch, with these files. */
 function commit({ github }: World, files?: Record<string, string>) {

@@ -123,6 +123,14 @@ const used = (run: LedgerRun, meter: Meter) => {
 const reserved = (run: LedgerRun, meter: Meter) =>
 	run.settled ? 0 : (run.limits[meter] ?? 0);
 
+/** What runs that started since then cost, as far as they have ended. */
+export const aiCostSince = ({ runs }: Ledger, start: Date): number =>
+	total(
+		runs
+			.filter((run) => new Date(run.at) >= start)
+			.map((run) => used(run, "aiCost")),
+	);
+
 export function ticketUsage(input: Ledger, ticket: number) {
 	const { runs } = parseInput(ledgerSchema, input, "ledger");
 	return usageOf(runs.filter((run) => run.ticket === ticket));

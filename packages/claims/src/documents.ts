@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
+	nothingPaused,
+	type Operations,
+	operationsSchema,
+} from "../../breakers/src/index.js";
+import {
 	emptyLedger,
 	type Ledger,
 	ledgerSchema,
@@ -11,6 +16,7 @@ import {
 	plannedOperationSchema,
 	ticketRecordSchema,
 } from "../../lifecycle/src/index.js";
+import { type AuditEntry, auditSchema } from "./audit.js";
 import type { Snapshot, StateStore } from "./ports.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -112,6 +118,8 @@ export const ticketDocumentSchema = z.strictObject({
 			}),
 		)
 		.optional(),
+	/** It repairs the development branch, so its merge must stay possible. */
+	isRepair: z.literal(true).optional(),
 	/** Digest of the settings and the team that the last decision went by. */
 	judgedUnder: z.string().optional(),
 	/** Since when the project's checks on a commit are waited for. */
@@ -126,7 +134,10 @@ export const ticketDocumentSchema = z.strictObject({
 		.strictObject({ operation: plannedOperationSchema, at: z.iso.datetime() })
 		.optional(),
 });
-export type TicketDocument = z.infer<typeof ticketDocumentSchema>;
+export type TicketDocument = z.infer<typeof ticketDocumentSchema> & {
+	/** What to add to the audit records when this document is saved. */
+	trail?: AuditEntry[];
+};
 export type Answer = NonNullable<TicketDocument["answers"]>[number];
 export type Review = NonNullable<TicketDocument["reviews"]>[number];
 
@@ -136,6 +147,11 @@ const ledgerDocumentSchema = z.strictObject({
 });
 
 const ledgerPath = "ledger.json";
+const operationsDocumentSchema = operationsSchema.extend({
+	version: z.literal(1),
+});
+const operationsPath = "operations.json";
+const auditPath = (ticket: number) => `audit/${ticket}.json`;
 const ticketPath = (ticket: number) => `tickets/${ticket}.json`;
 export const ticketsIn = (snapshot: Snapshot) =>
 	snapshot.paths
@@ -146,13 +162,30 @@ export const ticketsIn = (snapshot: Snapshot) =>
 export const shortHash = (value: string) =>
 	createHash("sha256").update(value).digest("hex").slice(0, 16);
 
-export type State = { document: TicketDocument | undefined; ledger: Ledger };
+export type State = {
+	document: TicketDocument | undefined;
+	ledger: Ledger;
+	operations: Operations;
+};
+
+/** Reads what is paused, and what could lead to a pause. */
+export async function loadOperations(snapshot: Snapshot): Promise<Operations> {
+	const found = await snapshot.read(operationsPath);
+	if (found === undefined) return nothingPaused;
+	const { version: _, ...operations } = parseInput(
+		operationsDocumentSchema,
+		found,
+		"operations document",
+	);
+	return operations;
+}
 
 /** Reads one ticket and the budget ledger as they were at the same moment. */
 export async function load(snapshot: Snapshot, ticket: number): Promise<State> {
-	const [document, ledger] = await Promise.all([
+	const [document, ledger, operations] = await Promise.all([
 		snapshot.read(ticketPath(ticket)),
 		snapshot.read(ledgerPath),
+		loadOperations(snapshot),
 	]);
 	const parsed =
 		document === undefined
@@ -161,6 +194,7 @@ export async function load(snapshot: Snapshot, ticket: number): Promise<State> {
 	if (parsed && parsed.record.ticket !== ticket)
 		throw Error("Invalid ticket document: it belongs to another ticket");
 	return {
+		operations,
 		document: parsed,
 		ledger:
 			ledger === undefined
@@ -169,12 +203,30 @@ export async function load(snapshot: Snapshot, ticket: number): Promise<State> {
 	};
 }
 
+async function withTrail(
+	snapshot: Snapshot,
+	ticket: number,
+	trail: AuditEntry[],
+) {
+	const found = await snapshot.read(auditPath(ticket));
+	const { entries } =
+		found === undefined
+			? { entries: [] }
+			: parseInput(auditSchema, found, "audit document");
+	return auditSchema.parse({
+		version: 1,
+		ticket,
+		entries: [...entries, ...trail],
+	});
+}
+
 export type Decision<T> = { result: T; message: string } & Partial<State>;
 
 /**
  * Reads, decides and saves as one step. When somebody else saved in between,
  * the decision is made again from what is there now, so two processes can never
- * both act on the same state. The ticket and the ledger change together.
+ * both act on the same state. The ticket, the ledger, the pauses and the audit
+ * records change together, so nothing happens without a record of it.
  */
 export async function change<T>(
 	store: StateStore,
@@ -188,8 +240,17 @@ export async function change<T>(
 		const state = await load(base, ticket);
 		const next = decide(state);
 		const changes: Record<string, unknown> = {};
-		if (next.document && next.document !== state.document)
-			changes[ticketPath(ticket)] = ticketDocumentSchema.parse(next.document);
+		if (next.document && next.document !== state.document) {
+			const { trail = [], ...document } = next.document;
+			changes[ticketPath(ticket)] = ticketDocumentSchema.parse(document);
+			if (trail.length)
+				changes[auditPath(ticket)] = await withTrail(base, ticket, trail);
+		}
+		if (next.operations && next.operations !== state.operations)
+			changes[operationsPath] = operationsDocumentSchema.parse({
+				version: 1,
+				...next.operations,
+			});
 		if (next.ledger && next.ledger !== state.ledger)
 			changes[ledgerPath] = { version: 1, ledger: next.ledger };
 		if (

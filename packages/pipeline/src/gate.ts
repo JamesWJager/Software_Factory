@@ -62,7 +62,14 @@ export function judgeChecks(
 }
 
 /** The check that a branch rule requires, for what was decided about a commit. */
-export function gateCheck({ state, approvedBy }: MergeGate) {
+export function gateCheck({ state, approvedBy, isPaused }: MergeGate) {
+	if (isPaused && state === "ready-to-merge")
+		return {
+			conclusion: "action_required" as const,
+			title: "Merges are paused",
+			summary:
+				"This commit is ready, but earlier merged work is broken. An open issue of the factory says why, and how to resume merges.",
+		};
 	switch (state) {
 		case "ready-to-merge":
 			return {

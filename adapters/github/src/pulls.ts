@@ -27,6 +27,7 @@ const pullSchema = z.object({
 	state: z.enum(["open", "closed"]),
 	merged: z.boolean(),
 	merge_commit_sha: sha.nullish(),
+	merged_by: z.object({ login: z.string() }).nullish(),
 	head: z.object({ sha, ref: z.string() }),
 });
 const listedSchema = z.object({
@@ -260,6 +261,7 @@ export function pullRequests(
 					pull.merged && pull.merge_commit_sha
 						? pull.merge_commit_sha
 						: undefined,
+				mergedBy: pull.merged_by?.login,
 			};
 		},
 

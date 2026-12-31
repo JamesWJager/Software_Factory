@@ -304,15 +304,7 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 	const tell = (name: string, payload: object = {}) =>
 		run(workflow(name, payload));
 	/** What the factory wrote down about a ticket. */
-	const records = (number: number) => {
-		const commit = github.commits.get(
-			github.refs.get("refs/factory/state") ?? "",
-		);
-		const blob = github.trees
-			.get(commit?.tree ?? "")
-			?.get(`tickets/${number}.json`);
-		return JSON.parse(github.blobs.get(blob?.sha ?? "")?.toString() ?? "null");
-	};
+	const records = (number: number) => github.recorded(`tickets/${number}.json`);
 	const labels = (number = 7) =>
 		github.issues.get(number)?.labels.map((label) => label.name);
 	return {
