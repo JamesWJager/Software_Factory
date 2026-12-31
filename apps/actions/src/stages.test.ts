@@ -1008,7 +1008,7 @@ it("chooses reviewers by what the change really contains", async () => {
 		`database review ${head}`,
 	]);
 	expect(world.github.checkRuns[0]?.output.summary).toMatch(
-		/\*\*database\*\*: .*sql|\*\*database\*\*: database files changed/,
+		/\*\*database\*\*: database files changed/,
 	);
 	expect(world.labels()).toEqual(["ready-to-merge"]);
 });
@@ -1023,4 +1023,34 @@ it("asks a human when nobody else has the expertise a change needs", async () =>
 		"Nobody else on the team knows about **typescript**",
 	);
 	expect(world.labels()).toEqual(["needs-approval"]);
+});
+
+it("repeats reviews after one outage, however many were running", async () => {
+	const edit = { ...works.edit, "db/report.sql": "select 1;\n" };
+	const outage: FakeStep = { fail: "outage" };
+	const world = await published(
+		[outage, outage, outage, ...Array(3).fill(reviewed())],
+		reviewing,
+		{ ...works, edit },
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("asks a human when a pull request changes nothing any more", async () => {
+	const world = await published([]);
+	const { github, head, base } = world;
+	const start = github.commits.get(base);
+	if (!start) throw Error("The first commit is missing");
+	const reverted = "d".repeat(40);
+	github.commits.set(reverted, { ...start, sha: reverted, parents: [head()] });
+	github.refs.set("refs/heads/factory/ticket-7", reverted);
+	await world.settle();
+	await world.run(
+		world.workflow("pull_request_target", {
+			pull_request: { head: { ref: "factory/ticket-7" } },
+		}),
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
 });

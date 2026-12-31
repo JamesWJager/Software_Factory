@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { parseProjectConfig } from "../../config/src/index.js";
 import { registry } from "../../registry/src/index.js";
 import {
+	type Candidate,
+	type ChangeOverview,
 	coverReview,
 	expertiseFor,
 	type Recommendation,
@@ -370,14 +372,31 @@ it("covers a review with agents who did not do the work", () => {
 describe("reviewers for what a change really contains", () => {
 	const select = (
 		paths: string[],
-		{ lines = 10, complete = true, workers = ["typescript"] } = {},
+		{
+			lines = 10,
+			complete = true,
+			workers = ["typescript"],
+			team = agents,
+			...rest
+		}: Partial<ChangeOverview> & {
+			workers?: string[];
+			team?: Candidate[];
+		} = {},
 	) => {
 		const plan = selectReviewers({
 			config: parseProjectConfig("{}"),
-			team: agents,
+			team,
 			required: ["reviewer", "security"],
 			workers,
-			change: { paths, lines, complete },
+			change: {
+				paths,
+				kept: paths,
+				uncounted: [],
+				files: paths.length,
+				lines,
+				complete,
+				...rest,
+			},
 		});
 		return {
 			reviewers: plan.reviewers.map(({ agent }) => agent),
@@ -442,6 +461,54 @@ describe("reviewers for what a change really contains", () => {
 		const { reviewers, reasons } = select(["src/a.ts"], { complete: false });
 		expect(reviewers).toContain("architect");
 		expect(reasons.security).toHaveLength(2);
+	});
+
+	it("does not take a removed test or a document for a test", () => {
+		const large = { lines: 600, workers: ["react"] };
+		const paths = ["src/a.tsx", "src/a.test.tsx"];
+		expect(
+			select(paths, { ...large, kept: ["src/a.tsx"] }).reviewers,
+		).toContain("qa");
+		expect(select(["src/a.tsx", "docs/specs/a.md"], large).reviewers).toContain(
+			"qa",
+		);
+	});
+
+	it("counts a renamed file once", () => {
+		const paths = ["a", "b", "c"].flatMap((name) => [
+			`src/${name}.ts`,
+			`lib/${name}.ts`,
+		]);
+		expect(select(paths, { files: 3, lines: 0 })).toMatchObject({
+			reviewers: ["reviewer", "security"],
+			uncovered: [],
+		});
+	});
+
+	it("does not take code that nobody counted for a small change", () => {
+		const odd = select(["src/a.ts"], { lines: 0, uncounted: ["src/a.ts"] });
+		expect(odd.uncovered).toEqual(["typescript"]);
+		expect(
+			select(["logo.png"], { lines: 0, uncounted: ["logo.png"] }).reviewers,
+		).toEqual(["reviewer", "security"]);
+	});
+
+	it("knows other languages, even if the factory has no specialist", () => {
+		const python = {
+			id: "python",
+			capabilities: ["python"],
+			tasks: ["implement", "review"],
+		};
+		expect(select(["app/a.py"]).uncovered).toEqual([]);
+		const larger = select(["app/a.py"], { lines: 600 });
+		expect(larger.uncovered).toEqual(["python"]);
+		expect(larger.reviewers).toContain("qa");
+		expect(
+			select(["app/a.py", "app/test_a.py"], {
+				lines: 600,
+				team: [...agents, python],
+			}),
+		).toMatchObject({ reviewers: ["reviewer", "security", "python"] });
 	});
 
 	it("names each agent once, whatever it was chosen for", () => {

@@ -41,10 +41,13 @@ const comparisonSchema = z.object({
 				previous_filename: z.string().optional(),
 				additions: z.number(),
 				deletions: z.number(),
+				status: z.string(),
+				sha: sha.nullish(),
 			}),
 		)
 		.optional(),
 });
+const emptyBlob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
 /** GitHub lists no more files than this, and does not say that some are left out. */
 const mostFiles = 300;
 
@@ -267,6 +270,20 @@ export function pullRequests(
 				paths: files.flatMap(({ filename, previous_filename: before }) =>
 					before === undefined ? [filename] : [before, filename],
 				),
+				/** What the change leaves in place, unlike a file it removes. */
+				kept: files
+					.filter(({ status }) => status !== "removed")
+					.map(({ filename }) => filename),
+				/** GitHub counts no lines in a file that it takes for binary. */
+				uncounted: files
+					.filter(
+						({ additions, deletions, status, sha }) =>
+							additions + deletions === 0 &&
+							status !== "renamed" &&
+							sha !== emptyBlob,
+					)
+					.map(({ filename }) => filename),
+				files: files.length,
 				lines: files.reduce((sum, f) => sum + f.additions + f.deletions, 0),
 				complete: files.length < mostFiles,
 			};

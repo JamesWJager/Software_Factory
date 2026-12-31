@@ -3,6 +3,7 @@ import {
 	type Complexity,
 	expertiseFor,
 	isCritical,
+	isSpecialized,
 	sizeOf,
 	sizes,
 } from "./change.js";
@@ -15,8 +16,11 @@ export type ReviewPlan = {
 	reviewers: { agent: string; reasons: string[] }[];
 	/** What no agent who is free to review knows about. */
 	uncovered: ReviewNeed[];
+	/** Whether somebody who did not do the work gives it a general review. */
+	independent: boolean;
 };
 
+const general = "reviewer";
 const everyChange = "reviews every change";
 /** Kinds of work after which somebody has to look at how the parts fit. */
 const severalAreas = 3;
@@ -33,23 +37,24 @@ export function reviewNeeds(change: {
 }): ReviewNeed[] {
 	const { complexity, critical, known } = change;
 	const areas = [...new Set(change.expertise)];
-	const isMedium = sizes.indexOf(complexity) >= sizes.indexOf("medium");
-	const needs: ReviewNeed[] = [{ capability: "reviewer", reason: everyChange }];
+	const isMediumOrLarger = sizes.indexOf(complexity) >= sizes.indexOf("medium");
+	const needs: ReviewNeed[] = [{ capability: general, reason: everyChange }];
 	const need = (capability: string, reason: string) =>
 		needs.push({ capability, reason });
 	if (critical)
 		need("security", "the change can expose data, lose it or stop a release");
 	for (const area of areas)
-		if (isMedium) need(area, `a ${complexity} change to ${area} files`);
+		if (isMediumOrLarger) need(area, `a ${complexity} change to ${area} files`);
 		// While a change is small, the general review is enough for plain code.
-		else if (!known.includes(area) && area !== "typescript")
+		else if (!known.includes(area) && isSpecialized(area))
 			need(
 				area,
 				`${area} files changed, which the author does not specialize in`,
 			);
 	if (complexity === "large" || areas.length >= severalAreas)
 		need("architect", "the change is large or touches several areas");
-	if (isMedium && change.untested) need("qa", "code changed without any test");
+	if (isMediumOrLarger && change.untested)
+		need("qa", "code changed without any test");
 	return needs;
 }
 
@@ -98,11 +103,30 @@ export function coverReview(
 			reasons: [...reasons],
 		})),
 		uncovered: [...uncovered.values()],
+		independent: !uncovered.has(general),
 	};
 }
 
+export type ChangeOverview = {
+	/** Every changed path, with both names of a renamed file. */
+	paths: string[];
+	/** The files that are still there. */
+	kept: string[];
+	/** Files whose lines nobody counted. */
+	uncounted: string[];
+	files: number;
+	lines: number;
+	/** Whether the lists contain everything. */
+	complete: boolean;
+};
+
+const isCode = (path: string) =>
+	expertiseFor(path).some((area) => area !== "css");
 const isTest = (path: string) =>
-	/(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.[a-z]+$/i.test(path);
+	isCode(path) &&
+	/(^|\/)(tests?|__tests__|specs?|e2e)\/|(^|\/)test_[^/]+$|[._-](test|spec)\.[a-z]+$/i.test(
+		path,
+	);
 
 /** Who has to review a change, going by what it really contains. */
 export function selectReviewers(options: {
@@ -112,32 +136,23 @@ export function selectReviewers(options: {
 	required: string[];
 	/** Agents that worked on it. */
 	workers: string[];
-	change: {
-		/** Every changed path, with both names of a renamed file. */
-		paths: string[];
-		lines: number;
-		/** Whether the list of paths is all of them. */
-		complete: boolean;
-	};
+	change: ChangeOverview;
 }): ReviewPlan {
 	const { config, team, required, workers } = options;
-	const { lines, complete } = options.change;
-	const paths = [...new Set(options.change.paths)];
-	const code = paths.filter((path) =>
-		expertiseFor(path).some((area) => area !== "css"),
-	);
+	const { paths, kept, uncounted, files, lines, complete } = options.change;
+	const isMeasured = complete && !uncounted.some(isCode);
 	return coverReview(
 		team,
 		workers,
 		reviewNeeds({
-			// What is missing from the list can be anything.
-			complexity: complete ? sizeOf(config, paths.length, lines) : "large",
+			// What nobody listed or counted can be anything.
+			complexity: isMeasured ? sizeOf(config, files, lines) : "large",
 			critical: !complete || paths.some(isCritical),
 			expertise: paths.flatMap(expertiseFor),
 			known: team
 				.filter(({ id }) => workers.includes(id))
 				.flatMap(({ capabilities }) => capabilities),
-			untested: code.length > 0 && !paths.some(isTest),
+			untested: kept.some(isCode) && !kept.some(isTest),
 		}),
 		required,
 	);

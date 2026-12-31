@@ -8,7 +8,11 @@ import {
 } from "../../execution/src/index.js";
 import type { TicketRecord } from "../../lifecycle/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
-import { type Candidate, selectReviewers } from "../../routing/src/index.js";
+import {
+	type Candidate,
+	type ChangeOverview,
+	selectReviewers,
+} from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
 import {
 	type Assemble,
@@ -24,13 +28,7 @@ export type ChangeReader = {
 	read(
 		pullRequest: number,
 	): Promise<{ head: string; open: boolean; title: string; body: string }>;
-	difference(head: string): Promise<{
-		against: string;
-		paths: string[];
-		lines: number;
-		/** Whether all paths are listed. */
-		complete: boolean;
-	}>;
+	difference(head: string): Promise<ChangeOverview & { against: string }>;
 };
 
 /** Shows reviews and decisions, as an identity that writes no code. */
@@ -173,6 +171,14 @@ export function reviewSteps(options: {
 				...reviewers.map(
 					({ agent, reasons }) => `- **${agent}**: ${reasons.join("; ")}`,
 				),
+				...done
+					.filter(
+						(review) => !reviewers.some(({ agent }) => agent === review.agent),
+					)
+					.map(
+						({ agent }) =>
+							`- **${agent}**: chosen before the team or its settings changed`,
+					),
 				...uncovered.map(
 					({ capability, reason }) =>
 						`- Nobody else on the team knows about **${capability}**, so a human has to look: ${reason}`,
@@ -187,6 +193,7 @@ export function reviewSteps(options: {
 			// A list that is not complete can hide a protected file.
 			humanApprovalRequired:
 				!change.complete ||
+				!change.paths.length ||
 				uncovered.length > 0 ||
 				assessChange(config, change.paths).approvalRequired,
 		});
@@ -228,7 +235,13 @@ export function reviewSteps(options: {
 			return { note: `#${ticket}: ${reason}` };
 		}
 		const plan = await planFor(head, workers);
-		if (plan.uncovered.some(({ capability }) => capability === "reviewer")) {
+		const { paths, complete } = plan.change;
+		if (!paths.length && complete) {
+			const reason = "The pull request changes nothing any more";
+			await escalate(ticket, `nothing-changed:${runId}`, reason);
+			return { note: `#${ticket}: ${reason}` };
+		}
+		if (!plan.independent) {
 			const reason = "Nobody on the team can review this independently";
 			await escalate(ticket, `no-reviewer:${head}`, reason);
 			return { note: `#${ticket}: ${reason}` };

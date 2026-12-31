@@ -168,7 +168,7 @@ export async function simulate(
 					likelyNeeds(team, routing, workers),
 					team.required,
 				)
-			: { reviewers: [], uncovered: [] };
+			: { reviewers: [], uncovered: [], independent: true };
 	const reviewers = plan.reviewers.map(({ agent }) => agent);
 
 	let record = newTicket(ticket.number);
@@ -290,6 +290,11 @@ export async function simulate(
 	}
 
 	function review(head: string): Next {
+		if (!plan.independent)
+			return stop(
+				"Nobody on the team can review this independently",
+				"Review the change",
+			);
 		for (const reviewer of reviewers) {
 			const denied = spend("reviewer", `${reviewer}-${step}`, "succeeded");
 			if (denied.length) return overBudget(denied);

@@ -556,6 +556,12 @@ export class FakeGitHub {
 						.filter((path) => old.get(path)?.sha !== now.get(path)?.sha)
 						.map((filename) => ({
 							filename,
+							status: !now.has(filename)
+								? "removed"
+								: old.has(filename)
+									? "modified"
+									: "added",
+							sha: now.get(filename)?.sha ?? old.get(filename)?.sha,
 							additions: lines(now.get(filename)?.sha),
 							deletions: lines(old.get(filename)?.sha),
 						})),

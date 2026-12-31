@@ -55,8 +55,8 @@ export type Recommendation = z.infer<typeof recommendationSchema>;
 
 export { type Complexity, expertiseFor } from "./change.js";
 export {
+	type ChangeOverview,
 	coverReview,
-	type ReviewPlan,
 	reviewNeeds,
 	selectReviewers,
 } from "./reviewers.js";

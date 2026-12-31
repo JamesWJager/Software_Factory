@@ -25,8 +25,23 @@ const pathExpertise: [RegExp, string][] = [
 		"nestjs",
 	],
 	[/\.(css|scss|sass|less)$/, "css"],
-	[/\.[cm]?ts$/, "typescript"],
+	[/\.[cm]?[jt]s$/, "typescript"],
+	[/\.(vue|svelte|html?)$/, "frontend"],
+	[/\.pyi?$/, "python"],
+	[/\.go$/, "go"],
+	[/\.rs$/, "rust"],
+	[/\.rb$/, "ruby"],
+	[/\.php$/, "php"],
+	[/\.(java|kt|kts|scala|groovy)$/, "jvm"],
+	[/\.(cs|fs|vb)$/, "dotnet"],
+	[/\.(swift|m|mm)$/, "swift"],
+	[/\.(c|h|cc|cpp|cxx|hpp)$/, "cpp"],
+	[/\.(sh|bash|zsh|ps1|bat)$/, "shell"],
+	[/\.(ex|exs|erl|clj|hs|ml|lua|pl|r|dart|zig|jl|sol)$/, "other-language"],
 ];
+/** Areas where a general review is not enough, however small the change is. */
+const specialized = ["database", "nextjs", "react", "nestjs", "css"];
+export const isSpecialized = (area: string) => specialized.includes(area);
 /** The capability a change to this file calls for, judged by its name. */
 export function expertiseFor(path: string): string[] {
 	if (categorize(path).includes("database-migration")) return ["database"];

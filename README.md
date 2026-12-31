@@ -17,7 +17,7 @@ node dist/apps/cli/src/main.js inspect react
 
 Read the [product specification](docs/spec.md), [roadmap](docs/roadmap.md), [reference audit](docs/extraction-audit.md), and [contributor guide](CONTRIBUTING.md). Report vulnerabilities using the [security policy](SECURITY.md).
 
-The bundled [Matt Pocock skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581) retain their [MIT notice](vendor/mattpocock/LICENSE). Codex reads .agents/skills and Claude Code shares that directory through a symlink. Use a checkout with symlink support. The team lists available guidance. Review assignments and task-specific permissions are future runtime features.
+The bundled [Matt Pocock skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581) retain their [MIT notice](vendor/mattpocock/LICENSE). Codex reads .agents/skills and Claude Code shares that directory through a symlink. Use a checkout with symlink support. The team lists available guidance. Task-specific permissions are future runtime features.
 
 
 ## How it will work

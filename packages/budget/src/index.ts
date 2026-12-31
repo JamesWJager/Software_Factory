@@ -34,6 +34,8 @@ const requestSchema = z.strictObject({
 	runId: identifier,
 	ticket: z.number().int().positive(),
 	role: z.enum(runRoles),
+	/** The specialist, for telling runs with the same role apart. */
+	agent: z.string().min(1).optional(),
 	at: z.iso.datetime(),
 	/** When the run can no longer be alive, if whoever starts it knows. */
 	until: z.iso.datetime().optional(),
