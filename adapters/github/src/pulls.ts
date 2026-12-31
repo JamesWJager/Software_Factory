@@ -3,6 +3,7 @@ import type { PullRequests } from "../../../packages/claims/src/index.js";
 import type { Change } from "../../../packages/contracts/src/index.js";
 import type { TicketRecord } from "../../../packages/lifecycle/src/index.js";
 import type { GitHubClient } from "./client.js";
+import { commenter } from "./comments.js";
 import { createdSchema, moveRef, readRef, sha } from "./git.js";
 import { GitHubError } from "./http.js";
 import { inert } from "./text.js";
@@ -312,6 +313,8 @@ export function pullRequests(
 				mergedBy: pull.merged_by?.login,
 			};
 		},
+
+		commentOnce: commenter(client, self),
 
 		/** The ticket of a pull request, if the factory opened it. */
 		async ticketOf(pullRequest: number) {

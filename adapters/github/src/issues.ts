@@ -8,6 +8,7 @@ import {
 } from "../../../packages/lifecycle/src/index.js";
 import { writeAccess } from "./access.js";
 import type { GitHubClient } from "./client.js";
+import { commenter, commentSchema } from "./comments.js";
 import { GitHubError } from "./http.js";
 import { inert } from "./text.js";
 
@@ -25,11 +26,6 @@ const issueSchema = z.object({
 	pull_request: z.unknown().optional(),
 });
 type Issue = z.infer<typeof issueSchema>;
-const commentSchema = z.object({
-	id: z.number(),
-	body: z.string().nullish(),
-	user: user.nullish(),
-});
 /** Other events are kept only as far as their name. */
 const eventSchema = z.object({
 	id: z.number().optional(),
@@ -141,9 +137,12 @@ export function issueTracker(
 	const fullName = (found: Issue) =>
 		nameOf(found.repository_url.split("/").slice(-2).join("/"), found.number);
 	const canWrite = writeAccess(client);
-	const ignoring = (kind: GitHubError["kind"]) => (error: unknown) => {
-		if (!(error instanceof GitHubError) || error.kind !== kind) throw error;
-	};
+	const ignoring =
+		(...kinds: GitHubError["kind"][]) =>
+		(error: unknown) => {
+			if (!(error instanceof GitHubError) || !kinds.includes(error.kind))
+				throw error;
+		};
 
 	return {
 		async read(number: number) {
@@ -215,7 +214,8 @@ export function issueTracker(
 					repository === client.repository.toLowerCase()
 						? await client
 								.get(`/issues/${reference}`, issueSchema)
-								.catch(ignoring("not-found"))
+								// The token for tickets cannot read a pull request.
+								.catch(ignoring("not-found", "forbidden"))
 						: undefined;
 				known.set(name, found ? isCompleted(found) : false);
 			}
@@ -279,22 +279,7 @@ export function issueTracker(
 				: undefined;
 		},
 
-		/** Comments unless this App already did so under the same key. */
-		async commentOnce(number: number, key: string, text: string) {
-			if (!/^[\w.-]+$/.test(key)) throw Error("Invalid comment key");
-			const marker = `<!-- factory:${key} -->`;
-			const path = `/issues/${number}/comments`;
-			const comments = await client.list(path, commentSchema);
-			if (
-				comments.some(
-					({ user: author, body }) =>
-						author?.login === self && body?.startsWith(marker),
-				)
-			)
-				return;
-			const body = `${marker}\n${inert(text)}`;
-			await client.send("POST", path, { body }, z.unknown());
-		},
+		commentOnce: commenter(client, self),
 
 		/**
 		 * Whether the reporter, or someone with write access, wrote after the
