@@ -1,0 +1,103 @@
+import { z } from "zod";
+import { limitsSchema, settlementSchema } from "../../budget/src/index.js";
+
+const text = z.string().trim().min(1);
+const commit = z.string().regex(/^[a-f0-9]{40}$/);
+
+/**
+ * What a trusted job hands to a run. It holds everything the run may know, so
+ * the job that runs an agent has to ask nobody and needs no access to GitHub.
+ */
+export const executionRequestSchema = z.strictObject({
+	version: z.literal(1),
+	runId: text,
+	ticket: z.number().int().positive(),
+	task: z.enum(["implement"]),
+	/** The specialist that does the work. */
+	agent: text,
+	/** The commit the run works on. */
+	base: commit,
+	/** Without this, nothing the agent changes is handed over. */
+	canEdit: z.boolean(),
+	/** Written or approved by people with authority. */
+	instructions: text,
+	/** The task. It can quote words that anybody wrote. */
+	prompt: text,
+	model: text.optional(),
+	limits: limitsSchema.extend({
+		/** No job on GitHub can take longer than six hours. */
+		runtimeSeconds: z.number().int().positive().max(21_600),
+	}),
+});
+export type ExecutionRequest = z.infer<typeof executionRequestSchema>;
+
+/** What an agent has to answer for each task. */
+export const answerSchemas = {
+	implement: z.discriminatedUnion("status", [
+		z.strictObject({
+			status: z.literal("completed"),
+			title: text.max(200),
+			description: text.max(20_000),
+		}),
+		/** The work needs these tickets first. */
+		z.strictObject({
+			status: z.literal("blocked"),
+			by: z.array(z.number().int().positive()).min(1).max(20),
+			reason: text.max(2_000),
+		}),
+	]),
+};
+export type AgentAnswer = z.infer<
+	(typeof answerSchemas)[keyof typeof answerSchemas]
+>;
+
+export const executionReportSchema = settlementSchema.extend({
+	version: z.literal(1),
+	/** Why it did not succeed. */
+	reason: text.max(500).optional(),
+	answer: z.union(Object.values(answerSchemas)).optional(),
+	/** Whether a commit was handed over beside this report. */
+	hasChange: z.boolean(),
+});
+export type ExecutionReport = z.infer<typeof executionReportSchema>;
+
+/** The files a run leaves for the job that validates them. */
+export const reportFile = "report.json";
+export const changeFile = "change.bundle";
+
+export type ProviderResult =
+	| {
+			status: "completed";
+			/** Whatever the agent answered. Nobody has checked it. */
+			output: unknown;
+			usage: ExecutionReport["usage"];
+			estimated?: true;
+	  }
+	| {
+			status: "failed";
+			kind: "outage" | "rate-limited" | "crashed";
+			/** More about it, for a person. Credentials are taken out of it. */
+			detail?: string;
+			usage: ExecutionReport["usage"];
+	  };
+
+export type Workspace = {
+	/** A copy of the project that is deleted after the run. */
+	directory: string;
+	/** All variables an agent's processes may see. */
+	environment: Record<string, string>;
+	/** Fires when the run has to stop. */
+	signal: AbortSignal;
+};
+
+/**
+ * Runs an agent. Providers differ in how, but not in what they may return. A
+ * provider stops every process it started before it answers, and when `signal`
+ * fires. A process that lives on could still write to the workspace.
+ */
+export type ExecutionProvider = {
+	id: string;
+	/** Variables the provider itself needs, such as its own credential. */
+	secrets?: string[];
+	run(request: ExecutionRequest, workspace: Workspace): Promise<ProviderResult>;
+};
