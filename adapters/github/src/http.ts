@@ -77,6 +77,28 @@ export class GitHubError extends Error {
 		return new GitHubError(message, request, kind, uncertain, retryAt);
 	}
 
+	/** The GraphQL API reports a refusal inside an answer that looks fine. */
+	static refused(
+		response: GitHubResponse,
+		request: GitHubRequest,
+		reasons: { type?: string | undefined; message: string }[],
+		now: Date,
+	) {
+		const detail = reasons.map(({ message }) => message).join("; ");
+		const message = `GitHub refused ${request.method} ${request.path}: ${detail}`;
+		const limited = reasons.some(({ type }) => /^RATE_LIMIT/.test(type ?? ""));
+		const retryAt = limited
+			? rateLimitEnd({ ...response, status: 429 }, true, now)
+			: undefined;
+		return new GitHubError(
+			message,
+			request,
+			limited ? "rate-limited" : "invalid",
+			false,
+			retryAt,
+		);
+	}
+
 	static unreachable(request: GitHubRequest, cause: unknown) {
 		const reason = cause instanceof Error ? cause.message : String(cause);
 		const message = `Cannot reach GitHub for ${request.method} ${request.path}: ${reason}`;

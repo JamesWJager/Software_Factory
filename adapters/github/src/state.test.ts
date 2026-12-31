@@ -56,12 +56,57 @@ it("lets exactly one of many simultaneous writers win", async () => {
 	}
 });
 
+it("names the version a save replaces, so that GitHub compares both", async () => {
+	const { github, store } = setup();
+	const empty = await store.snapshot();
+	await store.commit(empty, { "a.json": 1 }, "One");
+	const base = await store.snapshot();
+	await store.commit(base, { "a.json": 2 }, "Two");
+	const updates = github.requests.flatMap(({ path, body }) =>
+		path === "/graphql"
+			? (
+					body as {
+						variables: { input: { refUpdates: { beforeOid: string }[] } };
+					}
+				).variables.input.refUpdates
+			: [],
+	);
+	expect(updates).toMatchObject([
+		{ name: ref, beforeOid: "0".repeat(40), afterOid: base.version },
+		{ name: ref, beforeOid: base.version, force: false },
+	]);
+});
+
+it("starts over when GitHub shows the other writer's save only later", async () => {
+	const { github, store } = setup();
+	await store.commit(await store.snapshot(), { "a.json": 1 }, "One");
+	const base = await store.snapshot();
+	await store.commit(base, { "a.json": 2 }, "Two");
+	const old = {
+		status: 200,
+		headers: {},
+		body: { object: { sha: base.version } },
+	};
+	const pass = () => undefined;
+	// The commit takes three requests before the reference is refused and read.
+	github.failures.push(
+		pass,
+		pass,
+		pass,
+		pass,
+		() => old,
+		() => old,
+	);
+	expect(await store.commit(base, { "a.json": 3 }, "Three")).toBe(false);
+	expect(await (await store.snapshot()).read("a.json")).toBe(2);
+});
+
 it("recognizes its own write when only the answer was lost", async () => {
 	const { github, store } = setup();
-	github.loseAnswerTo("POST", "/git/refs");
+	github.loseAnswerTo("POST", "/graphql");
 	const empty = await store.snapshot();
 	expect(await store.commit(empty, { "a.json": 1 }, "One")).toBe(true);
-	github.loseAnswerTo("PATCH", "/git/refs/factory/state");
+	github.loseAnswerTo("POST", "/graphql");
 	const base = await store.snapshot();
 	expect(await store.commit(base, { "a.json": 2 }, "Two")).toBe(true);
 	expect(await (await store.snapshot()).read("a.json")).toBe(2);
@@ -70,8 +115,7 @@ it("recognizes its own write when only the answer was lost", async () => {
 it("reports a write that did not arrive instead of claiming success", async () => {
 	const { github, store } = setup();
 	const empty = await store.snapshot();
-	const pass = () => undefined;
-	github.failures.push(pass, pass, () => Error("socket hang up"));
+	github.breakNext("POST", "/graphql");
 	await expect(
 		store.commit(empty, { "a.json": 1 }, "One"),
 	).rejects.toMatchObject({ kind: "unavailable" });

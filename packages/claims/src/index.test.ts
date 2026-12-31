@@ -69,7 +69,7 @@ it("counts simultaneous claims of different tickets against one budget", async (
 it("lets a run repeat its own claim after an interruption", async () => {
 	const world = setup();
 	await ready(world);
-	world.github.loseAnswerTo("PATCH", "/git/refs/factory/state");
+	world.github.loseAnswerTo("POST", "/graphql");
 	expect(await claim(world.start())).toMatchObject({ claimed: true });
 	const again = await claim(world.start());
 	expect(again).toMatchObject({ claimed: true, title: "Ticket 7" });

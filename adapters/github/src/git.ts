@@ -17,10 +17,17 @@ export async function readRef(client: GitHubClient, name: string) {
 	}
 }
 
+const nothing = "0".repeat(40);
+const updateRefs = `mutation ($input: UpdateRefsInput!) {
+	updateRefs(input: $input) { clientMutationId }
+}`;
+const updatedSchema = z.object({ updateRefs: z.object({}) });
+
 /**
- * Moves a reference to a commit made on top of `previous`, or creates it. GitHub
- * refuses a commit that does not contain the current one. Answers false when
- * somebody else moved the reference first.
+ * Moves a reference from exactly `previous` to a commit made on top of it, or
+ * creates it. Answers false when somebody else moved the reference first. The
+ * REST API cannot name `previous`. Without force it only promises a fast
+ * forward, and yet two writers in the same second have both succeeded there.
  */
 export async function moveRef(
 	client: GitHubClient,
@@ -29,27 +36,28 @@ export async function moveRef(
 	next: string,
 ): Promise<boolean> {
 	try {
-		if (previous === undefined)
-			await client.send(
-				"POST",
-				"/git/refs",
-				{ ref: `refs/${name}`, sha: next },
-				z.unknown(),
-			);
-		else
-			await client.send(
-				"PATCH",
-				`/git/refs/${name}`,
-				{ sha: next, force: false },
-				z.unknown(),
-			);
+		const update = {
+			name: `refs/${name}`,
+			beforeOid: previous ?? nothing,
+			afterOid: next,
+			force: false,
+		};
+		await client.mutate(
+			updateRefs,
+			{ repositoryId: await client.id(), refUpdates: [update] },
+			updatedSchema,
+		);
 		return true;
 	} catch (error) {
 		if (!(error instanceof GitHubError)) throw error;
-		// Refused, or the answer was lost. What is there now tells which.
-		const actual = await readRef(client, name);
-		if (actual === next) return true;
-		if (actual !== previous) return false;
-		throw error;
+		// Refused, or the answer was lost. What is there now tells which, but
+		// GitHub can take a moment to show what another writer did.
+		for (let attempt = 1; ; attempt++) {
+			const actual = await readRef(client, name);
+			if (actual === next) return true;
+			if (actual !== previous) return false;
+			if (attempt === 4) throw error;
+			await client.wait(500 * attempt);
+		}
 	}
 }

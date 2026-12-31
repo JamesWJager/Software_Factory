@@ -9,6 +9,13 @@ import {
 	type Transport,
 } from "./http.js";
 
+const graphqlSchema = z.object({
+	data: z.unknown(),
+	errors: z
+		.array(z.object({ type: z.string().optional(), message: z.string() }))
+		.optional(),
+});
+
 /**
  * Reads and writes one repository. Reads are retried. Writes are not, because a
  * request whose answer was lost may have gone through: the caller has to look
@@ -71,6 +78,8 @@ export function createClient(options: {
 		return url.search;
 	}
 
+	let repositoryId: Promise<string> | undefined;
+
 	return {
 		/** Lets GitHub catch up. */
 		wait,
@@ -82,6 +91,35 @@ export function createClient(options: {
 		async defaultBranch() {
 			const schema = z.object({ default_branch: z.string().min(1) });
 			return (await perform(request("GET", root), schema)).data.default_branch;
+		},
+		/** What the GraphQL API calls this repository. */
+		async id() {
+			const schema = z.object({ node_id: z.string().min(1) });
+			repositoryId ??= perform(request("GET", root), schema).then(
+				({ data }) => data.node_id,
+			);
+			return repositoryId.catch((error) => {
+				repositoryId = undefined;
+				throw error;
+			});
+		},
+		/** Does what only the GraphQL API can. It counts as a write. */
+		async mutate<T>(
+			query: string,
+			input: unknown,
+			schema: z.ZodType<T>,
+		): Promise<T> {
+			const mutation = request("POST", "/graphql", {
+				query,
+				variables: { input },
+			});
+			const { response, data } = await perform(mutation, graphqlSchema);
+			if (data.errors?.length)
+				throw GitHubError.refused(response, mutation, data.errors, now());
+			const parsed = schema.safeParse(data.data);
+			if (!parsed.success)
+				throw Error("Unexpected answer from GitHub to /graphql");
+			return parsed.data;
 		},
 		/** Reads a whole list, or fails. It never returns only part of one. */
 		async list<T>(

@@ -204,7 +204,7 @@ const interruptions: [
 		async ({ github }, work) => {
 			await work.decide();
 			await work.agent();
-			github.loseAnswerTo("POST", "/git/refs");
+			github.loseAnswerTo("POST", "/graphql");
 			await work.publish().catch(() => {});
 			await work.publish();
 		},

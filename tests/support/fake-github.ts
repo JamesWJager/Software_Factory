@@ -65,6 +65,15 @@ type Ruleset = {
 	conditions: object;
 	rules: object[];
 };
+type RefUpdates = {
+	repositoryId: string;
+	refUpdates: {
+		name: string;
+		beforeOid: string;
+		afterOid: string;
+		force: boolean;
+	}[];
+};
 type Handler = (match: string[], request: GitHubRequest) => unknown;
 
 const notFound = { status: 404, body: { message: "Not Found" } };
@@ -78,6 +87,7 @@ export const reviewApp: User = { login: "factory-review[bot]", type: "Bot" };
  */
 export class FakeGitHub {
 	readonly repository = "acme/shop";
+	readonly repositoryId = "R_shop";
 	readonly requests: GitHubRequest[] = [];
 	readonly issues = new Map<number, Issue>();
 	readonly comments = new Map<number, Comment[]>();
@@ -153,17 +163,22 @@ export class FakeGitHub {
 		return this.#nextId++;
 	}
 
+	/** Everything but the GraphQL API is below the repository. */
+	#at(path: string) {
+		return path === "/graphql" ? path : `/repos/${this.repository}${path}`;
+	}
+
 	/** Carries out the next matching request, but the answer never arrives. */
 	loseAnswerTo(method: string, path: string) {
-		this.#lost = { method, path: `/repos/${this.repository}${path}` };
+		this.#lost = { method, path: this.#at(path) };
 	}
 	/** Breaks the connection before the next matching request arrives. */
 	breakNext(method: string, path: string) {
-		this.#broken = { method, path: `/repos/${this.repository}${path}` };
+		this.#broken = { method, path: this.#at(path) };
 	}
 	/** Gives this answer to every matching request, as a plan without it would. */
 	refuse(method: string, path: string, answer: () => GitHubResponse) {
-		this.#refused.set(`${method} /repos/${this.repository}${path}`, answer);
+		this.#refused.set(`${method} ${this.#at(path)}`, answer);
 	}
 	readonly #refused = new Map<string, () => GitHubResponse>();
 
@@ -171,7 +186,7 @@ export class FakeGitHub {
 	beforeNext(method: string, path: string, action: () => Promise<void>) {
 		this.#before = {
 			method,
-			path: `/repos/${this.repository}${path}`,
+			path: this.#at(path),
 			action,
 		};
 	}
@@ -472,7 +487,36 @@ export class FakeGitHub {
 		);
 	}
 
+	/**
+	 * Moves references the way `updateRefs` documents it. There is no route for
+	 * moving one with the REST API, whose check two writers can pass at once.
+	 */
+	#updateRefs({ body }: GitHubRequest) {
+		const { input } = (body as { variables: { input: RefUpdates } }).variables;
+		const refused = (message: string) => ({
+			body: { data: { updateRefs: null }, errors: [{ message }] },
+		});
+		if (input.repositoryId !== this.repositoryId)
+			return refused("Could not resolve to a node");
+		for (const { name, beforeOid, afterOid, force } of input.refUpdates) {
+			const current = this.refs.get(name) ?? "0".repeat(40);
+			if (current !== beforeOid)
+				return refused(`Expected ${name} at ${beforeOid}, not ${current}`);
+			if (!this.commits.has(afterOid)) return refused("Object does not exist");
+			if (this.refs.has(name) && !force && !this.isAncestor(current, afterOid))
+				return refused("Update is not a fast forward");
+		}
+		for (const { name, afterOid } of input.refUpdates)
+			this.refs.set(name, afterOid);
+		return { body: { data: { updateRefs: { clientMutationId: null } } } };
+	}
+
 	#routeGit() {
+		this.#routes.push([
+			"POST",
+			/^\/graphql$/,
+			(_, request) => this.#updateRefs(request),
+		]);
 		const invalid = (message: string) => ({ status: 422, body: { message } });
 		const describe = (ref: string, sha: string) => ({
 			ref,
@@ -486,23 +530,6 @@ export class FakeGitHub {
 		this.route("GET", "/git/ref/*", ([name]) => {
 			const sha = this.refs.get(`refs/${name}`);
 			return sha ? { body: describe(`refs/${name}`, sha) } : notFound;
-		});
-		this.route("POST", "/git/refs", (_, { body }) => {
-			const { ref, sha } = body as { ref: string; sha: string };
-			if (this.refs.has(ref)) return invalid("Reference already exists");
-			if (!this.commits.has(sha)) return invalid("Object does not exist");
-			this.refs.set(ref, sha);
-			return { status: 201, body: describe(ref, sha) };
-		});
-		this.route("PATCH", "/git/refs/*", ([name], { body }) => {
-			const { sha, force } = body as { sha: string; force?: boolean };
-			const current = this.refs.get(`refs/${name}`);
-			if (!current) return invalid("Reference does not exist");
-			if (!this.commits.has(sha)) return invalid("Object does not exist");
-			if (!force && !this.isAncestor(current, sha))
-				return invalid("Update is not a fast forward");
-			this.refs.set(`refs/${name}`, sha);
-			return { body: describe(`refs/${name}`, sha) };
 		});
 		this.route("POST", "/git/trees", (_, { body }) => {
 			const { base_tree, tree } = body as {
@@ -728,7 +755,11 @@ export class FakeGitHub {
 	#routeSettings() {
 		const invalid = (message: string) => ({ status: 422, body: { message } });
 		this.route("GET", "", () => ({
-			body: { full_name: this.repository, default_branch: "main" },
+			body: {
+				full_name: this.repository,
+				node_id: this.repositoryId,
+				default_branch: "main",
+			},
 		}));
 		this.route("POST", "/dispatches", (_, { body }) => {
 			this.dispatches.push(body as FakeGitHub["dispatches"][number]);
