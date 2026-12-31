@@ -1,12 +1,13 @@
 import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import {
+	manifestPath,
 	planRemoval,
 	removeInstallation,
 	renderRemoval,
 	rulesetName,
 } from "../../../../packages/installation/src/index.js";
 import { checkFolder, isOnGitHub, type Project, pages } from "./project.js";
-import { publish, unpublished } from "./publish.js";
+import { Approval, approveTheRest, publish } from "./publish.js";
 import { turnRuleOff } from "./settings.js";
 import type { Walk } from "./walk.js";
 
@@ -18,7 +19,7 @@ const outcomes = {
 };
 
 /** The last step: what only the owner should decide about. */
-export function showWhatStays(walk: Walk, project: Project) {
+function showWhatStays(walk: Walk, project: Project) {
 	walk.say(
 		"This stays on GitHub, because other projects may use it. Delete it there if you don't need it any more:",
 	);
@@ -32,6 +33,20 @@ export function showWhatStays(walk: Walk, project: Project) {
 	walk.say("To set the factory up again, start this guide again.");
 }
 
+/** Says what became of the factory, by what GitHub has now. */
+export async function finishRemoval(walk: Walk, project: Project) {
+	const { branch } = project;
+	if (await isOnGitHub(project))
+		throw Error(`The removal did not arrive on ${branch}. Start again.`);
+	if (await isOnGitHub(project, workflowPath))
+		walk.warn(
+			`${workflowPath} is still on ${branch}, so the factory can go on starting. Delete it there to stop that.`,
+		);
+	else walk.done("The factory is out of your project and starts no more work");
+	walk.heading("What is left on GitHub");
+	showWhatStays(walk, project);
+}
+
 /** Takes the factory out again. `isHere` is false when only the push is left. */
 export async function remove(
 	walk: Walk,
@@ -40,7 +55,7 @@ export async function remove(
 	isHere: boolean,
 ) {
 	const { root, branch } = project;
-	walk.heading("Step 1 of 3: Free your default branch");
+	walk.heading("Step 1 of 2: Free your default branch");
 	await turnRuleOff(
 		walk,
 		project,
@@ -48,46 +63,28 @@ export async function remove(
 	);
 	walk.done("No rule waits for the factory");
 
-	walk.heading("Step 2 of 3: Take the files out of your project");
+	walk.heading("Step 2 of 2: Take the files out of your project");
 	await checkFolder(walk, project);
-	const { files } = await unpublished(project);
+	const approval = new Approval();
+	await approveTheRest(walk, project, approval);
 	if (isHere) {
 		const plan = planRemoval(factoryRoot, root);
 		walk.list(
-			plan.files.map(
-				({ path, action }) =>
-					`${path}: ${outcomes[action]}${action === "keep" && files.includes(path) ? ". Your latest change to it goes into the commit too" : ""}`,
-			),
+			plan.files.map(({ path, action }) => `${path}: ${outcomes[action]}`),
 		);
 		if (plan.files.some(({ starts }) => starts))
 			walk.warn(
 				"The workflow that stays can go on starting the factory. Delete it yourself to stop that.",
 			);
 		walk.say(
-			`I commit only this, and push the commit to ${branch}. Your issues, pull requests and all other files stay as they are.`,
+			`I commit only the factory's files, and push the commit to ${branch}. Your issues, pull requests and all other files stay as they are.`,
 		);
 		if (!(await walk.approve("Should I do that?", () => renderRemoval(plan))))
 			walk.stop("Nothing was removed.");
 		removeInstallation(factoryRoot, root, plan.digest);
-	} else {
-		walk.say(
-			`The files are gone here, but ${branch} on GitHub still has them.`,
-		);
-		if (files.length) walk.list(files);
-		if (
-			!(await walk.confirm(
-				`Should I commit the removal and push it to ${branch}?`,
-			))
-		)
-			walk.stop("Nothing was pushed.");
+		for (const { path } of plan.files) approval.files.add(path);
+		approval.files.add(manifestPath);
 	}
-	await publish(walk, project, "Remove Software Factory");
-	if (await isOnGitHub(project, workflowPath))
-		walk.warn(
-			`${workflowPath} is still on ${branch}, so the factory can go on starting. Delete it there to stop that.`,
-		);
-	else walk.done("The factory is out of your project and starts no more work");
-
-	walk.heading("Step 3 of 3: What is left on GitHub");
-	showWhatStays(walk, project);
+	await publish(walk, project, "Remove Software Factory", approval);
+	await finishRemoval(walk, project);
 }

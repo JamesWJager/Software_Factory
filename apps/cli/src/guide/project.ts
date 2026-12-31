@@ -352,7 +352,7 @@ export async function changedFiles({ git }: Project, paths: string[] = []) {
 		.map((entry) => entry.slice(3));
 }
 
-export async function distance({ git, branch }: Project) {
+async function distance({ git, branch }: Project) {
 	const counts = await git.read(
 		"rev-list",
 		"--left-right",

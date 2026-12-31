@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+	type Answer,
 	claude,
 	engineering,
 	everything,
@@ -128,6 +129,96 @@ it("pushes nothing the person did while the guide waited", async () => {
 	expect(world.git("log", "--format=%s", "origin/main")).toBe("Start");
 });
 
+/** Walks until GitHub refuses the push, and the guide asks how to go on. */
+const untilRefused: Answer[] = [
+	suggested,
+	github,
+	...engineering,
+	...review,
+	...claude,
+	files,
+];
+const elsewhere = () => {
+	const branches = world.git("ls-remote", "--heads", "origin").split("\n");
+	return branches.filter((line) => line && !line.endsWith("refs/heads/main"));
+};
+
+it("takes no work along that began while it asked how to go on", async () => {
+	world.protectMain();
+	const { text } = await world.walk(...untilRefused, [
+		/number/,
+		() => {
+			world.write("plan.txt", "mine");
+			world.commit("My work", "plan.txt");
+			world.git("switch", "-qc", "topic");
+			return "2";
+		},
+	]);
+	expect(text).toContain("Your project is on topic");
+	expect(elsewhere()).toEqual([]);
+	expect(world.git("log", "-1", "--format=%s", "main")).toBe("My work");
+	world.git("switch", "-q", "main");
+	const again = await world.walk();
+	expect(again.text).toContain("commits of yours that are not on GitHub yet");
+	expect(elsewhere()).toEqual([]);
+});
+
+it("says so when somebody worked on in the branch of its pull request", async () => {
+	world.protectMain();
+	await world.walk(
+		...untilRefused,
+		[/number/, "2"],
+		[/open it in your browser/, ""],
+	);
+	const branch = world.git("branch", "--show-current");
+	world.squash(branch);
+	world.write("feature.txt", "mine");
+	world.commit("Feature", "feature.txt");
+	const { text } = await world.walk();
+	expect(text).toContain(`${branch} has commits that I did not make`);
+	expect(world.git("show", `${branch}:feature.txt`)).toBe("mine");
+});
+
+it("asks about an edit to the guidance it once wrote", async () => {
+	world.git("rm", "-qr", ".");
+	world.write("README.md", "# New");
+	world.commit("New", ".");
+	world.git("push", "-q", "origin", "main");
+	await world.walk(...everything);
+	world.write("AGENTS.md", "mine");
+	world.commit("Private", "AGENTS.md");
+	world.write("AGENTS.md", "mine too");
+	const { text } = await world.walk([/number/, "1"], suggested, ...keepSaved, [
+		/together with what I do/,
+		"no",
+	]);
+	expect(text).toContain('The commit "Private"');
+	expect(text).toMatch(/not on GitHub yet:\nAGENTS\.md/);
+	expect(world.git("show", "origin/main:AGENTS.md")).not.toContain("mine");
+});
+
+it("goes on when the person made the commit themselves", async () => {
+	world.refuseCommits(true);
+	const { ending } = await world.walk(
+		...untilRefused,
+		[
+			/try again/,
+			() => {
+				world.refuseCommits(false);
+				world.commit("chore: set up the factory", ".");
+				return "";
+			},
+		],
+		[/together with what I do/, "yes"],
+		rule,
+		test,
+	);
+	expect(ending).toBe("finished");
+	expect(world.git("log", "-1", "--format=%s", "origin/main")).toBe(
+		"chore: set up the factory",
+	);
+});
+
 it("asks before it pushes a change to the configuration", async () => {
 	await world.walk(...everything);
 	const file = ".factory/config.yml";
@@ -136,10 +227,10 @@ it("asks before it pushes a change to the configuration", async () => {
 		[/number/, "1"],
 		[/after you edited it/, ""],
 		...keepSaved,
-		[/commit this and push it/, "no"],
+		[/together with what I do/, "no"],
 	);
 	expect(ending).toBe("stopped");
-	expect(text).toContain("not all of this is on GitHub yet");
+	expect(text).toContain("not on GitHub yet");
 	expect(world.git("show", `origin/main:${file}`)).toContain("PerTicket: 5\n");
 });
 

@@ -24,7 +24,7 @@ import {
 	type Project,
 	pages,
 } from "./project.js";
-import { publish, unpublished } from "./publish.js";
+import { Approval, approveTheRest, publish } from "./publish.js";
 import {
 	hasSecret,
 	prepareGitHub,
@@ -198,43 +198,30 @@ async function writeFiles(
 			: undefined;
 	});
 	await checkFolder(walk, project);
+	const approval = new Approval();
+	await approveTheRest(walk, project, approval);
 	const isWritten =
 		plan.mode === "installed" &&
 		plan.files.every(({ action }) => action === "unchanged");
-	const left = await unpublished(project);
 	if (!isWritten) {
 		walk.say("These files go into your project:");
 		walk.show(
 			[
 				...plan.files.map(
-					({ path, action }) =>
-						`${actionNames[action].padEnd(9)}${path}${action === "unchanged" && left.files.includes(path) ? ", with your latest change" : ""}`,
+					({ path, action }) => `${actionNames[action].padEnd(9)}${path}`,
 				),
 				`${"".padEnd(9)}${manifestPath}, which records them for a removal`,
 			].join("\n"),
 		);
 		walk.say(
-			`I write them, commit only them, and push the commit to ${project.branch}. No key is in them.`,
+			`I write them, commit only the factory's files, and push the commit to ${project.branch}. No key is in them.`,
 		);
 		if (!(await walk.approve("Should I do that?", () => renderPlan(plan))))
 			walk.stop("Nothing was written to your project.");
 		applyInstallation(input(), plan.digest);
-	} else if (left.files.length || left.ahead) {
-		walk.say(
-			"The factory's files are here, but not all of this is on GitHub yet:",
-		);
-		walk.list([
-			...left.files,
-			...(left.ahead ? ["A commit with the factory's files"] : []),
-		]);
-		if (
-			!(await walk.confirm(
-				`Should I commit this and push it to ${project.branch}?`,
-			))
-		)
-			walk.stop("Nothing was pushed.");
+		for (const path of paths) approval.files.add(path);
 	}
-	await publish(walk, project, "Set up Software Factory");
+	await publish(walk, project, "Set up Software Factory", approval);
 	for (const path of paths)
 		if (!(await isOnGitHub(project, path)))
 			throw Error(

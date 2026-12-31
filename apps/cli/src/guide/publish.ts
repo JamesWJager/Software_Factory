@@ -6,7 +6,6 @@ import {
 	changedFiles,
 	checkFolder,
 	currentBranch,
-	distance,
 	factoryFiles,
 	fetchBranch,
 	isOnGitHub,
@@ -17,7 +16,7 @@ import {
 import type { Walk } from "./walk.js";
 
 /** Branches of the guide itself, for projects that take only pull requests. */
-const ownBranch = /^software-factory-files-[a-f0-9]{7,40}$/;
+const ownBranch = /^software-factory-files-([a-f0-9]{12})$/;
 
 /** What became of the pull request for a branch, by GitHub's own account. */
 async function pullRequestState({ client }: Project, branch: string) {
@@ -54,6 +53,12 @@ async function waitForMerge(walk: Walk, project: Project, proposed: string) {
 		}
 	}
 	await fetchBranch(project);
+	// The name says which commit the guide made.
+	const latest = await git.read("rev-parse", proposed);
+	if (!latest.startsWith(ownBranch.exec(proposed)?.[1] ?? latest))
+		walk.warn(
+			`The branch ${proposed} has commits that I did not make. They stay on that branch, so look there if you miss something.`,
+		);
 	const switched = await git.run("switch", "--quiet", branch);
 	if (switched.code !== 0)
 		throw Error(`Git could not go back to ${branch}: ${reasonOf(switched)}`);
@@ -76,24 +81,33 @@ export async function finishPullRequest(walk: Walk, project: Project) {
 	return isMerged && wasRemoval && !(await isOnGitHub(project));
 }
 
-/** Moves the commit to a branch of its own, and asks for a merge on GitHub. */
-async function proposePullRequest(walk: Walk, project: Project) {
+/** Brings a commit to a branch of its own, and asks for a merge on GitHub. */
+async function proposePullRequest(
+	walk: Walk,
+	project: Project,
+	commit: string,
+) {
 	const { git, branch } = project;
-	const commit = await git.read("rev-parse", "--short", "HEAD");
-	const proposed = `software-factory-files-${commit}`;
+	const proposed = `software-factory-files-${commit.slice(0, 12)}`;
 	// First to GitHub, so that nothing here has moved if that fails.
 	const pushed = await git.run(
 		"push",
 		"--quiet",
 		"origin",
-		`HEAD:refs/heads/${proposed}`,
+		`${commit}:refs/heads/${proposed}`,
 	);
 	if (pushed.code !== 0) {
 		walk.warn(`GitHub refused that too. It said: ${reasonOf(pushed)}`);
 		return false;
 	}
 	await git.read("switch", "--quiet", "-C", proposed);
-	await git.read("branch", "--force", branch, `origin/${branch}`);
+	// Only if it still is that commit, so that no other work is lost.
+	await git.read(
+		"update-ref",
+		`refs/heads/${branch}`,
+		`refs/remotes/origin/${branch}`,
+		commit,
+	);
 	walk.say(
 		`The files are on the branch ${proposed}. On the page, press "Create pull request", and then merge it.`,
 	);
@@ -107,62 +121,123 @@ async function proposePullRequest(walk: Walk, project: Project) {
 	return true;
 }
 
-/** What the factory's files here have that GitHub does not. */
-export async function unpublished(project: Project) {
-	const files = await changedFiles(project, await factoryFiles(project));
-	const { ahead } = await distance(project);
-	return { files, ahead };
+/** What a person said yes to: files, and commits that hold only such files. */
+export class Approval {
+	readonly files = new Set<string>();
+	readonly commits = new Set<string>();
 }
 
-/** Commits these files and nothing else, also when some of them are gone. */
-async function commit(
-	walk: Walk,
-	project: Project,
-	message: string,
-	files: string[],
-) {
-	const { git, root } = project;
-	await walk.untilFixed(async () => {
-		// Git no longer knows a deleted file that an earlier attempt staged.
-		const present = files.filter((file) => existsSync(join(root, file)));
-		for (const args of [
-			...(present.length ? [["add", "--", ...present]] : []),
-			["commit", "--quiet", "--message", message, "--", ...files],
-		]) {
-			const output = await git.run(...args);
-			if (output.code !== 0)
-				return { text: `Git could not commit. It said: ${reasonOf(output)}` };
-		}
-		return undefined;
-	});
+/** What the factory's files here have that GitHub does not. */
+async function unpublished(project: Project) {
+	const { git, branch } = project;
+	const commits = await git.read(
+		"log",
+		"--format=%H %s",
+		`origin/${branch}..HEAD`,
+	);
+	return {
+		files: await changedFiles(project, await factoryFiles(project)),
+		commits: commits
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => ({ id: line.slice(0, 40), title: line.slice(41) })),
+	};
 }
 
 /**
- * Commits the factory's own files, which the person said yes to, and brings them
- * to the default branch. It never forces a push. The person may have worked on in
- * this folder while the guide waited, so it looks again before each push.
+ * Asks about everything that would go to GitHub without having been part of a
+ * preview: what an earlier walk left, and what the person changed themselves.
  */
-export async function publish(walk: Walk, project: Project, message: string) {
+export async function approveTheRest(
+	walk: Walk,
+	project: Project,
+	approval: Approval,
+) {
+	const left = await unpublished(project);
+	const files = left.files.filter((file) => !approval.files.has(file));
+	const commits = left.commits.filter(({ id }) => !approval.commits.has(id));
+	if (!files.length && !commits.length) return;
+	walk.say("These changes to the factory's files are not on GitHub yet:");
+	walk.list([...files, ...commits.map(({ title }) => `The commit "${title}"`)]);
+	if (
+		!(await walk.confirm(
+			`Should they go to ${project.branch} together with what I do?`,
+		))
+	)
+		walk.stop("Nothing was pushed.");
+	for (const file of files) approval.files.add(file);
+	for (const { id } of commits) approval.commits.add(id);
+}
+
+/** Commits these files and nothing else, also when some of them are gone. */
+async function commit(project: Project, message: string, files: string[]) {
+	const { git, root } = project;
+	const isHere = (file: string) => existsSync(join(root, file));
+	const present = files.filter(isHere);
+	const gone = files.filter((file) => !isHere(file));
+	const run = async (...args: string[]) => {
+		const output = await git.run(...args);
+		return output.code === 0 ? undefined : reasonOf(output);
+	};
+	const refused =
+		(present.length && (await run("add", "--", ...present))) ||
+		(gone.length &&
+			(await run(
+				...["rm", "--quiet", "--cached", "--ignore-unmatch", "--"],
+				...gone,
+			)));
+	if (refused) return refused;
+	// One that was only staged before it was deleted leaves nothing to commit.
+	const changed = await changedFiles(project, files);
+	return changed.length
+		? run("commit", "--quiet", "--message", message, "--", ...changed)
+		: undefined;
+}
+
+/**
+ * Commits the factory's own files and brings them to the default branch. It
+ * never forces a push. The person may work on in this folder while the guide
+ * waits for an answer, so each attempt looks at everything again, asks about
+ * what is new, and names the exact commit it pushes.
+ */
+export async function publish(
+	walk: Walk,
+	project: Project,
+	message: string,
+	approval: Approval,
+) {
 	const { git, branch } = project;
+	let usePullRequest = false;
 	for (;;) {
 		await checkFolder(walk, project);
-		const { files, ahead } = await unpublished(project);
-		if (files.length) await commit(walk, project, message, files);
-		else if (!ahead) return;
-		// A hook could have added to the commit.
-		await checkFolder(walk, project);
+		await approveTheRest(walk, project, approval);
+		const { files, commits } = await unpublished(project);
+		if (files.length) {
+			const refused = await commit(project, message, files);
+			if (refused) {
+				walk.warn(`Git could not commit. It said: ${refused}`);
+				await walk.pause("Press Enter when that is fixed, and I'll try again.");
+				continue;
+			}
+			// What a hook added to it is looked at like any other commit.
+			const [made] = (await unpublished(project)).commits;
+			if (made) approval.commits.add(made.id);
+			continue;
+		}
+		const [latest] = commits;
+		if (!latest) return;
+		if (usePullRequest) {
+			if (await proposePullRequest(walk, project, latest.id)) return;
+			usePullRequest = false;
+		}
 		const pushed = await git.run(
 			"push",
 			"--quiet",
 			"origin",
-			`HEAD:refs/heads/${branch}`,
+			`${latest.id}:refs/heads/${branch}`,
 		);
 		if (pushed.code === 0) {
 			await fetchBranch(project);
-			if ((await distance(project)).ahead)
-				throw Error(
-					`Git pushed the files, but they are not on ${branch} at GitHub. Look at where your remote "origin" pushes to.`,
-				);
 			walk.done(`Committed, and pushed to ${branch}`);
 			return;
 		}
@@ -178,10 +253,10 @@ export async function publish(walk: Walk, project: Project, message: string) {
 				"gh auth refresh --hostname github.com --scopes workflow\ngh auth setup-git --hostname github.com",
 			);
 		}
-		const answer = await walk.choose("What should I do?", [
-			"Try again",
-			`Use a pull request instead. Choose this when a rule protects ${branch}`,
-		]);
-		if (answer === 1 && (await proposePullRequest(walk, project))) return;
+		usePullRequest =
+			(await walk.choose("What should I do?", [
+				"Try again",
+				`Use a pull request instead. Choose this when a rule protects ${branch}`,
+			])) === 1;
 	}
 }

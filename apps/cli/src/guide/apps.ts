@@ -227,7 +227,7 @@ export async function connectApp(
 	if (known && hasKey) {
 		walk.done(`App ${known} is chosen, and GitHub has a key for it`);
 		walk.say(
-			"GitHub shows nobody a saved key, so I can't look at it. The test at the end tries it.",
+			"GitHub shows nobody a saved key, so I can't look at it. If you stopped while you replaced it, please replace it again. The test at the end tries it.",
 		);
 		const answer = await walk.ask(
 			"Press Enter to keep both, or type replace for another App or key:",
@@ -278,6 +278,8 @@ export async function connectApp(
 		appId,
 		page: apps,
 	});
+	// Somebody who has to edit a file may take a while, so that comes first.
+	if (choices.isOwn()) await choices.set(answers);
 	await saveSecret(walk, project, {
 		environment: trustedEnvironment,
 		name: secretName(),
