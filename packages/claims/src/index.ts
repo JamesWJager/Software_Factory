@@ -12,6 +12,7 @@ import {
 	admitRun,
 	aiCostSince,
 	type DenialReason,
+	explainLimit,
 	type Ledger,
 	noteLateReport,
 	type RunLimits,
@@ -148,6 +149,11 @@ const usedUp: DenialReason[] = [
 	"ticket-requests",
 	"ticket-cost",
 ];
+/** Denials that only another month or another limit can lift. */
+const usedUpForNow: DenialReason[] = [
+	"monthly-ai-cost",
+	"monthly-infrastructure-cost",
+];
 
 /** What has to be running for a kind of work to start. */
 const operationOf: Partial<Record<ScheduledWork["task"], PausableOperation>> = {
@@ -265,19 +271,50 @@ function correctiveTicket(ticket: number, evidence: Verification) {
 	};
 }
 
+type Denial = Extract<Admission, { admitted: false }>;
+type Request = Parameters<typeof explainLimit>[2];
+
 /** Says what a ticket used up, if waiting cannot change that. */
 function whatIsUsedUp(
-	denial: Extract<Admission, { admitted: false }>,
+	config: ProjectConfig,
+	denial: Denial,
+	request: Request,
 ): string | undefined {
 	const spent = denial.reasons.filter((reason) => usedUp.includes(reason));
-	return spent.length && !denial.waitForActiveRuns
-		? `This ticket has used up: ${spent.join(", ")}`
-		: undefined;
+	if (!spent.length || denial.waitForActiveRuns) return undefined;
+	const raises = spent.some((reason) => reason !== "attempts");
+	return [
+		...spent.map((reason) =>
+			explainLimit(config, denial.ledger, request, reason),
+		),
+		raises
+			? "To go on, raise the limit in `.factory/config.yml` and add `ready-for-agent` again."
+			: "To start the count again, add `ready-for-agent` again.",
+	].join(" ");
+}
+
+/** Says why work waits, if no other run can end the wait. */
+function whatIsUsedUpForNow(
+	config: ProjectConfig,
+	denial: Denial,
+	request: Request,
+) {
+	const spent = denial.reasons.filter((reason) =>
+		usedUpForNow.includes(reason),
+	);
+	if (!spent.length || denial.waitForActiveRuns) return undefined;
+	const reasons = spent.map((reason) =>
+		explainLimit(config, denial.ledger, request, reason),
+	);
+	return {
+		id: `limit-${shortHash(JSON.stringify([request.at.slice(0, 7), spent, config.budgets]))}`,
+		text: `${reasons.join(" ")} Work goes on next month, or once you raise the limit in \`.factory/config.yml\`.`,
+	};
 }
 
 const notices = {
 	"attempts-exhausted":
-		"The factory used all its attempts on this ticket. A human has to take over.",
+		"The factory used all its attempts on this ticket. A human has to take over. To start the count again, add `ready-for-agent`.",
 	"merged-before-ready":
 		"The pull request was merged before every gate passed. The factory now verifies the result.",
 	"review-needed":
@@ -727,7 +764,9 @@ export function ticketOrchestrator(options: {
 		const authorization = await tracker.authorization(ticket);
 		const blockers = await tracker.openBlockers(ticket);
 
+		let waits: ReturnType<typeof whatIsUsedUpForNow>;
 		const result = await update<Claim>(ticket, (state) => {
+			waits = undefined;
 			const current = known(state, ticket);
 			const message = `Claim #${ticket}`;
 			const refuse = (reason: Refusal, event?: TicketEvent) => ({
@@ -776,19 +815,21 @@ export function ticketOrchestrator(options: {
 					type: "blocked",
 					by: blockers,
 				});
+			const at = now().toISOString();
 			const admission = admitRun(config, state.ledger, {
 				runId,
 				ticket,
 				role: "implementer",
 				agent: input.agent,
-				at: now().toISOString(),
+				at,
 				...until(holdSeconds),
 				...(input.atMost && { atMost: input.atMost }),
 			});
 			if (!admission.admitted) {
 				const { reasons } = admission;
-				const spent = whatIsUsedUp(admission);
+				const spent = whatIsUsedUp(config, admission, { ticket, at });
 				if (spent) return escalate(spent);
+				waits = whatIsUsedUpForNow(config, admission, { ticket, at });
 				const { scheduled, ...waiting } = current;
 				return {
 					message,
@@ -805,6 +846,7 @@ export function ticketOrchestrator(options: {
 			};
 		});
 		await carryOut(ticket);
+		if (waits) await tracker.commentOnce(ticket, waits.id, waits.text);
 		return result;
 	}
 
@@ -1050,7 +1092,9 @@ export function ticketOrchestrator(options: {
 	}): Promise<ReviewClaim> {
 		const { ticket, head, runs, atMost = {}, holdSeconds } = input;
 		const content = await tracker.read(ticket);
+		let waits: ReturnType<typeof whatIsUsedUpForNow>;
 		const result = await update<ReviewClaim>(ticket, (state) => {
+			waits = undefined;
 			const current = known(state, ticket);
 			const message = `Review #${ticket}`;
 			if (pauseOf(state.operations, "review")) return held(current, message);
@@ -1105,7 +1149,7 @@ export function ticketOrchestrator(options: {
 				// The others get their turn when these have ended.
 				if (!admission.admitted && admitted.length) break;
 				if (!admission.admitted) {
-					const spent = whatIsUsedUp(admission);
+					const spent = whatIsUsedUp(config, admission, request);
 					if (spent)
 						return refuse(
 							"escalated",
@@ -1115,6 +1159,7 @@ export function ticketOrchestrator(options: {
 								reason: spent,
 							}).document,
 						);
+					waits = whatIsUsedUpForNow(config, admission, request);
 					const { scheduled: _, ...waiting } = current;
 					return {
 						message,
@@ -1166,6 +1211,7 @@ export function ticketOrchestrator(options: {
 			};
 		});
 		await carryOut(ticket);
+		if (waits) await tracker.commentOnce(ticket, waits.id, waits.text);
 		return result;
 	}
 

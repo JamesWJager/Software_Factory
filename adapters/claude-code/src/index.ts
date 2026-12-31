@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { nothingUsed } from "../../../packages/budget/src/index.js";
 import {
 	answerSchemas,
 	type ExecutionProvider,
@@ -138,7 +139,8 @@ export function claudeCode({
 		secrets: [credential],
 		async run(request, { directory, environment, signal }) {
 			const { [credential]: key, ...others } = environment;
-			if (!key) throw Error(`${credential} is not set`);
+			if (!key)
+				return { status: "failed", kind: "no-credential", usage: nothingUsed };
 			const isSubscription = key.startsWith("sk-ant-oat");
 			// Inside the project they would become part of the change.
 			if (!others.HOME) throw Error("HOME is not set");
@@ -202,7 +204,11 @@ export function claudeCode({
 					status: "failed",
 					kind: kindOf(error),
 					detail: error,
-					usage: "unknown",
+					// A service that refused the first request did no work.
+					usage:
+						kindOf(error) === "misconfigured" && use.used().tokens === 0
+							? nothingUsed
+							: "unknown",
 				};
 			if (!result && !use.exceeded())
 				return {

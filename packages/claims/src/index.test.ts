@@ -198,6 +198,50 @@ it("hands over once the attempts are used up, and outages use none", async () =>
 	expect(world.labels()).toEqual(["ready-for-human"]);
 });
 
+it("says what a ticket really used when it reaches its limit", async () => {
+	const world = setup("{autonomyLevel: 3, budgets: {maxCostPerTicket: 5}}");
+	const factory = await ready(world);
+	await claim(factory);
+	await factory.finish({
+		ticket: 7,
+		runId: "run-1",
+		usage: "unknown",
+		result: { type: "released" },
+	});
+	expect(await claim(factory, "run-2")).toMatchObject({ reason: "escalated" });
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	const comment = world.github.comments.get(7)?.at(-1)?.body;
+	expect(comment).toContain("reached its limit of $5.00 (`maxCostPerTicket`)");
+	expect(comment).toContain(
+		"Its runs reported $0.00. Another $5.00 is set aside",
+	);
+	expect(comment).toContain(
+		"raise the limit in `.factory/config.yml` and add `ready-for-agent` again",
+	);
+});
+
+it("says once that a ticket waits for the next month", async () => {
+	const world = setup("{autonomyLevel: 3, budgets: {maxMonthlyAiCost: 5}}");
+	const factory = await ready(world, 8);
+	await factory.claim({ ticket: 8, runId: "run-1", agent: "typescript" });
+	await factory.finish({
+		ticket: 8,
+		runId: "run-1",
+		usage: { ...usage, aiCost: 5 },
+		result: { type: "failed" },
+	});
+	await ready(world);
+	for (const runId of ["run-2", "run-3"])
+		expect(await claim(factory, runId)).toMatchObject({ reason: "budget" });
+	expect(world.labels()).toEqual(["ready-for-agent"]);
+	const comments = world.github.comments.get(7) ?? [];
+	expect(comments).toHaveLength(1);
+	expect(comments[0]?.body).toContain(
+		"The project reached its limit of $5.00 for this month (`maxMonthlyAiCost`)",
+	);
+	expect(comments[0]?.body).toContain("Work goes on next month");
+});
+
 it("counts an implementation that review rejects as an attempt, once", async () => {
 	const world = setup("{autonomyLevel: 3, budgets: {maxAttempts: 2}}");
 	const factory = await ready(world);

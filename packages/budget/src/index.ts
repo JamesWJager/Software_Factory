@@ -15,6 +15,13 @@ export const usageSchema = z.strictObject({
 	generatedTickets: count,
 });
 export type Usage = z.infer<typeof usageSchema>;
+export const nothingUsed: Usage = {
+	tokens: 0,
+	requests: 0,
+	aiCost: 0,
+	infrastructureCost: 0,
+	generatedTickets: 0,
+};
 
 /** Caps for one run. An absent cap means the project configured none. */
 export const limitsSchema = usageSchema
@@ -269,6 +276,49 @@ export function admitRun(
 		limits,
 		ledger: { runs: [...ledger.runs, { ...request, limits }] },
 	};
+}
+
+const amounts: Partial<Record<Meter, (value: number) => string>> = {
+	tokens: (value) => `${value.toLocaleString("en-US")} tokens`,
+	requests: (value) => `${value.toLocaleString("en-US")} requests`,
+};
+const dollars = (value: number) => `$${value.toFixed(2)}`;
+
+/**
+ * Says to a person which limit stands in the way. What runs reported is kept
+ * apart from what is only set aside, because nobody knows what they used.
+ */
+export function explainLimit(
+	{ budgets }: ProjectConfig,
+	{ runs }: Ledger,
+	{ ticket, at }: Pick<RunRequest, "ticket" | "at">,
+	reason: DenialReason,
+): string {
+	if (reason === "attempts")
+		return `All ${budgets.maxAttempts} attempts at this ticket came to nothing (\`maxAttempts\`).`;
+	const found = caps.find(([, , , name]) => name === reason);
+	if (!found) return `The project allows no more at the moment: ${reason}.`;
+	const [budget, meter, scope] = found;
+	const amount = amounts[meter] ?? dollars;
+	const counted = runs.filter((run) =>
+		scope === "ticket" ? run.ticket === ticket : month(run.at) === month(at),
+	);
+	const silent = counted.filter(
+		(run) => run.settled?.usage === "unknown" && used(run, meter) > 0,
+	);
+	const sum = (some: LedgerRun[]) => total(some.map((run) => used(run, meter)));
+	const limit = `limit of ${amount(budgets[budget] ?? 0)}`;
+	return [
+		scope === "ticket"
+			? `This ticket reached its ${limit} (\`${budget}\`).`
+			: `The project reached its ${limit} for this month (\`${budget}\`).`,
+		`Its runs reported ${amount(total([sum(counted), -sum(silent)]))}.`,
+		...(silent.length
+			? [
+					`Another ${amount(sum(silent))} is set aside, because ${silent.length} ${silent.length === 1 ? "run" : "runs"} ended without saying what ${silent.length === 1 ? "it" : "they"} used. The real use can be lower.`,
+				]
+			: []),
+	].join(" ");
 }
 
 const replaceRun = (ledger: Ledger, next: LedgerRun): Ledger => ({
