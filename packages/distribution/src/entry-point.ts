@@ -10,6 +10,8 @@ export const trustedEnvironment = "factory-trusted";
 export const agentEnvironment = "factory-agents";
 /** The message by which the factory starts its own work. */
 export const workEvent = "factory-work";
+/** Starts the name of each job, which tells the factory's own checks apart. */
+export const factoryJob = "Software Factory / ";
 export const workflowPath = ".github/workflows/software-factory.yml";
 
 /** Every credential the factory uses, and the one environment it belongs in. */
@@ -43,6 +45,8 @@ export type EntryPoint = {
 	revision: string;
 	/** Names of the secrets. Without all of them, the factory cannot work yet. */
 	secrets?: EntryPointSecrets | undefined;
+	/** Workflows of the project whose end the factory waits for. */
+	waitsFor?: string[] | undefined;
 };
 export type EntryPointSecrets = {
 	engineering: string;
@@ -69,7 +73,7 @@ const minutes = z.number().int().min(1).max(360);
 export type Adjustments = { timeouts: Record<string, number> };
 
 function workflow(
-	{ compatibility, revision, secrets }: EntryPoint,
+	{ compatibility, revision, secrets, waitsFor }: EntryPoint,
 	{ timeouts }: Adjustments,
 ) {
 	const runtime = {
@@ -88,6 +92,7 @@ function workflow(
 	const secret = (name: string) => expression(`secrets.${name}`);
 	const job = (name: string, timeout: number, definition: object) => ({
 		[name]: {
+			name: `${factoryJob}${name}`,
 			// Fixed, since an agent's sandbox depends on how the system is set up.
 			"runs-on": "ubuntu-24.04",
 			"timeout-minutes": timeouts[name] ?? timeout,
@@ -123,6 +128,9 @@ function workflow(
 			issues: { types: ["opened", "edited", "labeled", "reopened", "closed"] },
 			issue_comment: { types: ["created"] },
 			pull_request_target: { types: ["synchronize", "closed"] },
+			...(waitsFor?.length && {
+				workflow_run: { workflows: waitsFor, types: ["completed"] },
+			}),
 			repository_dispatch: { types: [workEvent] },
 			schedule: [{ cron: "17 * * * *" }],
 			workflow_dispatch: {},
@@ -131,7 +139,7 @@ function workflow(
 		jobs: {
 			...job("decide", 20, {
 				// The factory's own changes to tickets need no answer.
-				if: "github.event_name == 'repository_dispatch' || github.event.sender.type != 'Bot'",
+				if: "contains(fromJSON('[\"repository_dispatch\", \"workflow_run\"]'), github.event_name) || github.event.sender.type != 'Bot'",
 				environment: trustedEnvironment,
 				permissions: contents,
 				outputs: Object.fromEntries(
@@ -195,6 +203,7 @@ export const entryPointOf = (
 	compatibility: readCompatibility(factoryRoot),
 	revision,
 	secrets: entryPointSecrets(config),
+	waitsFor: config.checks?.workflows,
 });
 
 /** Every time limit setup writes, by the name of its job. */

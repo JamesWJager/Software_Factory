@@ -35,6 +35,7 @@ import {
 } from "./documents.js";
 import type {
 	Authorization,
+	Gate,
 	PullRequests,
 	Schedule,
 	StateStore,
@@ -218,6 +219,8 @@ export function ticketOrchestrator(options: {
 	tracker: TicketTracker;
 	pulls: PullRequests;
 	schedule: Schedule;
+	/** Nothing when the project lets nobody but people review. */
+	gate?: Gate | undefined;
 	now?: () => Date;
 	wait?: (milliseconds: number) => Promise<void>;
 }) {
@@ -226,6 +229,7 @@ export function ticketOrchestrator(options: {
 		store,
 		tracker,
 		pulls,
+		gate,
 		now = () => new Date(),
 		wait = (milliseconds) =>
 			new Promise((resolve) => setTimeout(resolve, milliseconds)),
@@ -314,8 +318,17 @@ export function ticketOrchestrator(options: {
 				return tracker.commentOnce(
 					ticket,
 					`approval-${id}`,
-					`Commit ${operation.head} needs the approval of a human.`,
+					`Commit ${operation.head} needs the approval of a human. Somebody with write access can approve the pull request in a review on GitHub. A comment on the pull request afterwards lets the factory notice it at once.`,
 				);
+			case "set-gate":
+				if (record.head !== operation.head) return;
+				return gate?.show({
+					head: operation.head,
+					state: record.state,
+					approvedBy: record.approvedBy,
+					evidence: `gate-${id}`,
+					decidedAt: now().toISOString(),
+				});
 			case "notify-owner":
 				return tracker.commentOnce(
 					ticket,
@@ -1030,6 +1043,21 @@ export function ticketOrchestrator(options: {
 			// A run that is still working reports its own commits.
 			if (state !== "in-progress" && current.head && head !== current.head)
 				return { id, type: "head-changed", previous: current.head, head };
+			const awaitsMerge =
+				state === "needs-approval" || state === "ready-to-merge";
+			if (gate && awaitsMerge) {
+				const { checksHold, approvedBy, isDisputed } = await gate.read(
+					pullRequest,
+					head,
+				);
+				const isWithdrawn =
+					state === "ready-to-merge" &&
+					(isDisputed || (current.approvedBy && !approvedBy));
+				if (!checksHold || isWithdrawn)
+					return { id, type: "review-outdated", head };
+				if (state === "needs-approval" && approvedBy && !isDisputed)
+					return { id, type: "approved", head, approvedBy };
+			}
 		}
 		const content = await tracker.read(ticket);
 		if (!content.open)

@@ -1,6 +1,6 @@
 # From request to verified change
 
-This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions. The workflow uses it [from a ticket to a reviewed pull request](#from-a-ticket-to-a-pull-request). Approval and verification have no job yet.
+This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions. The workflow uses it [from a ticket to a reviewed pull request](#from-a-ticket-to-a-pull-request). Verification after a merge has no job yet.
 
 ## Planning and eligibility
 
@@ -122,6 +122,21 @@ Critical and major findings go back to the lead agent that wrote the change. It 
 - A corrected commit needs all its reviews again. So does a commit whose ticket got new approved words, before anybody corrects it.
 - Each change that a review returns uses up one of the ticket's `maxAttempts`. `maxDisagreementRounds` can end a dispute earlier. A round counts when a reviewer still finds something blocking in the file whose finding was disputed.
 - Handing the ticket back starts both counts again.
+
+### Before a merge
+
+The check `Factory / merge-eligibility` says on each commit whether a human can merge it. The factory never merges.
+
+| Result | What it means |
+| --- | --- |
+| Success | The project's checks passed, every required review is in, nothing blocking is open, and a human approved it where that is needed |
+| Action required | Only a human's approval is missing |
+| Failure | Something has to be corrected, or the commit was ready and no longer is |
+
+- **Checks of the project:** all that ran have to pass, also the ones that no rule requires. They come before the reviews. A failure goes back to the lead agent and uses up an attempt. Nobody can dispute it.
+- **Approval by a human:** needed for [protected changes](security.md#profiles), for expertise that nobody else on the team has, when no checks ran, and when somebody asked for changes. The check `Factory / review` lists the reasons.
+- **How to approve:** approve the pull request in a review on GitHub, as a person with write access. That covers exactly the commit you looked at. The factory notices within an hour, or at once when somebody comments on the pull request.
+- **Taking it back:** if a check runs again and fails, or somebody withdraws the approval or asks for changes, the result changes to failure and the ticket goes back. The factory notices this in the same way, so look at the project's own checks too before you merge.
 
 ### Pull requests and checks
 

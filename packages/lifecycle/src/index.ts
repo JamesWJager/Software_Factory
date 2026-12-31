@@ -91,7 +91,7 @@ export const ticketEventSchema = z.union([
 	}),
 	/** The run stands by the commit that was reviewed, and gives its reasons. */
 	eventSchema("disputed", { runId: text }),
-	/** The reviews judged a commit by words that have changed since. */
+	/** What a decision on a commit rests on has changed since. */
 	eventSchema("review-outdated", { head: commit }),
 	eventSchema("head-changed", { previous: commit, head: commit }),
 	/** The combined result of checks and reviews for one commit. */
@@ -131,6 +131,8 @@ export const plannedOperationSchema = z.union([
 	z.strictObject({ type: z.literal("ask-reporter"), question: text }),
 	z.strictObject({ type: z.literal("request-authorization") }),
 	z.strictObject({ type: z.literal("request-approval"), head: commit }),
+	/** Says on the commit whether a human can merge it. */
+	z.strictObject({ type: z.literal("set-gate"), head: commit }),
 	z.strictObject({
 		type: z.literal("notify-owner"),
 		reason: z.enum([
@@ -180,7 +182,7 @@ const from: Record<TicketEvent["type"], TicketState[]> = {
 	failed: ["in-progress"],
 	published: ["in-progress"],
 	disputed: ["in-progress"],
-	"review-outdated": ["needs-rework"],
+	"review-outdated": ["needs-rework", "needs-approval", "ready-to-merge"],
 	"head-changed": except("verifying", "completed"),
 	reviewed: ["in-review", "needs-approval", "ready-to-merge"],
 	approved: ["needs-approval"],
@@ -218,6 +220,13 @@ export function nextWork(
 /** States in which a new commit has to be reviewed. */
 const underReview: TicketState[] = [
 	"in-review",
+	"needs-rework",
+	"needs-approval",
+	"ready-to-merge",
+];
+
+/** States in which a commit was judged, whatever came out. */
+const gated: TicketState[] = [
 	"needs-rework",
 	"needs-approval",
 	"ready-to-merge",
@@ -311,6 +320,16 @@ export function transition(
 				}),
 			),
 		);
+	/** The commit says so as soon as it can be merged, or no longer can. */
+	const gate = ({ state, head }: TicketRecord): PlannedOperation[] => {
+		const canReview = authorize(config, "reviewer", "recommend-approval");
+		const wasReady = record.state === "ready-to-merge" && record.head === head;
+		const isDecided =
+			gated.includes(state) || (wasReady && state !== "verifying");
+		return head !== undefined && canReview.allowed && isDecided
+			? [{ type: "set-gate", head }]
+			: [];
+	};
 	/** Moves the ticket and starts the work that its new state calls for. */
 	const moveTo = (
 		state: TicketState,
@@ -323,7 +342,12 @@ export function transition(
 		return {
 			kind: "applied",
 			record: next,
-			plan: [{ type: "set-state", state }, ...(work ? [work] : []), ...steps],
+			plan: [
+				{ type: "set-state", state },
+				...(work ? [work] : []),
+				...steps,
+				...gate(next),
+			],
 		};
 	};
 	const toHuman = (reason: "attempts-exhausted" | "verification-failed") =>

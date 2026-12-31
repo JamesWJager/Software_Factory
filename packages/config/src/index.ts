@@ -58,6 +58,18 @@ export const projectConfigSchema = z
 				maxMonthlyInfrastructureCost: z.number().positive().optional(),
 			})
 			.prefault({}),
+		/** The project's own checks on GitHub. Every check that runs has to pass. */
+		checks: z
+			.strictObject({
+				/** Names of checks that must have run. */
+				required: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
+				/** Names of the workflows whose end the factory waits for. */
+				workflows: z
+					.array(z.string().trim().min(1).max(200))
+					.max(50)
+					.optional(),
+			})
+			.optional(),
 		/** The largest change of each size. Anything beyond medium is split up. */
 		complexity: z
 			.strictObject({

@@ -12,6 +12,7 @@ import {
 	quote,
 	quoteChange,
 	quoteDisputes,
+	quoteFailures,
 	quoteFindings,
 } from "./ticket.js";
 
@@ -140,11 +141,12 @@ ${rulesForChanges(config)}
 - Answer "completed" with a title and a description for the pull request: what changed, why, and how it was verified. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
 	rework: (
 		config,
-	) => `Your task is to correct a change that you proposed for one ticket. Reviewers looked at it and found problems.
+	) => `Your task is to correct a change that you proposed for one ticket. The project's checks or its reviewers found problems.
 
 ${rulesForChanges(config)}
 - Your change is already applied. Correct it instead of starting again.
 - Settle every blocking finding: correct what it describes, wherever it occurs. The others are optional.
+- Make every check that failed pass. Find out why it failed, and run it yourself where you can. You cannot dispute a check.
 - If a blocking finding is wrong, leave that part and dispute the finding: give its number and what shows that it is wrong. The reviewers judge it again. A finding that is only inconvenient is not wrong.
 - Answer "completed" with a title and a description of the correction, and with your disputes. Answer "disputed" if every blocking finding is wrong and nothing has to change. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
 	review:
@@ -166,6 +168,8 @@ type ProposedChange = {
 	/** The words of the pull request. Anybody may have written them. */
 	title: string;
 	body: string;
+	/** Checks of the project that failed on it. */
+	failures?: { name: string; detail: string }[];
 	/** What reviewers found in it, in the order of their numbers. */
 	findings?: NumberedFinding[];
 	/** What its author said about each correction since. */
@@ -177,9 +181,16 @@ type ProposedChange = {
 function requestFor(task: RunTask, ticket: number, change?: ProposedChange) {
 	if (task === "implement") return `Implement ticket #${ticket}.`;
 	if (!change) throw Error(`A ${task} needs a change`);
-	const { against, corrections = [], findings = [], disputes = [] } = change;
+	const {
+		against,
+		corrections = [],
+		failures = [],
+		findings = [],
+		disputes = [],
+	} = change;
 	return [
 		quoteChange(change, corrections),
+		...(failures.length ? [quoteFailures(failures)] : []),
 		...(findings.length ? [quoteFindings(findings)] : []),
 		...(disputes.length ? [quoteDisputes(disputes)] : []),
 		[
@@ -187,7 +198,7 @@ function requestFor(task: RunTask, ticket: number, change?: ProposedChange) {
 				? `Review the change for ticket #${ticket}.`
 				: `Correct the change for ticket #${ticket}.`,
 			`"git diff ${commit.parse(against)} HEAD" shows it.`,
-			...(task === "rework" && !findings.length
+			...(task === "rework" && !findings.length && !failures.length
 				? [
 						"No findings are recorded, so compare it with the ticket and complete it.",
 					]

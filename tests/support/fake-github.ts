@@ -43,6 +43,14 @@ type CheckRun = {
 	output: object;
 	app: { id: number };
 };
+/** One result of the project's own checks. */
+type ProjectRun = {
+	name: string;
+	status?: string;
+	conclusion?: string | null;
+	output?: object;
+	app?: { id: number; slug: string };
+};
 type Environment = {
 	/** Nothing when any branch may use it. */
 	branches: string[] | null;
@@ -77,6 +85,9 @@ export class FakeGitHub {
 	readonly blockers = new Map<number, number[]>();
 	/** Issues of other repositories that block a ticket here. */
 	readonly blockersElsewhere = new Map<number, Issue[]>();
+	/** The project's checks on a commit. By default there is one, and it passes. */
+	checksOf = (_sha: string): ProjectRun[] => [{ name: "ci" }];
+	readonly statuses: { context: string; state: string }[] = [];
 	readonly permissions = new Map<string, string>([["owner", "admin"]]);
 	/** Organizations can name roles of their own, based on a standard one. */
 	readonly customRoles = new Map<string, string>();
@@ -103,7 +114,13 @@ export class FakeGitHub {
 	/** Reviews by pull request. */
 	readonly reviews = new Map<
 		number,
-		{ body: string; commit_id: string; event: string; user: User }[]
+		{
+			body: string;
+			commit_id: string;
+			event: string;
+			state?: string;
+			user: User;
+		}[]
 	>();
 	/** Messages that would start a workflow, in order. */
 	readonly dispatches: { event_type: string; client_payload: object }[] = [];
@@ -529,7 +546,7 @@ export class FakeGitHub {
 			if (!this.commits.has(review.commit_id)) return invalid("Not Found");
 			this.reviews.set(Number(n), [
 				...(this.reviews.get(Number(n)) ?? []),
-				{ ...review, user: reviewApp },
+				{ ...review, state: "COMMENTED", user: reviewApp },
 			]);
 			return { body: review };
 		});
@@ -609,9 +626,30 @@ export class FakeGitHub {
 					run.head_sha === sha &&
 					(query.get("check_name") ?? run.name) === run.name,
 			);
-			if (query.get("filter") !== "all") throw Error("Unexpected check list");
-			return { list: "check_runs", body: runs };
+			// Only the latest of each name, unless somebody asks for all.
+			const latest = runs.filter(
+				(run, index) =>
+					!runs.slice(index + 1).some((other) => other.name === run.name),
+			);
+			return query.get("filter") === "all"
+				? { list: "check_runs", body: runs }
+				: {
+						list: "check_runs",
+						body: [
+							...latest,
+							...this.checksOf(sha ?? "").map((run) => ({
+								status: "completed",
+								conclusion: run.status ? null : "success",
+								app: { id: 15368, slug: "github-actions" },
+								...run,
+							})),
+						],
+					};
 		});
+		this.route("GET", "/commits/:sha/status", () => ({
+			list: "statuses",
+			body: this.statuses,
+		}));
 		this.route("POST", "/check-runs", (_, { body }) => {
 			const run = body as CheckRun;
 			if (!this.commits.has(run.head_sha))

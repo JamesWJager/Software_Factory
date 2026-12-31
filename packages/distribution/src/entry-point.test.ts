@@ -256,3 +256,19 @@ it("needs every secret before it can work", () => {
 		),
 	).toEqual({ engineering: "FACTORY_ENGINEERING_KEY", provider: "CLAUDE_KEY" });
 });
+
+it("starts when a workflow ends that the project names", () => {
+	const secrets = { engineering: "A", provider: "B", review: "C" };
+	const workflow = (waitsFor?: string[]) =>
+		parse(renderEntryPoint({ ...entryPoint, secrets, waitsFor })) as Workflow;
+	const { on, jobs } = workflow(["CI"]);
+	expect(on).toMatchObject({
+		workflow_run: { workflows: ["CI"], types: ["completed"] },
+	});
+	// The factory's App made the push, so the sender is a bot.
+	expect(jobs.decide?.if).toContain('"workflow_run"');
+	expect(workflow().on).not.toHaveProperty("workflow_run");
+	expect(workflow([]).on).not.toHaveProperty("workflow_run");
+	for (const [name, job] of Object.entries(jobs))
+		expect(job.name).toBe(`Software Factory / ${name}`);
+});

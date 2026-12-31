@@ -297,6 +297,12 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 		if (!next) throw Error("Nothing was started");
 		return workflow(...dispatched(next));
 	};
+	/** The results of one of the factory's checks, oldest first. */
+	const checks = (name: string) =>
+		github.checkRuns.filter((run) => run.name === `Factory / ${name}`);
+	/** GitHub reports something that has no words of its own. */
+	const tell = (name: string, payload: object = {}) =>
+		run(workflow(name, payload));
 	const labels = (number = 7) =>
 		github.issues.get(number)?.labels.map((label) => label.name);
 	return {
@@ -309,6 +315,8 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 		authorize,
 		nextWork,
 		labels,
+		checks,
+		tell,
 		given,
 	};
 }

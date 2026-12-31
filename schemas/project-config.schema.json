@@ -122,6 +122,30 @@
       },
       "additionalProperties": false
     },
+    "checks": {
+      "type": "object",
+      "properties": {
+        "required": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "workflows": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "complexity": {
       "default": {},
       "type": "object",

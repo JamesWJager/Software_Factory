@@ -72,6 +72,8 @@ export function createClient(options: {
 	}
 
 	return {
+		/** Lets time pass, or not, in tests. */
+		wait,
 		repository,
 		owner,
 		async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {

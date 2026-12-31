@@ -59,7 +59,7 @@ set `privateKeySecret` to another name.
 | App | Repository permissions |
 | --- | --- |
 | `engineering` | Contents, issues and pull requests: write |
-| `review` | Checks and pull requests: write. Contents: read |
+| `review` | Checks and pull requests: write. Commit statuses and contents: read |
 
 Install both on the project's repository only. Keep their keys in the environment `factory-trusted` and the provider
 credential in `factory-agents`. [Provisioning](installation.md#provision-github) creates both.
@@ -67,6 +67,19 @@ credential in `factory-agents`. [Provisioning](installation.md#provision-github)
 ## Connect Claude Code
 
 The factory implements tickets from `autonomyLevel: 2` and reviews pull requests from level 3, which also needs `identities.review`. Name the secret with your Claude credential in `credentials.providerSecret`. It can be an API key, or a subscription token made with `claude setup-token`. Costs in the budget are Claude Code's own estimates and can differ from your bill. See [how a run is limited](security.md#claude-code).
+
+## Name the project's checks
+
+The factory reviews a change after every check that ran on it has passed. It needs no list for that. Two optional lists make it stricter and faster:
+
+```yaml
+checks:
+  required: [test, lint]
+  workflows: [CI]
+```
+
+- `required` names checks, usually jobs, that must have run. Without one of them the ticket goes to a human.
+- `workflows` names the workflows, by their `name`, whose end the factory waits for. Without this list, or with checks of other services, it looks once an hour. Run setup again after you change it.
 
 ## Size the work
 

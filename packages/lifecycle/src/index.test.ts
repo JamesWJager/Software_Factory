@@ -112,12 +112,14 @@ it("returns the work to do as a plan and performs none of it", () => {
 	expect(plan(review, reviewed("changes-requested"))).toEqual([
 		{ type: "set-state", state: "needs-rework" },
 		{ type: "schedule", task: "rework", head: A },
+		{ type: "set-gate", head: A },
 	]);
 	expect(
 		plan(review, reviewed("approved", A, { humanApprovalRequired: true })),
 	).toEqual([
 		{ type: "set-state", state: "needs-approval" },
 		{ type: "request-approval", head: A },
+		{ type: "set-gate", head: A },
 	]);
 	const merging = after(ready, claimed, published(), reviewed("approved"));
 	expect(plan(merging, merged)).toEqual([
@@ -685,4 +687,29 @@ it("reviews a commit again when its author stands by it", () => {
 		kind: "rejected",
 		reason: "invalid-transition",
 	});
+});
+
+it("says on a commit whether it can be merged, and takes it back", () => {
+	const gate = { type: "set-gate", head: A };
+	const review = after(ready, claimed, published());
+	const plan = (record: TicketRecord, body: Body, settings = config) => {
+		const next = apply(record, body, settings);
+		if (next.kind !== "applied") throw Error(next.kind);
+		return next.plan;
+	};
+	expect(plan(after(ready, claimed), published())).not.toContainEqual(gate);
+	expect(plan(review, reviewed("approved"))).toContainEqual(gate);
+	const open = after(ready, claimed, published(), reviewed("approved"));
+	expect(open.state).toBe("ready-to-merge");
+	const doubt = { type: "review-outdated", head: A } as const;
+	expect(plan(open, doubt)).toContainEqual(gate);
+	expect(plan(open, { type: "escalated", reason: "x" })).toContainEqual(gate);
+	// A new commit has no result that somebody has to take back.
+	const push = { type: "head-changed", previous: A, head: B } as const;
+	expect(plan(open, push).map(({ type }) => type)).not.toContain("set-gate");
+	expect(plan(open, merged).map(({ type }) => type)).not.toContain("set-gate");
+	const alone = parseProjectConfig("autonomyLevel: 2");
+	expect(
+		plan(open, { type: "escalated", reason: "x" }, alone),
+	).not.toContainEqual(gate);
 });

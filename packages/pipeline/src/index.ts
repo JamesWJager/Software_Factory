@@ -43,16 +43,22 @@ export type FactoryEvent =
 			/** The words that somebody just added the authorizing label to. */
 			authorized?: { contentDigest: string; at: Date } | undefined;
 	  }
+	/** Somebody wrote on a pull request, which may be the factory's. */
+	| { kind: "pull-request"; pullRequest: number }
+	/** Checks of the project ended on the branch of a ticket. */
+	| { kind: "checks"; ticket: number }
 	/** The factory asked itself to do what a ticket needs next. */
 	| { kind: "work"; ticket: number }
 	/** Time to look for whatever went missing. */
 	| { kind: "recover" }
 	| { kind: "ignored"; reason: string };
 
+export { gateCheck, judgeChecks } from "./gate.js";
 export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader & {
+	ticketOf(pullRequest: number): Promise<number | undefined>;
 	foreignBranch(record: TicketRecord): Promise<string | undefined>;
 	publish(input: {
 		record: TicketRecord;
@@ -159,13 +165,16 @@ export function ticketPipeline(options: {
 		const { head, title, body } = change;
 		const findings = findingsOf(words.reviews, head, words.authorizedContent);
 		const canReview = authorize(config, "reviewer", "recommend-approval");
-		if (!findings.some(isBlocking) && canReview.allowed) {
+		const failures = await review.failuresOn(head);
+		if (!findings.some(isBlocking) && !failures.length && canReview.allowed) {
 			await factory.record(ticket, {
 				id: `review-outdated:${runId}`,
 				type: "review-outdated",
 				head,
 			});
-			return { note: `#${ticket} is reviewed again by its new words` };
+			return {
+				note: `#${ticket} is looked at again, because nothing is left to correct`,
+			};
 		}
 		const author = team.find(({ id }) => id === words.lead);
 		const lead = author && canDo(author, "rework") ? author.id : leadBy(words);
@@ -183,6 +192,7 @@ export function ticketPipeline(options: {
 					against,
 					title,
 					body,
+					failures,
 					findings,
 					...storyOf(words.answers),
 				},
@@ -316,6 +326,17 @@ export function ticketPipeline(options: {
 				await factory.sync(ticket);
 				return { note: `#${ticket} is up to date` };
 			}
+			case "pull-request": {
+				const ticket = await pulls.ticketOf(event.pullRequest);
+				if (ticket === undefined)
+					return { note: "The factory did not open this" };
+				await factory.sync(ticket);
+				return { note: `#${ticket} is up to date` };
+			}
+			case "checks":
+				// Whatever waited for them can go on now.
+				await factory.sync(event.ticket);
+				return work(event.ticket, runId);
 			case "work":
 				return work(event.ticket, runId);
 			case "recover": {

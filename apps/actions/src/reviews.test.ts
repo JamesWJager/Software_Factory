@@ -45,7 +45,7 @@ it("has agents who did not write a change review its exact commit", async () => 
 		user: { login: "factory-review[bot]" },
 		body: expect.stringContaining("**reviewer** reviewed"),
 	});
-	expect(github.checkRuns).toMatchObject([
+	expect(world.checks("review")).toMatchObject([
 		{ name: "Factory / review", head_sha: head, conclusion: "success" },
 	]);
 	expect(world.labels()).toEqual(["ready-to-merge"]);
@@ -56,7 +56,7 @@ it("returns a change with a blocking finding and shows it on the pull request", 
 	const world = await published([reviewed(minor), reviewed(finding)]);
 	await world.settle("needs-rework");
 	expect(world.labels()).toEqual(["needs-rework"]);
-	expect(world.github.checkRuns).toMatchObject([
+	expect(world.checks("review")).toMatchObject([
 		{ conclusion: "failure", output: { title: "1 blocking finding" } },
 	]);
 	const body = world.github.reviews.get(world.pull.number)?.[1]?.body ?? "";
@@ -87,7 +87,7 @@ it("does not count a review once there is a newer commit", async () => {
 	const head = world.push();
 	await work.publish();
 	expect(world.labels()).toEqual(["in-review"]);
-	expect(world.github.checkRuns).toEqual([]);
+	expect(world.checks("review")).toEqual([]);
 	await world.settle("needs-rework");
 	expect(world.given.slice(1)).toEqual([
 		`reviewer review ${old}`,
@@ -95,7 +95,7 @@ it("does not count a review once there is a newer commit", async () => {
 		`reviewer review ${head}`,
 		`security review ${head}`,
 	]);
-	expect(world.github.checkRuns).toMatchObject([
+	expect(world.checks("review")).toMatchObject([
 		{ head_sha: head, conclusion: "failure" },
 	]);
 	expect(world.labels()).toEqual(["needs-rework"]);
@@ -172,7 +172,7 @@ it.each([
 	await world.settle();
 	expect(world.labels()).toEqual(["ready-to-merge"]);
 	expect(github.reviews.get(pull.number)).toHaveLength(2);
-	expect(github.checkRuns).toHaveLength(1);
+	expect(world.checks("review")).toHaveLength(1);
 });
 
 it("reviews again when the approved words changed meanwhile", async () => {
@@ -190,7 +190,7 @@ it("reviews again when the approved words changed meanwhile", async () => {
 	await world.run(world.authorize());
 	await work.publish();
 	expect(world.labels()).toEqual(["in-review"]);
-	expect(world.github.checkRuns).toEqual([]);
+	expect(world.checks("review")).toEqual([]);
 	await world.settle("needs-rework");
 	expect(world.labels()).toEqual(["needs-rework"]);
 });
@@ -275,7 +275,7 @@ it("chooses reviewers by what the change really contains", async () => {
 		`security review ${head}`,
 		`database review ${head}`,
 	]);
-	expect(world.github.checkRuns[0]?.output.summary).toMatch(
+	expect(world.checks("review")[0]?.output.summary).toMatch(
 		/\*\*database\*\*: database files changed/,
 	);
 	expect(world.labels()).toEqual(["ready-to-merge"]);
@@ -287,7 +287,7 @@ it("asks a human when nobody else has the expertise a change needs", async () =>
 		edit: { "src/a.ts": "export const a = 2;\n".repeat(600) },
 	});
 	await world.settle();
-	expect(world.github.checkRuns[0]?.output.summary).toContain(
+	expect(world.checks("review")[0]?.output.summary).toContain(
 		"Nobody else on the team knows about **typescript**",
 	);
 	expect(world.labels()).toEqual(["needs-approval"]);

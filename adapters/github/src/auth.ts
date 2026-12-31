@@ -29,7 +29,12 @@ const purposes = {
 	},
 	"publish-review": {
 		identity: "review",
-		permissions: { checks: "write", contents: "read", pull_requests: "write" },
+		permissions: {
+			checks: "write",
+			contents: "read",
+			pull_requests: "write",
+			statuses: "read",
+		},
 	},
 } as const satisfies Record<
 	string,

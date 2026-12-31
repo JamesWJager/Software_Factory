@@ -21,6 +21,9 @@ const issueEvent = z.object({
 const pullRequestEvent = z.object({
 	pull_request: z.object({ head: z.object({ ref: z.string() }) }),
 });
+const workflowEvent = z.object({
+	workflow_run: z.object({ head_branch: z.string().nullable() }),
+});
 const dispatchEvent = z.object({
 	action: z.literal(workEvent),
 	client_payload: z.object({ ticket: number }),
@@ -37,7 +40,7 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 		case "issue_comment": {
 			const { action, issue, label } = issueEvent.parse(payload);
 			if (issue.pull_request)
-				return { kind: "ignored", reason: "This is about a pull request" };
+				return { kind: "pull-request", pullRequest: issue.number };
 			const isAuthorization =
 				name === "issues" &&
 				action === "labeled" &&
@@ -59,6 +62,13 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 			return ticket === undefined
 				? { kind: "ignored", reason: "The factory did not open this" }
 				: { kind: "ticket", ticket };
+		}
+		case "workflow_run": {
+			const { workflow_run: run } = workflowEvent.parse(payload);
+			const ticket = ticketOfBranch(run.head_branch ?? "");
+			return ticket === undefined
+				? { kind: "ignored", reason: "The factory did not start this" }
+				: { kind: "checks", ticket };
 		}
 		case "repository_dispatch":
 			return {

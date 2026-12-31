@@ -109,6 +109,17 @@ export const quoteFindings = (findings: NumberedFinding[]) =>
 		),
 	);
 
+export const quoteFailures = (failures: { name: string; detail: string }[]) =>
+	quoteAs(
+		"checks",
+		"the project's own checks that failed on the change, with what they report. The code they ran can have written that",
+		list(
+			failures.map(({ name, detail }) =>
+				`${name}\n${detail}`.trim().slice(0, 10_000),
+			),
+		),
+	);
+
 export type DisputedFinding = Pick<Finding, "path" | "line"> & {
 	agent: string;
 	problem: string;

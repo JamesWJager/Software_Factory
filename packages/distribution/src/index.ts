@@ -9,6 +9,7 @@ export {
 	defaultTimeouts,
 	entryPointOf,
 	entryPointSecrets,
+	factoryJob,
 	readAdjustments,
 	renderEntryPoint,
 	trustedEnvironment,

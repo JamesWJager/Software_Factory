@@ -133,7 +133,9 @@ it("lets the author dispute a finding, and the reviewer look again", async () =>
 		`typescript rework ${head}`,
 		`reviewer review ${head}`,
 	]);
-	expect(github.checkRuns.at(-1)).toMatchObject({ conclusion: "success" });
+	expect(world.checks("review").at(-1)).toMatchObject({
+		conclusion: "success",
+	});
 	expect(world.labels()).toEqual(["ready-to-merge"]);
 });
 
@@ -247,7 +249,7 @@ it("does not let a dispute win because its reviewer left the team", async () => 
 	);
 	await world.settle();
 	expect(world.labels()).toEqual(["needs-approval"]);
-	expect(world.github.checkRuns.at(-1)?.output.summary).toContain(
+	expect(world.checks("review").at(-1)?.output.summary).toContain(
 		"it left the team",
 	);
 });
