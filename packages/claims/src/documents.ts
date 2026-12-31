@@ -18,6 +18,8 @@ const pendingSchema = z.strictObject({
 	/** Names this step, so that repeating it has no second effect. */
 	id: z.string().regex(/^[\w.-]+$/),
 	operation: plannedOperationSchema,
+	/** When it was decided. */
+	at: z.iso.datetime(),
 });
 export type Pending = z.infer<typeof pendingSchema>;
 
@@ -90,6 +92,15 @@ export const ticketDocumentSchema = z.strictObject({
 				outcome: z.enum(["unresolved", "forgiven"]).optional(),
 			}),
 		)
+		.optional(),
+	/** Digest of the settings and the team that the last decision went by. */
+	judgedUnder: z.string().optional(),
+	/** Since when the project's checks on a commit are waited for. */
+	waiting: z
+		.strictObject({
+			head: z.string().regex(/^[a-f0-9]{40}$/),
+			since: z.iso.datetime(),
+		})
 		.optional(),
 	/** Work that was started and has not shown up yet. */
 	scheduled: z

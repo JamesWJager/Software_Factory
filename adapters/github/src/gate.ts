@@ -24,7 +24,16 @@ const reviewSchema = z.object({
 	user: z.object({ login: z.string(), type: z.string() }).nullable(),
 });
 
-const passing = ["success", "neutral", "skipped"];
+/** What GitHub's conclusions say about a change. Anything else is a failure. */
+const conclusions: Record<string, ProjectCheck["state"]> = {
+	success: "passed",
+	neutral: "passed",
+	skipped: "skipped",
+	cancelled: "stopped",
+	stale: "stopped",
+	action_required: "stopped",
+	startup_failure: "stopped",
+};
 /** Time for GitHub to list the checks that a push starts. */
 const settling = 30_000;
 
@@ -59,9 +68,7 @@ export function gateReader(
 					state:
 						status !== "completed" || conclusion === null
 							? ("pending" as const)
-							: passing.includes(conclusion)
-								? ("passed" as const)
-								: ("failed" as const),
+							: (conclusions[conclusion] ?? ("failed" as const)),
 					detail: [conclusion, output?.title, output?.summary]
 						.filter(Boolean)
 						.join("\n"),
@@ -80,10 +87,16 @@ export function gateReader(
 	}
 
 	return {
-		/** The latest result of every check that the project runs on a commit. */
-		async checks(head: string): Promise<ProjectCheck[]> {
+		/**
+		 * The latest result of every check that the project runs on a commit.
+		 * `isNew` says that it was just pushed, so checks may still appear.
+		 */
+		async checks(
+			head: string,
+			{ isNew = false } = {},
+		): Promise<ProjectCheck[]> {
 			const found = await list(head);
-			if (found.length) return found;
+			if (found.length || !isNew) return found;
 			await client.wait(settling);
 			return list(head);
 		},

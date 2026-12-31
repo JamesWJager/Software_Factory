@@ -114,6 +114,7 @@ async function prepare(options: {
 			tracker,
 			pulls,
 			gate: reviews?.gate,
+			policy: digest(JSON.stringify([config, team])),
 			schedule: workStarter(tickets.client, runnableTasks),
 		}),
 		tracker,
@@ -152,10 +153,10 @@ async function reviewsBy(connect: Connect, config: ProjectConfig) {
 				...gateCheck({ head, evidence, decidedAt, ...decision }),
 			}),
 		async read(pullRequest, head) {
-			const { state } = judgeChecks(config, await checks(head));
+			const { allowMerge } = judgeChecks(config, await checks(head));
 			const { approvedBy, objections } = await people(pullRequest, head);
 			return {
-				checksHold: state === "passed" || state === "none",
+				checksHold: allowMerge,
 				approvedBy,
 				isDisputed: objections.length > 0,
 			};

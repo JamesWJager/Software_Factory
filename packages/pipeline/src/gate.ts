@@ -5,10 +5,14 @@ import type { ProjectCheck } from "../../contracts/src/index.js";
 
 /** What the project's checks mean together. */
 export type ChecksVerdict = {
-	state: "passed" | "failed" | "pending" | "missing" | "none";
+	state: "passed" | "failed" | "pending" | "incomplete" | "none";
+	/** Whether they stand in the way of a merge. Without any, a human decides. */
+	allowMerge: boolean;
 	failed: ProjectCheck[];
-	/** Checks the project requires that did not run. */
-	missing: string[];
+	/** Checks without a result that the change needs. */
+	incomplete: string[];
+	/** Checks the project requires that were skipped. */
+	skipped: string[];
 	/** Names exactly these results. */
 	evidence: string;
 };
@@ -21,24 +25,33 @@ export function judgeChecks(
 	{ checks }: ProjectConfig,
 	found: ProjectCheck[],
 ): ChecksVerdict {
+	const named = (state: ProjectCheck["state"]) =>
+		found.filter((check) => check.state === state).map(({ name }) => name);
+	const passed = named("passed");
+	const required = checks?.required ?? [];
 	const failed = found.filter(({ state }) => state === "failed");
-	const missing = (checks?.required ?? []).filter(
-		(name) => !found.some((check) => check.name === name),
-	);
-	const isPending = found.some(({ state }) => state === "pending");
+	const incomplete = [
+		// The same check can run twice, for a push and for a pull request.
+		...named("stopped").filter((name) => !passed.includes(name)),
+		...required.filter((name) => !found.some((check) => check.name === name)),
+	];
+	const state = failed.length
+		? "failed"
+		: named("pending").length
+			? "pending"
+			: incomplete.length
+				? "incomplete"
+				: passed.length
+					? "passed"
+					: "none";
 	return {
-		// A check that starts others does so before it ends, so none is missing yet.
-		state: failed.length
-			? "failed"
-			: isPending
-				? "pending"
-				: missing.length
-					? "missing"
-					: found.length
-						? "passed"
-						: "none",
+		state,
+		allowMerge: state === "passed" || state === "none",
 		failed,
-		missing,
+		incomplete: [...new Set(incomplete)],
+		skipped: required.filter(
+			(name) => named("skipped").includes(name) && !passed.includes(name),
+		),
 		evidence: createHash("sha256")
 			.update(
 				JSON.stringify(found.map(({ name, state }) => [name, state]).sort()),

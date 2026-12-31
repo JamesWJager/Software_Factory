@@ -61,7 +61,7 @@ Every decision is saved before its effects, together with the steps still to do.
 
 - ends runs that can no longer be alive: once the time limits of their jobs have passed, plus an hour of waiting. A stopped run uses up no attempt, but is charged everything it was given
 - adopts a pull request whose run stopped before reporting it
-- notices pushes, merges, closed tickets and pull requests, completed prerequisites, answers and new tickets that no event reported
+- notices pushes, merges, approvals, objections, changed results of the project's checks, changed settings, closed tickets and pull requests, completed prerequisites, answers and new tickets that no event reported
 - restores the state label, and starts work again when nothing came of it within an hour
 
 A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
@@ -78,7 +78,7 @@ The workflow in a project has three jobs. It works for one ticket at a time.
 | `agent` | Runs one agent on a copy of the commit in the request. Each review gets a job of its own | Provider |
 | `publish` | [Checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
 
-It starts when an issue, a comment or a factory pull request changes, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
+It starts when an issue, a comment or a factory pull request changes, when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
 
 The factory starts its own work by sending the workflow a message with a ticket number. A repeated or forged message has no effect, since the records decide what the ticket needs. A ticket enters the factory with its first state label, such as `needs-triage`.
 
@@ -133,10 +133,10 @@ The check `Factory / merge-eligibility` says on each commit whether a human can 
 | Action required | Only a human's approval is missing |
 | Failure | Something has to be corrected, or the commit was ready and no longer is |
 
-- **Checks of the project:** all that ran have to pass, also the ones that no rule requires. They come before the reviews. A failure goes back to the lead agent and uses up an attempt. Nobody can dispute it.
-- **Approval by a human:** needed for [protected changes](security.md#profiles), for expertise that nobody else on the team has, when no checks ran, and when somebody asked for changes. The check `Factory / review` lists the reasons.
+- **Checks of the project:** all that ran have to pass, also the ones that no rule requires. They come before the reviews. A failure goes back to the lead agent and uses up an attempt. Nobody can dispute it. A cancelled check is not a failure: a human has to look when it, or a required check, still has no result after two hours.
+- **Approval by a human:** needed for [protected changes](security.md#profiles), for expertise that nobody else on the team has, when no checks ran or a required one was skipped, and when somebody asked for changes. The check `Factory / review` lists the reasons.
 - **How to approve:** approve the pull request in a review on GitHub, as a person with write access. That covers exactly the commit you looked at. The factory notices within an hour, or at once when somebody comments on the pull request.
-- **Taking it back:** if a check runs again and fails, or somebody withdraws the approval or asks for changes, the result changes to failure and the ticket goes back. The factory notices this in the same way, so look at the project's own checks too before you merge.
+- **Taking it back:** if a check runs again and fails, somebody withdraws the approval or asks for changes, or the approved words of the ticket or the project's settings change, the result changes to failure and the ticket goes back. The factory notices this in the same way, so look at the project's own checks too before you merge.
 
 ### Pull requests and checks
 

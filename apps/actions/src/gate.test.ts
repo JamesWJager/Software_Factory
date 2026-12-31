@@ -1,9 +1,12 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import {
 	finding,
 	published,
 	reviewed,
 	reviewing,
+	ticket,
 	usage,
 	works,
 } from "../../../tests/support/factory-world.js";
@@ -112,14 +115,59 @@ it("gives up on checks that keep failing", async () => {
 	expect(world.given).toHaveLength(2);
 });
 
-it("does not go on without the checks a project requires", async () => {
-	const world = await published([], {
-		...reviewing,
-		checks: { required: ["ci", "e2e"] },
-	});
+const hour = 3_600_000;
+/** The factory looks again after some time, as it does every hour. */
+async function later(world: World, hours: number) {
+	vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + hours * hour });
+	try {
+		await world.tell("schedule");
+		await world.settle();
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
+it("waits for required checks, and takes it to a human in the end", async () => {
+	const settings = { ...reviewing, checks: { required: ["ci", "e2e"] } };
+	const world = await published([reviewed(), reviewed()], settings);
 	await world.settle();
-	expect(world.labels()).toEqual(["ready-for-human"]);
-	expect(world.github.comments.get(7)?.at(-1)?.body).toContain("e2e");
+	expect(world.labels()).toEqual(["in-review"]);
+	expect(world.given).toHaveLength(1);
+	world.github.checksOf = () => [{ name: "ci" }, { name: "e2e" }];
+	await later(world, 0.9);
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+
+	const other = await published([], settings);
+	await other.settle();
+	await later(other, 3);
+	expect(other.labels()).toEqual(["ready-for-human"]);
+	expect(other.github.comments.get(7)?.at(-1)?.body).toContain("e2e");
+});
+
+it("does not blame a change for checks that were stopped", async () => {
+	const stopped = { name: "ci", conclusion: "cancelled" };
+	const world = await published([reviewed(), reviewed()]);
+	world.github.checksOf = () => [stopped];
+	await world.settle();
+	expect(world.labels()).toEqual(["in-review"]);
+	world.github.checksOf = () => [stopped, { name: "ci" }];
+	await world.tell("workflow_run", ended);
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	expect(world.given).toHaveLength(3);
+});
+
+it("asks a human when a check that is required was skipped", async () => {
+	const world = await published([reviewed(), reviewed()], {
+		...reviewing,
+		checks: { required: ["ci"] },
+	});
+	world.github.checksOf = () => [
+		{ name: "ci", conclusion: "skipped" },
+		{ name: "lint" },
+	];
+	await world.settle();
+	expect(world.labels()).toEqual(["needs-approval"]);
+	expect(world.checks("review")[0]?.output.summary).toContain("was skipped");
 });
 
 it("asks a human when the project has no checks at all", async () => {
@@ -203,9 +251,72 @@ it("holds a merge while a person asks for changes", async () => {
 	await world.settle();
 	expect(world.labels()).toEqual(["needs-approval"]);
 	expect(gate(world)).toMatchObject({ conclusion: "action_required" });
+	expect(world.checks("review").at(-1)?.output.summary).toContain(
+		"owner asked for changes",
+	);
 	decide(world, "APPROVED");
 	await comment(world);
 	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("judges again when the ticket gets new approved words", async () => {
+	const world = await published([
+		reviewed(),
+		reviewed(),
+		reviewed(finding),
+		reviewed(),
+	]);
+	await world.settle();
+	expect(gate(world)?.conclusion).toBe("success");
+	Object.assign(world.github.issues.get(7) ?? {}, {
+		body: `${ticket.body}\n- [ ] And b is 3`,
+	});
+	await world.run(world.authorize());
+	expect(gate(world)?.conclusion).toBe("failure");
+	await world.settle("needs-rework");
+	expect(world.labels()).toEqual(["needs-rework"]);
+});
+
+it("judges again when the project's settings change", async () => {
+	for (const [change, state, conclusion] of [
+		["securityProfile: enterprise", "needs-approval", "action_required"],
+		["autonomyLevel: 2", "in-review", "failure"],
+	]) {
+		const world = await published([reviewed(), reviewed()]);
+		await world.settle();
+		const path = join(world.checkout, ".factory/config.yml");
+		const [key = ""] = change?.split(":") ?? [];
+		const old = readFileSync(path, "utf8");
+		writeFileSync(path, old.replace(RegExp(`^${key}:.*$`, "m"), change ?? ""));
+		await world.tell("schedule");
+		await world.settle();
+		expect(world.labels()).toEqual([state]);
+		expect(gate(world)?.conclusion).toBe(conclusion);
+		// The reviews still count, so nobody pays for them again.
+		expect(world.given).toHaveLength(3);
+	}
+});
+
+it("shows the newer decision when an earlier step was interrupted", async () => {
+	const world = await published([reviewed(), reviewed(), correction]);
+	const { github } = world;
+	const work = world.nextWork();
+	await work.decide();
+	await work.agent();
+	// The result is on the commit, but nobody recorded that it is.
+	github.beforeNext("POST", "/check-runs", async () => {
+		github.beforeNext("POST", "/check-runs", async () => {
+			github.breakNext("POST", "/git/trees");
+		});
+	});
+	await expect(work.publish()).rejects.toThrow();
+	expect(gate(world)?.conclusion).toBe("success");
+	expect(world.labels()).not.toEqual(["needs-rework"]);
+	github.checksOf = () => failed;
+	await world.tell("schedule");
+	await world.settle("needs-rework");
+	expect(gate(world)?.conclusion).toBe("failure");
+	expect(world.labels()).toEqual(["needs-rework"]);
 });
 
 it("takes back that a commit can be merged when its checks fail later", async () => {

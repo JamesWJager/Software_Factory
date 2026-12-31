@@ -58,7 +58,7 @@ export type ReviewPublisher = {
 		summary: string;
 	}): Promise<void>;
 	/** What the project's own checks say about a commit. */
-	checks(head: string): Promise<ProjectCheck[]>;
+	checks(head: string, options?: { isNew?: boolean }): Promise<ProjectCheck[]>;
 	/** Who with write access approved this commit or asks for changes. */
 	people(
 		pullRequest: number,
@@ -153,6 +153,9 @@ export const findingsOf = (
 			result.findings.map((finding) => ({ agent, ...finding })),
 		)
 		.sort(bySeverity);
+
+/** Hours after which a human has to look why there is no result. */
+const longestWait = { pending: 24, incomplete: 2 };
 
 /** The trusted steps around reviews of one commit. */
 export function reviewSteps(options: {
@@ -254,6 +257,9 @@ export function reviewSteps(options: {
 			...(checks.state === "none"
 				? ["The project ran no checks on this commit"]
 				: []),
+			...checks.skipped.map(
+				(name) => `The required check ${code(name)} was skipped`,
+			),
 			...objections.map((login) => `${login} asked for changes`),
 		];
 		for (const review of done)
@@ -265,7 +271,7 @@ export function reviewSteps(options: {
 			});
 		// Names the evidence, so that a repetition is recognized as one.
 		const evidence = `review:${createHash("sha256")
-			.update(JSON.stringify(done.map(({ runId }) => runId).sort()))
+			.update(JSON.stringify([done.map(({ runId }) => runId).sort(), reasons]))
 			.digest("hex")
 			.slice(0, 16)}`;
 		await reviews.check({
@@ -338,15 +344,42 @@ export function reviewSteps(options: {
 				return `Checks of #${ticket} failed: ${checks.failed.map(({ name }) => name).join(", ")} (${kind})`;
 			}
 			case "pending":
-				return `#${ticket} waits for the project's checks`;
-			case "missing": {
-				const reason = `The project requires checks that did not run on ${head}: ${checks.missing.join(", ")}`;
-				await escalate(ticket, `checks-missing:${entry}`, reason);
+			case "incomplete": {
+				const since = await factory.waitForChecks(ticket, head);
+				const waited = (Date.now() - since.getTime()) / 3_600_000;
+				if (waited < longestWait[checks.state])
+					return `#${ticket} waits for the project's checks`;
+				const reason =
+					checks.state === "pending"
+						? "The project's checks have been running for more than a day"
+						: `Checks of the project gave no result: ${checks.incomplete.join(", ")}. Run them again, or change \`checks.required\``;
+				await escalate(ticket, `checks:${checks.state}:${entry}`, reason);
 				return `#${ticket}: ${reason}`;
 			}
 			default:
 				return undefined;
 		}
+	}
+
+	/** Decides about a commit once its checks and all reviews are in. */
+	async function decide(
+		known: Known,
+		ticket: number,
+		change: { pullRequest: number; head: string },
+		plan: Plan,
+		done: Done[],
+	) {
+		if (!options.reviews) throw Error("No App for reviews is configured");
+		// The checks can have run again while the agents were reading.
+		const checks = judgeChecks(
+			config,
+			await options.reviews.checks(change.head),
+		);
+		const entry = entryOf(known);
+		return (
+			(await decideByChecks(ticket, change.head, checks, entry)) ??
+			conclude(ticket, change, checks, plan, done, known.answers, entry)
+		);
 	}
 
 	/** Reviews that count: of this commit, by the words that are approved now. */
@@ -384,7 +417,10 @@ export function reviewSteps(options: {
 			await escalate(ticket, `no-review-app:${runId}`, reason);
 			return { note: `#${ticket}: ${reason}` };
 		}
-		const checks = judgeChecks(config, await options.reviews.checks(head));
+		const checks = judgeChecks(
+			config,
+			await options.reviews.checks(head, { isNew: true }),
+		);
 		const early = await decideByChecks(ticket, head, checks, entryOf(known));
 		if (early !== undefined) return { note: early };
 		const plan = await planFor(head, known);
@@ -403,15 +439,7 @@ export function reviewSteps(options: {
 		const missing = missingFrom(plan, done);
 		if (!missing.length)
 			return {
-				note: await conclude(
-					ticket,
-					change,
-					checks,
-					plan,
-					done,
-					answers,
-					entryOf(known),
-				),
+				note: await decide(known, ticket, change, plan, done),
 			};
 
 		const claim = await factory.claimReviews({
@@ -496,7 +524,7 @@ export function reviewSteps(options: {
 			);
 		}
 		const known = await factory.read(ticket);
-		const { record, workers, reviews, answers, authorizedContent } = known;
+		const { record, workers, reviews, authorizedContent } = known;
 		// People should see a finding even if nothing comes of the other reviews.
 		const ended = new Set(runs.map(({ request }) => request.runId));
 		if (record?.pullRequest !== undefined)
@@ -521,30 +549,7 @@ export function reviewSteps(options: {
 			await factory.resume(ticket);
 			return notes.join("\n");
 		}
-		if (!options.reviews) throw Error("No App for reviews is configured");
-		// They can have run again while the agents were reading.
-		const checks = judgeChecks(
-			config,
-			await options.reviews.checks(change.head),
-		);
-		const early = await decideByChecks(
-			ticket,
-			change.head,
-			checks,
-			entryOf(known),
-		);
-		notes.push(
-			early ??
-				(await conclude(
-					ticket,
-					change,
-					checks,
-					plan,
-					done,
-					answers,
-					entryOf(known),
-				)),
-		);
+		notes.push(await decide(known, ticket, change, plan, done));
 		return notes.join("\n");
 	}
 

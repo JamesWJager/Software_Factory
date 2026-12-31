@@ -17,6 +17,7 @@ it("reads the latest results of a project's own checks", async () => {
 	github.checksOf = () => [
 		{ name: "test", conclusion: "timed_out", output: { title: "Too slow" } },
 		{ name: "lint", conclusion: "skipped" },
+		{ name: "deploy", conclusion: "cancelled" },
 		{ name: "e2e", status: "queued" },
 		{ name: "Factory / review", app: { id: 22, slug: "x" } },
 		{ name: "Software Factory / decide", conclusion: "failure" },
@@ -33,7 +34,8 @@ it("reads the latest results of a project's own checks", async () => {
 	);
 	expect(await gate.checks(head)).toEqual([
 		{ name: "test", state: "failed", detail: "timed_out\nToo slow" },
-		{ name: "lint", state: "passed", detail: "skipped" },
+		{ name: "lint", state: "skipped", detail: "skipped" },
+		{ name: "deploy", state: "stopped", detail: "cancelled" },
 		{ name: "e2e", state: "pending", detail: "" },
 		{ name: "Software Factory / x", state: "failed", detail: "failure" },
 		{ name: "deploy", state: "failed", detail: "" },
@@ -48,7 +50,8 @@ it("gives checks a moment to appear", async () => {
 	wait.mockImplementation(async () => {
 		github.checksOf = () => [{ name: "ci" }];
 	});
-	expect(await gate.checks(head)).toHaveLength(1);
+	expect(await gate.checks(head)).toEqual([]);
+	expect(await gate.checks(head, { isNew: true })).toHaveLength(1);
 });
 
 it("goes by the last decision of each person with write access", async () => {

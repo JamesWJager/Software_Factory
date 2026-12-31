@@ -72,7 +72,7 @@ export function createClient(options: {
 	}
 
 	return {
-		/** Lets time pass, or not, in tests. */
+		/** Lets GitHub catch up. */
 		wait,
 		repository,
 		owner,

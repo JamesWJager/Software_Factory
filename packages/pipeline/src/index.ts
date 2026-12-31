@@ -168,8 +168,8 @@ export function ticketPipeline(options: {
 		const failures = await review.failuresOn(head);
 		if (!findings.some(isBlocking) && !failures.length && canReview.allowed) {
 			await factory.record(ticket, {
-				id: `review-outdated:${runId}`,
-				type: "review-outdated",
+				id: `decision-outdated:${runId}`,
+				type: "decision-outdated",
 				head,
 			});
 			return {
