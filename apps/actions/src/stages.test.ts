@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+	cpSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -20,7 +21,11 @@ import {
 	applyInstallation,
 	planInstallation,
 } from "../../../packages/installation/src/index.js";
-import { app, FakeGitHub } from "../../../tests/support/fake-github.js";
+import {
+	app,
+	FakeGitHub,
+	reviewApp,
+} from "../../../tests/support/fake-github.js";
 import { type Connect, decide, publish, runAgent } from "./stages.js";
 
 // Each test starts many Git processes, which take longer on a busy machine.
@@ -66,8 +71,12 @@ const authorizing = {
 	label: { name: "ready-for-agent" },
 } as const;
 
-/** A project on GitHub with the factory installed, and machines for its jobs. */
-function setup(steps: FakeStep[] = [], settings: object = {}) {
+const prepared = new Map<string, string>();
+/** A project with the factory installed. Setup takes long, so it runs once. */
+function installed(settings: object) {
+	const key = JSON.stringify(settings);
+	const known = prepared.get(key);
+	if (known) return known;
 	const checkout = temporary();
 	git(checkout, "init", "-q", "-b", "main");
 	write(checkout, "src/a.ts", "export const a = 1;\n");
@@ -89,6 +98,14 @@ function setup(steps: FakeStep[] = [], settings: object = {}) {
 	applyInstallation(input, planInstallation(input).digest);
 	git(checkout, "add", "-A");
 	git(checkout, "commit", "-qm", "Start");
+	prepared.set(key, checkout);
+	return checkout;
+}
+
+/** A project on GitHub with the factory installed, and machines for its jobs. */
+function setup(steps: FakeStep[] = [], settings: object = {}) {
+	const checkout = temporary();
+	cpSync(installed(settings), checkout, { recursive: true });
 
 	const github = new FakeGitHub();
 	const base = git(checkout, "rev-parse", "HEAD");
@@ -106,15 +123,51 @@ function setup(steps: FakeStep[] = [], settings: object = {}) {
 	github.commits.set(base, { sha: base, tree, parents: [], message: "Start" });
 	github.refs.set("refs/heads/main", base);
 
-	const connect: Connect = async () => ({
+	const connect: Connect = async (purpose) => ({
 		client: createClient({
 			transport: github.transport,
 			repository: github.repository,
 			wait: async () => {},
 		}),
-		login: app.login,
+		login: (purpose === "publish-review" ? reviewApp : app).login,
 	});
-	const provider = fakeProvider(steps);
+	/** Gets a commit that was made on GitHub, as a checkout would. */
+	function fetchCommit(sha: string) {
+		const raw = github.rawCommits.get(sha);
+		const commit = github.commits.get(sha);
+		if (raw === undefined || !commit) return;
+		const store = (input: string | Buffer, ...args: string[]) =>
+			execFileSync("git", args, {
+				cwd: checkout,
+				input,
+				encoding: "utf8",
+				env: { ...process.env, GIT_INDEX_FILE: join(checkout, ".git/other") },
+			}).trim();
+		commit.parents.forEach(fetchCommit);
+		const lines = [...(github.trees.get(commit.tree) ?? [])].map(
+			([path, { mode, sha }]) => {
+				const content = github.blobs.get(sha);
+				if (content) store(content, "hash-object", "-w", "--stdin");
+				return `${mode} ${sha}\t${path}\n`;
+			},
+		);
+		store("", "read-tree", "--empty");
+		store(lines.join(""), "update-index", "--index-info");
+		expect(store("", "write-tree")).toBe(commit.tree);
+		expect(store(raw, "hash-object", "-w", "-t", "commit", "--stdin")).toBe(
+			sha,
+		);
+	}
+	const given: string[] = [];
+	const fake = fakeProvider(steps);
+	/** Remembers what each agent was asked, in order. */
+	const provider: ExecutionProvider = {
+		...fake,
+		run: (request, workspace) => {
+			given.push(`${request.agent} ${request.task} ${request.base}`);
+			return fake.run(request, workspace);
+		},
+	};
 	let count = 0;
 
 	/** One run of the workflow, with the parts that a test can break. */
@@ -145,7 +198,7 @@ function setup(steps: FakeStep[] = [], settings: object = {}) {
 			GITHUB_OUTPUT: join(machine, "output"),
 			FACTORY_REVISION: factoryRevision,
 			FACTORY_HANDOFF: join(machine, "handoff"),
-			FACTORY_RESULT: join(machine, "result"),
+			FACTORY_RESULTS: join(machine, "results"),
 			FACTORY_SOURCE: checkout,
 		};
 		const outputs = () =>
@@ -159,6 +212,19 @@ function setup(steps: FakeStep[] = [], settings: object = {}) {
 			...environment,
 			FACTORY_REQUEST: outputs().request,
 		});
+		/** One job for each run, one after the other. */
+		async function runAgents(by: ExecutionProvider) {
+			const notes: string[] = [];
+			fetchCommit(outputs().base ?? "");
+			for (const index of JSON.parse(outputs().runs ?? "[]"))
+				notes.push(
+					await runAgent({
+						environment: { ...later(), FACTORY_RUN: String(index) },
+						provider: by,
+					}),
+				);
+			return notes.join("\n");
+		}
 		return {
 			machine,
 			outputs,
@@ -170,13 +236,13 @@ function setup(steps: FakeStep[] = [], settings: object = {}) {
 					environment: {
 						...later(),
 						GITHUB_RUN_ATTEMPT: String(attempt + 1),
-						FACTORY_RESULT: join(machine, "again"),
+						FACTORY_RUN: "0",
+						FACTORY_RESULTS: join(machine, "again"),
 					},
 					provider,
 				}),
 			decide: () => decide({ factoryRoot, environment, connect }),
-			agent: (over: ExecutionProvider = provider) =>
-				runAgent({ environment: later(), provider: over }),
+			agent: (over: ExecutionProvider = provider) => runAgents(over),
 			publish: () => publish({ factoryRoot, environment: later(), connect }),
 			request: () =>
 				JSON.parse(readFileSync(join(machine, "handoff/request.json"), "utf8")),
@@ -227,6 +293,7 @@ function setup(steps: FakeStep[] = [], settings: object = {}) {
 		authorize,
 		nextWork,
 		labels,
+		given,
 	};
 }
 const ticket = {
@@ -271,7 +338,7 @@ it("gives the agent trusted instructions and the time its job leaves", async () 
 	await world.run(world.nextWork());
 	const work = world.nextWork();
 	await work.decide();
-	const { request, provenance } = work.request();
+	const { request, provenance } = work.request().runs[0];
 	expect(request).toMatchObject({
 		ticket: 7,
 		agent: "typescript",
@@ -593,7 +660,7 @@ it("does not trust a request that another job replaced", async () => {
 	await work.decide();
 	await work.agent();
 	const forged = work.request();
-	forged.request.limits = { runtimeSeconds: 60 };
+	forged.runs[0].request.limits = { runtimeSeconds: 60 };
 	write(work.machine, "handoff/request.json", JSON.stringify(forged));
 	await expect(work.publish()).rejects.toThrow("not the one");
 	expect(world.github.pulls.size).toBe(0);
@@ -614,11 +681,207 @@ it("refuses to run an agent beside an App key", async () => {
 				GITHUB_RUN_ATTEMPT: "1",
 				FACTORY_ENGINEERING_KEY: "key",
 				FACTORY_HANDOFF: join(work.machine, "handoff"),
-				FACTORY_RESULT: join(work.machine, "result"),
+				FACTORY_RUN: "0",
+				FACTORY_RESULTS: join(work.machine, "results"),
 				FACTORY_SOURCE: world.checkout,
 				FACTORY_REQUEST: work.outputs().request,
 			},
 			provider: fakeProvider([works]),
 		}),
 	).rejects.toThrow("FACTORY_ENGINEERING_KEY must not be where agents run");
+});
+
+const reviewed = (...findings: object[]): FakeStep => ({
+	output: { status: "reviewed", summary: "Ran the tests.", findings },
+	usage,
+});
+const finding = {
+	severity: "major",
+	path: "src/a.ts",
+	line: 1,
+	problem: "It is 2. See #3 and @owner.",
+	evidence: "The file says 2.",
+	expected: "It says 3.",
+};
+const reviewing = { autonomyLevel: 3 };
+/** A ticket whose change is published and waits for its reviews. */
+async function published(steps: FakeStep[], settings: object = reviewing) {
+	const world = setup([works, ...steps], settings);
+	world.github.addIssue(7, ticket);
+	await world.run(world.authorize());
+	await world.run(world.nextWork());
+	await world.run(world.nextWork());
+	const [pull] = [...world.github.pulls.values()];
+	if (!pull) throw Error("Nothing was published");
+	const branch = "factory/ticket-7";
+	const head = () => world.github.branch(branch) ?? "";
+	/** Somebody pushes to the pull request. */
+	const push = () => {
+		const { tree } = world.github.commits.get(head()) ?? { tree: "" };
+		const { sha } = world.github.addCommit(tree, [head()], "By hand");
+		world.github.refs.set(`refs/heads/${branch}`, sha);
+		return sha;
+	};
+	return { ...world, pull, head, push };
+}
+
+it("has agents who did not write a change review its exact commit", async () => {
+	const world = await published([reviewed(), reviewed()]);
+	const { github, pull, given } = world;
+	const head = world.head();
+	const work = world.nextWork();
+	await work.decide();
+	expect(work.outputs()).toMatchObject({ base: head, history: "0" });
+	const [first] = work.request().runs;
+	expect(first.request).toMatchObject({
+		task: "review",
+		agent: "reviewer",
+		base: head,
+		against: world.base,
+		canEdit: false,
+	});
+	expect(first.request.prompt).toContain("Fix a");
+	await work.agent();
+	await work.publish();
+	expect(given).toEqual([
+		`typescript implement ${world.base}`,
+		`reviewer review ${head}`,
+		`security review ${head}`,
+	]);
+	const comments = github.reviews.get(pull.number) ?? [];
+	expect(comments).toHaveLength(2);
+	expect(comments[0]).toMatchObject({
+		commit_id: head,
+		event: "COMMENT",
+		user: { login: "factory-review[bot]" },
+		body: expect.stringContaining("**reviewer** reviewed"),
+	});
+	expect(github.checkRuns).toMatchObject([
+		{ name: "Factory / review", head_sha: head, conclusion: "success" },
+	]);
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("returns a change with a blocking finding and shows it on the pull request", async () => {
+	const minor = { ...finding, severity: "minor" };
+	const world = await published([reviewed(minor), reviewed(finding)]);
+	await world.settle();
+	expect(world.labels()).toEqual(["needs-rework"]);
+	expect(world.github.checkRuns).toMatchObject([
+		{ conclusion: "failure", output: { title: "1 blocking finding" } },
+	]);
+	const body = world.github.reviews.get(world.pull.number)?.[1]?.body ?? "";
+	expect(body).toContain("**1. major** in `src/a.ts:1`");
+	expect(body).toContain("Expected: It says 3.");
+	// Words of an agent alert nobody.
+	expect(body).not.toMatch(/#3|@owner/);
+});
+
+it("lets minor findings pass", async () => {
+	const minor = { ...finding, severity: "minor" };
+	const world = await published([reviewed(minor), reviewed()]);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("does not count a review once there is a newer commit", async () => {
+	const world = await published([
+		reviewed(),
+		reviewed(),
+		reviewed(),
+		reviewed(finding),
+	]);
+	const work = world.nextWork();
+	await work.decide();
+	await work.agent();
+	const old = world.head();
+	const head = world.push();
+	await work.publish();
+	expect(world.labels()).toEqual(["in-review"]);
+	expect(world.github.checkRuns).toEqual([]);
+	await world.settle();
+	expect(world.given.slice(1)).toEqual([
+		`reviewer review ${old}`,
+		`security review ${old}`,
+		`reviewer review ${head}`,
+		`security review ${head}`,
+	]);
+	expect(world.github.checkRuns).toMatchObject([
+		{ head_sha: head, conclusion: "failure" },
+	]);
+	expect(world.labels()).toEqual(["needs-rework"]);
+});
+
+it("repeats only the review that came to nothing", async () => {
+	const world = await published([reviewed(), { fail: "outage" }, reviewed()]);
+	await world.settle();
+	expect(world.given.map((line) => line.split(" ")[0])).toEqual([
+		"typescript",
+		"reviewer",
+		"security",
+		"security",
+	]);
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("calls a human when reviews keep coming to nothing", async () => {
+	const world = await published([
+		reviewed(),
+		{ output: "fine", usage },
+		{ fail: "crash" },
+		{ output: "fine", usage },
+	]);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.github.comments.get(7)?.at(-1)?.body).toContain(
+		"3 reviews in a row",
+	);
+});
+
+it("reviews one after the other when the project allows no more", async () => {
+	const world = await published([reviewed(), reviewed()], {
+		...reviewing,
+		budgets: { maxConcurrentReviewers: 1, maxTokensPerTicket: 1_000 },
+	});
+	const work = world.nextWork();
+	await world.run(work);
+	expect(JSON.parse(work.outputs().runs ?? "")).toEqual([0]);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("asks for a human's approval of a protected change", async () => {
+	const world = setup(
+		[{ ...works, edit: { "package.json": "{}\n" } }, reviewed(), reviewed()],
+		reviewing,
+	);
+	world.github.addIssue(7, ticket);
+	await world.run(world.authorize());
+	await world.settle();
+	expect(world.labels()).toEqual(["needs-approval"]);
+});
+
+it.each([
+	["the review App cannot comment", "POST", "reviews"],
+	["the check cannot be written", "POST", "check-runs"],
+	["the ticket's records cannot be read", "GET", "git/ref/factory/state"],
+])("finishes a review that was interrupted because %s", async (_case, method, path) => {
+	const world = await published([reviewed(), reviewed()]);
+	const work = world.nextWork();
+	await work.decide();
+	await work.agent();
+	const { github, pull } = world;
+	const place =
+		path === "reviews" ? `/pulls/${pull.number}/reviews` : `/${path}`;
+	if (method === "POST") github.breakNext(method, place);
+	else
+		github.failures.push(
+			...Array.from({ length: 4 }, () => () => Error("socket hang up")),
+		);
+	await expect(work.publish()).rejects.toThrow();
+	await work.publish();
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	expect(github.reviews.get(pull.number)).toHaveLength(2);
+	expect(github.checkRuns).toHaveLength(1);
 });

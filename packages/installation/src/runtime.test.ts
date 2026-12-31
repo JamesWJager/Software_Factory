@@ -126,6 +126,15 @@ it("gives the workflow its jobs once the project named its credentials", () => {
 	expect(text).toContain("timeout-minutes: 120");
 });
 
+it("needs an App of its own for reviews", () => {
+	const { edit, verify } = installed();
+	edit(
+		".factory/config.yml",
+		() => "autonomyLevel: 3\nidentities: { engineering: { appId: 1 } }\n",
+	);
+	expect(verify().join("\n")).toContain("needs identities.review");
+});
+
 it("updates a workflow the project adjusted and keeps its time limits", () => {
 	const { projectRoot, edit } = installed();
 	edit(workflow, (text) => `# ours\n${text.replace(": 10", ": 20")}`);

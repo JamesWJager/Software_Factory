@@ -599,3 +599,55 @@ it.concurrent("hands over a file that took the place of a folder", async () => {
 	expect(report.outcome).toBe("succeeded");
 	expect(changed(base)).toContain("A\tsrc");
 });
+
+it.concurrent("lets a reviewer compare a change, but not make one", async () => {
+	const { run, source, base, output } = setup();
+	write(source, "src/a.ts", "b");
+	git(source, "add", "-A");
+	git(source, "-c", "user.name=x", "-c", "user.email=x", "commit", "-qm", "b");
+	const head = git(source, "rev-parse", "HEAD");
+	let seen = "";
+	const finding = {
+		severity: "major",
+		path: "src/a.ts",
+		line: 1,
+		problem: "It is b.",
+		evidence: "The file says b.",
+		expected: "It says a.",
+	};
+	const answer = {
+		status: "reviewed",
+		summary: "Read it.",
+		findings: [finding],
+	};
+	const report = await run(
+		acting(
+			(directory) => {
+				seen = git(directory, "diff", base, "HEAD", "--", "src/a.ts");
+				write(directory, "src/a.ts", "c");
+			},
+			{ output: answer },
+		),
+		{
+			request: { task: "review", base: head, against: base, canEdit: false },
+		},
+	);
+	expect(seen).toContain("-a\n");
+	expect(seen).toContain("+b\n");
+	expect(report).toMatchObject({
+		outcome: "succeeded",
+		answer,
+		hasChange: false,
+	});
+	expect(existsSync(join(output, "change.bundle"))).toBe(false);
+	const { evidence: _, ...unproven } = finding;
+	expect(
+		await run(
+			acting(() => {}, { output: { ...answer, findings: [unproven] } }),
+			{
+				output: temporary(),
+				request: { task: "review", base: head, against: base, canEdit: false },
+			},
+		),
+	).toMatchObject({ outcome: "rejected" });
+});

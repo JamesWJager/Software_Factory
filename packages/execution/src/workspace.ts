@@ -65,13 +65,16 @@ function contentOf(directory: string, path: string) {
 export async function prepareWorkspace(options: {
 	source: string;
 	base: string;
+	/** Another commit that the agent can compare with. */
+	against?: string | undefined;
 	environment: Record<string, string | undefined>;
 	/** Variables to pass on, beyond what every process needs. */
 	allowed: readonly string[];
 	/** Names that must not be present at all. */
 	forbiddenSecrets: readonly string[];
 }) {
-	const { source, base, environment, allowed, forbiddenSecrets } = options;
+	const { source, base, against, environment, allowed, forbiddenSecrets } =
+		options;
 	// An agent can read what its parent process was started with.
 	for (const name of [...jobCredentials, ...forbiddenSecrets])
 		if (environment[name]) throw Error(`${name} must not be where agents run`);
@@ -116,6 +119,17 @@ export async function prepareWorkspace(options: {
 			// The agent's own repository: the same commit, and no remote.
 			await git(directory, ["init", "-q"]);
 			await git(directory, ["fetch", "-q", "--depth=1", copy.root, base]);
+			if (against !== undefined) {
+				await copy.inCopy(
+					"fetch",
+					"-q",
+					"--no-tags",
+					"--depth=1",
+					source,
+					against,
+				);
+				await git(directory, ["fetch", "-q", "--depth=1", copy.root, against]);
+			}
 			await git(directory, ["update-ref", "--no-deref", "HEAD", base]);
 			await git(directory, ["reset", "-q"]);
 		} finally {

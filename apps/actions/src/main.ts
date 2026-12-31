@@ -31,14 +31,19 @@ const connect: Connect = async (purpose) => {
 	const config = loadProjectConfig(
 		join(environment.GITHUB_WORKSPACE ?? "", configPath),
 	);
-	const { engineering } = config.identities;
+	const { engineering, review } = config.identities;
 	const { token, login } = await authenticate({
 		transport: fetchTransport,
 		config,
-		// The workflow hands the key over under one name, whatever the secret's.
-		secrets: engineering
-			? { [engineering.privateKeySecret]: environment.FACTORY_ENGINEERING_KEY }
-			: {},
+		// The workflow hands keys over under fixed names, whatever the secrets'.
+		secrets: {
+			...(engineering && {
+				[engineering.privateKeySecret]: environment.FACTORY_ENGINEERING_KEY,
+			}),
+			...(review && {
+				[review.privateKeySecret]: environment.FACTORY_REVIEW_KEY,
+			}),
+		},
 		repository,
 		projectRepository: repository,
 		purpose,

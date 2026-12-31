@@ -24,6 +24,7 @@ import {
 	change,
 	load,
 	type Pending,
+	type Review,
 	type State,
 	shortHash,
 	type TicketDocument,
@@ -37,6 +38,7 @@ import type {
 	TicketTracker,
 } from "./ports.js";
 
+export type { Review } from "./documents.js";
 export type * from "./ports.js";
 
 type Of<T extends TicketEvent["type"]> = Extract<TicketEvent, { type: T }>;
@@ -52,19 +54,26 @@ export type PlainEvent = Of<
 	| "returned"
 >;
 type Refusal = "not-available" | "not-permitted" | "blocked" | "escalated";
-export type Claim =
-	| {
-			claimed: true;
-			limits: RunLimits;
-			record: TicketRecord;
-			/** The words that were authorized. Work from these alone. */
-			title: string;
-			body: string;
-			author: string;
-			contentDigest: string;
-	  }
+/** The words that were authorized. Work from these alone. */
+type Words = {
+	title: string;
+	body: string;
+	author: string;
+	contentDigest: string;
+};
+type Refused =
 	| { claimed: false; reason: "budget"; limits: DenialReason[] }
 	| { claimed: false; reason: Refusal };
+export type Claim =
+	| ({ claimed: true; limits: RunLimits; record: TicketRecord } & Words)
+	| Refused;
+export type ReviewClaim =
+	| ({
+			claimed: true;
+			runs: { runId: string; agent: string; limits: RunLimits }[];
+			record: TicketRecord;
+	  } & Words)
+	| Refused;
 export type RunResult =
 	| {
 			type: "published";
@@ -302,6 +311,8 @@ export function ticketOrchestrator(options: {
 			record: document?.record,
 			/** The words that the latest authorization covers. */
 			authorizedContent: document?.authorized?.content,
+			workers: document?.workers ?? [],
+			reviews: document?.reviews ?? [],
 			ledger,
 			usage: ticketUsage(ledger, ticket),
 		};
@@ -436,6 +447,8 @@ export function ticketOrchestrator(options: {
 	async function claim(input: {
 		ticket: number;
 		runId: string;
+		/** The agent that will do the work, and so cannot review it. */
+		agent: string;
 		atMost?: RunLimits;
 		/** How long the run can take, with everything around it. */
 		holdSeconds?: number;
@@ -444,8 +457,6 @@ export function ticketOrchestrator(options: {
 		const content = await tracker.read(ticket);
 		const authorization = await tracker.authorization(ticket);
 		const blockers = await tracker.openBlockers(ticket);
-		const { title, body, author, contentDigest } = content;
-		const words = { title, body, author, contentDigest };
 
 		const result = await update<Claim>(ticket, (state) => {
 			const current = known(state, ticket);
@@ -463,7 +474,7 @@ export function ticketOrchestrator(options: {
 				});
 			const grant = (limits: RunLimits, record: TicketRecord) => ({
 				message,
-				result: { claimed: true, limits, record, ...words } as const,
+				result: { claimed: true, limits, record, ...wordsOf(content) } as const,
 			});
 
 			const mine = state.ledger.runs.find((run) => run.runId === runId);
@@ -517,9 +528,10 @@ export function ticketOrchestrator(options: {
 					...(scheduled && { document: waiting }),
 				};
 			}
+			const workers = new Set([...(current.workers ?? []), input.agent]);
 			return {
 				...grant(admission.limits, next.document.record),
-				document: next.document,
+				document: { ...next.document, workers: [...workers] },
 				ledger: admission.ledger,
 			};
 		});
@@ -565,7 +577,7 @@ export function ticketOrchestrator(options: {
 		if (
 			next.result.kind === "applied" &&
 			result.type === "released" &&
-			failuresInARow(ledger, ticket) >= patienceWithFailures
+			failuresInARow(ledger, ticket, "implementer") >= patienceWithFailures
 		) {
 			const reason = `${patienceWithFailures} runs in a row ended without a result. Their logs say why`;
 			return {
@@ -608,6 +620,167 @@ export function ticketOrchestrator(options: {
 		);
 		await carryOut(ticket);
 		return answer;
+	}
+
+	/**
+	 * Gives reviews of one commit to runs, as many as the budget allows at once.
+	 * An agent that worked on the change is refused, whoever chose it.
+	 */
+	async function claimReviews(input: {
+		ticket: number;
+		head: string;
+		runs: { runId: string; agent: string }[];
+		atMost?: RunLimits;
+		holdSeconds?: number;
+	}): Promise<ReviewClaim> {
+		const { ticket, head, runs, atMost = {}, holdSeconds } = input;
+		const content = await tracker.read(ticket);
+		const result = await update<ReviewClaim>(ticket, (state) => {
+			const current = known(state, ticket);
+			const message = `Review #${ticket}`;
+			const refuse = (reason: Refusal, document?: TicketDocument) => ({
+				message,
+				result: { claimed: false, reason } as const,
+				...(document && { document }),
+			});
+			const work = nextWork(config, current.record);
+			if (
+				work?.task !== "review" ||
+				work.head !== head ||
+				activeRuns(state, ticket).length
+			)
+				return refuse("not-available");
+			const own = runs.find(({ agent }) => current.workers?.includes(agent));
+			if (own)
+				throw Error(`${own.agent} worked on #${ticket} and cannot review it`);
+			if (content.contentDigest !== current.authorized?.content)
+				return refuse(
+					"escalated",
+					advance(current, {
+						id: `review-refused:${runs[0]?.runId}`,
+						type: "escalated",
+						reason: "The ticket changed after it was authorized",
+					}).document,
+				);
+			const at = now();
+			const request = {
+				ticket,
+				role: "reviewer" as const,
+				at: at.toISOString(),
+				...(holdSeconds !== undefined && {
+					until: new Date(at.getTime() + holdSeconds * 1000).toISOString(),
+				}),
+			};
+			let { ledger } = state;
+			const admitted: Extract<ReviewClaim, { claimed: true }>["runs"] = [];
+			for (const [index, { runId, agent }] of runs.entries()) {
+				// A run reserves all that is left, so each may have only its share.
+				const probe = admitRun(config, ledger, { ...request, runId, atMost });
+				const admission = probe.admitted
+					? admitRun(config, ledger, {
+							...request,
+							runId,
+							atMost: share(probe.limits, runs.length - index),
+						})
+					: probe;
+				// The others get their turn when these have ended.
+				if (!admission.admitted && admitted.length) break;
+				if (!admission.admitted) {
+					const spent = admission.reasons.filter((r) => usedUp.includes(r));
+					if (spent.length && !admission.waitForActiveRuns)
+						return refuse(
+							"escalated",
+							advance(current, {
+								id: `review-refused:${runId}`,
+								type: "escalated",
+								reason: `This ticket has used up: ${spent.join(", ")}`,
+							}).document,
+						);
+					const { scheduled: _, ...waiting } = current;
+					return {
+						message,
+						result: {
+							claimed: false,
+							reason: "budget",
+							limits: admission.reasons,
+						},
+						document: waiting,
+					};
+				}
+				ledger = admission.ledger;
+				admitted.push({ runId, agent, limits: admission.limits });
+			}
+			const done = (current.reviews ?? []).filter((review) => review.result);
+			return {
+				message,
+				ledger,
+				result: {
+					claimed: true,
+					runs: admitted,
+					record: current.record,
+					...wordsOf(content),
+				},
+				document: {
+					...current,
+					reviews: [
+						...done,
+						...admitted.map(({ runId, agent }) => ({ runId, agent, head })),
+					],
+				},
+			};
+		});
+		await carryOut(ticket);
+		return result;
+	}
+
+	/**
+	 * Ends one review. Without a result, another run has to do it again. A result
+	 * for a commit that is no longer the latest is kept, but decides nothing.
+	 */
+	async function finishReview(input: {
+		ticket: number;
+		runId: string;
+		usage: Settlement["usage"];
+		estimated?: true;
+		outcome: Settlement["outcome"];
+		result?: Omit<NonNullable<Review["result"]>, "at">;
+	}) {
+		const { ticket, result, ...settlement } = input;
+		const { runId } = settlement;
+		await update(ticket, (state) => {
+			const current = known(state, ticket);
+			const message = `Finish review of #${ticket}`;
+			const entry = state.ledger.runs.find((run) => run.runId === runId);
+			if (entry?.role !== "reviewer" || entry.ticket !== ticket)
+				throw Error(`Run ${runId} never reviewed #${ticket}`);
+			// It was given up, or this is a repetition.
+			if (entry.settled) return { message, result: undefined };
+			const ledger = settleRun(state.ledger, settlement);
+			const reviews = (current.reviews ?? []).flatMap((review) =>
+				review.runId !== runId
+					? [review]
+					: result
+						? [{ ...review, result: { ...result, at: now().toISOString() } }]
+						: [],
+			);
+			const document = { ...current, reviews };
+			const isHopeless =
+				!result &&
+				failuresInARow(ledger, ticket, "reviewer") >= patienceWithFailures;
+			return {
+				message,
+				result: undefined,
+				ledger,
+				document: isHopeless
+					? advance(document, {
+							id: `run:${runId}:escalated`,
+							type: "escalated",
+							reason: `${patienceWithFailures} reviews in a row ended without a result. Their logs say why`,
+						}).document
+					: document,
+			};
+		});
+		await carryOut(ticket);
 	}
 
 	/** Records the combined verdict of checks and reviews on one commit. */
@@ -663,17 +836,12 @@ export function ticketOrchestrator(options: {
 		for (const { runId, role } of expired) {
 			const usage = "unknown";
 			if (role !== "implementer") {
-				await update(ticket, (state) => ({
-					result: undefined,
-					message: `Release stale run for #${ticket}`,
-					ledger: state.ledger.runs.find((r) => r.runId === runId)?.settled
-						? state.ledger
-						: settleRun(state.ledger, {
-								runId,
-								outcome: "infrastructure-failure",
-								usage,
-							}),
-				}));
+				await finishReview({
+					ticket,
+					runId,
+					outcome: "infrastructure-failure",
+					usage,
+				});
 				continue;
 			}
 			// It may have published its work and stopped before saying so.
@@ -791,6 +959,14 @@ export function ticketOrchestrator(options: {
 			);
 			if (!authorization || latest?.content !== contentDigest) return;
 		}
+		await resume(ticket);
+	}
+
+	/** Starts whatever a ticket needs next, unless a run already works on it. */
+	async function resume(ticket: number) {
+		const state = await load(await store.snapshot(), ticket);
+		const work = state.document && nextWork(config, state.document.record);
+		if (!work || activeRuns(state, ticket).length) return;
 		await options.schedule(ticket, work);
 		await update(ticket, (state) => ({
 			result: undefined,
@@ -827,9 +1003,12 @@ export function ticketOrchestrator(options: {
 		authorize,
 		read,
 		record,
+		resume,
 		triage,
 		claim,
+		claimReviews,
 		finish,
+		finishReview,
 		review,
 		recover,
 	};
@@ -837,18 +1016,48 @@ export function ticketOrchestrator(options: {
 
 const activeRuns = ({ ledger }: State, ticket: number) =>
 	ledger.runs.filter((run) => run.ticket === ticket && !run.settled);
-/** Runs that ended without a result since one last had any, or since a person took over. */
-function failuresInARow(ledger: Ledger, ticket: number) {
-	const settled = ledger.runs.filter(
-		({ ticket: other, role, settled }) =>
-			other === ticket && role === "implementer" && settled,
+/**
+ * Runs that came to nothing since the last one that did not, or since a person
+ * took over. A useless answer counts for reviews, which have no attempts.
+ */
+function failuresInARow(
+	{ runs }: Ledger,
+	ticket: number,
+	role: "implementer" | "reviewer",
+) {
+	const settled = runs.filter(
+		(run) => run.ticket === ticket && run.role === role && run.settled,
 	);
-	const lastOther = settled.findLastIndex(
+	const useful =
+		role === "reviewer" ? ["succeeded"] : ["succeeded", "rejected"];
+	const last = settled.findLastIndex(
 		({ settled }) =>
-			settled?.outcome !== "infrastructure-failure" || settled.attemptForgiven,
+			settled?.attemptForgiven || useful.includes(settled?.outcome ?? ""),
 	);
-	return settled.length - 1 - lastOther;
+	return settled.length - 1 - last;
 }
+
+/** An equal part of what is left. Time is not used up, so all get it in full. */
+const share = (
+	{ runtimeSeconds, ...limits }: RunLimits,
+	parts: number,
+): RunLimits => ({
+	...(runtimeSeconds !== undefined && { runtimeSeconds }),
+	...Object.fromEntries(
+		Object.entries(limits).map(([meter, limit]) => [
+			meter,
+			/cost/i.test(meter) ? limit / parts : Math.floor(limit / parts),
+		]),
+	),
+});
+
+type Content = Awaited<ReturnType<TicketTracker["read"]>>;
+const wordsOf = ({ title, body, author, contentDigest }: Content) => ({
+	title,
+	body,
+	author,
+	contentDigest,
+});
 const isFinished = (state: State, ticket: number) =>
 	state.document?.record.state === "completed" &&
 	!state.document.pending.length &&

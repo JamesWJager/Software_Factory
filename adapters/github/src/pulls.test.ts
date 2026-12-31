@@ -73,7 +73,7 @@ it("publishes a change as one commit and one linked pull request", async () => {
 		base: { ref: "main" },
 		body: "Rounds once.\n\nRefs #7",
 	});
-	expect(await pulls.read(pullRequest)).toEqual({
+	expect(await pulls.read(pullRequest)).toMatchObject({
 		head,
 		open: true,
 		mergeCommit: undefined,

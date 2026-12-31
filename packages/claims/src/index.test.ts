@@ -83,7 +83,7 @@ async function ready(world: World, ticket = 7) {
 	return factory;
 }
 const claim = (factory: ReturnType<World["start"]>, runId = "run-1") =>
-	factory.claim({ ticket: 7, runId });
+	factory.claim({ ticket: 7, runId, agent: "typescript" });
 
 it("takes a ticket from triage to review", async () => {
 	const world = setup();
@@ -125,7 +125,9 @@ it("counts simultaneous claims of different tickets against one budget", async (
 	for (const ticket of [1, 2, 3, 4]) await ready(world, ticket);
 	const results = await Promise.all(
 		[1, 2, 3, 4].map((ticket) =>
-			world.start().claim({ ticket, runId: `run-${ticket}` }),
+			world
+				.start()
+				.claim({ ticket, runId: `run-${ticket}`, agent: "typescript" }),
 		),
 	);
 	expect(results.filter((result) => result.claimed)).toHaveLength(2);
@@ -567,8 +569,8 @@ it("retries soon when only a free slot was missing", async () => {
 	);
 	await ready(world, 1);
 	const factory = await ready(world, 2);
-	await factory.claim({ ticket: 1, runId: "run-1" });
-	await factory.claim({ ticket: 2, runId: "run-2" });
+	await factory.claim({ ticket: 1, runId: "run-1", agent: "react" });
+	await factory.claim({ ticket: 2, runId: "run-2", agent: "react" });
 	world.tasks();
 	await world.start().recover();
 	expect(world.tasks()).toEqual([[2, "implement"]]);
@@ -862,7 +864,48 @@ it("keeps a run within the time its job has", async () => {
 		await factory.claim({
 			ticket: 7,
 			runId: "run-1",
+			agent: "typescript",
 			atMost: { runtimeSeconds: 300 },
 		}),
 	).toMatchObject({ claimed: true, limits: { runtimeSeconds: 300 } });
+});
+
+it("refuses a review by an agent that worked on the change", async () => {
+	const world = setup();
+	const factory = await ready(world);
+	await claim(factory);
+	const result = { type: "published", pullRequest: 9, head: a } as const;
+	await factory.finish({ ticket: 7, runId: "run-1", usage, result });
+	const runs = (agent: string) => [{ runId: `review.${agent}`, agent }];
+	await expect(
+		factory.claimReviews({ ticket: 7, head: a, runs: runs("typescript") }),
+	).rejects.toThrow("typescript worked on #7 and cannot review it");
+	expect(
+		await factory.claimReviews({ ticket: 7, head: b, runs: runs("reviewer") }),
+	).toEqual({ claimed: false, reason: "not-available" });
+	expect(
+		await factory.claimReviews({ ticket: 7, head: a, runs: runs("reviewer") }),
+	).toMatchObject({ claimed: true });
+});
+
+it("shares what is left of a budget between simultaneous reviews", async () => {
+	const world = setup(
+		"autonomyLevel: 3\nbudgets: { maxTokensPerTicket: 101, maxCostPerTicket: 3, maxRuntimeSeconds: 60 }",
+	);
+	const factory = await ready(world);
+	await claim(factory);
+	const result = { type: "published", pullRequest: 9, head: a } as const;
+	await factory.finish({ ticket: 7, runId: "run-1", usage, result });
+	const agents = ["reviewer", "security", "qa"];
+	const answer = await factory.claimReviews({
+		ticket: 7,
+		head: a,
+		runs: agents.map((agent) => ({ runId: agent, agent })),
+	});
+	expect(answer).toMatchObject({
+		claimed: true,
+		runs: [30, 30, 31].map((tokens) => ({
+			limits: { tokens, aiCost: 1, runtimeSeconds: 60 },
+		})),
+	});
 });

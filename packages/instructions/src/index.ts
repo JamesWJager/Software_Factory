@@ -8,7 +8,7 @@ import {
 	type RunTask,
 	withoutFrontmatter,
 } from "../../registry/src/index.js";
-import { quote } from "./ticket.js";
+import { quote, quoteChange } from "./ticket.js";
 
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
@@ -130,16 +130,30 @@ const taskRules: Record<RunTask, (config: ProjectConfig) => string> = {
 - Run the project's own checks before you finish, and say which ones ran and how they ended.
 - Answer "completed" with a title and a description for the pull request: what changed, why, and how it was verified. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
 	review:
-		() => `Your task is to review one proposed change against its ticket and the project's standards.
+		() => `Your task is to review one proposed change. You did not write it, and nobody else has judged it yet.
 
-- Judge only what the change does. Do not edit files.
-- Report a problem only when you can name the place, what goes wrong and what should happen instead.`,
+- You are in a copy of the project with the change applied. Your changes to files are thrown away.
+- Judge the change against every acceptance criterion of the ticket and the project's documented standards. Read the documents that the project's guidance refers to as they were before the change, for example with "git show <commit>:<path>".
+- Run the project's checks where they help you. A claim in the change's description is no evidence.
+- Report only problems that the change causes or fails to solve, in your field and beyond it. A preference is a suggestion at most.
+- Each finding names the place, what goes wrong and when, what shows it, and what should happen instead. "critical" is for lost or exposed data and for work that cannot be used, "major" for wrong behavior or a missed criterion. Both keep the change from being merged. "minor" and "suggestion" do not.
+- Answer "reviewed" with a summary of what you checked, how, and what you could not check, and with your findings. An empty list says that you looked and found nothing.`,
 };
 
-const taskRequest: Record<RunTask, (ticket: number) => string> = {
-	implement: (ticket) => `Implement ticket #${ticket}.`,
-	review: (ticket) => `Review the change for ticket #${ticket}.`,
+/** What a reviewer needs to know about a change. */
+type ReviewedChange = {
+	/** The commit it starts from. */
+	against: string;
+	/** The words of the pull request. Anybody may have written them. */
+	title: string;
+	body: string;
 };
+
+function requestFor(task: RunTask, ticket: number, change?: ReviewedChange) {
+	if (task === "implement") return `Implement ticket #${ticket}.`;
+	if (!change) throw Error("A review needs a change");
+	return `${quoteChange(change)}\n\nReview the change for ticket #${ticket}. "git diff ${commit.parse(change.against)} HEAD" shows it.`;
+}
 
 /**
  * Puts together what an agent is told for one task. Trusted guidance goes into
@@ -156,6 +170,7 @@ export function assembleInstructions({
 	agent,
 	task,
 	ticket,
+	change,
 }: {
 	factoryRoot: string;
 	projectRoot: string;
@@ -171,6 +186,8 @@ export function assembleInstructions({
 		body: string;
 		contentDigest: string;
 	};
+	/** Only a review has one. */
+	change?: ReviewedChange | undefined;
 }): {
 	instructions: string;
 	prompt: string;
@@ -210,7 +227,7 @@ export function assembleInstructions({
 				`<${kind} name="${name}" from="${origin}">\n${text}\n</${kind}>`,
 		),
 	].join("\n\n");
-	const prompt = `${quote(ticket)}\n\n${taskRequest[task](ticket.number)}`;
+	const prompt = `${quote(ticket)}\n\n${requestFor(task, ticket.number, change)}`;
 	return {
 		instructions,
 		prompt,

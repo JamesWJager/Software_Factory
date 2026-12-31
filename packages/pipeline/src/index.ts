@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type {
 	RunResult,
 	TicketTracker,
@@ -6,11 +5,6 @@ import type {
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { Change } from "../../contracts/src/index.js";
-import { executionRequestSchema } from "../../execution/src/index.js";
-import {
-	type assembleInstructions,
-	provenanceSchema,
-} from "../../instructions/src/index.js";
 import { nextWork, type TicketRecord } from "../../lifecycle/src/index.js";
 import {
 	type Candidate,
@@ -18,6 +12,19 @@ import {
 	triageTicket,
 } from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
+import {
+	type Assemble,
+	type HandedRun,
+	type Handoff,
+	handRun,
+	nothingUsed,
+	type Times,
+} from "./handoff.js";
+import {
+	type ChangeReader,
+	type ReviewPublisher,
+	reviewSteps,
+} from "./review.js";
 
 /** What made the factory start, whoever reported it. */
 export type FactoryEvent =
@@ -34,22 +41,10 @@ export type FactoryEvent =
 	| { kind: "recover" }
 	| { kind: "ignored"; reason: string };
 
-/** What a trusted job hands to the job that runs an agent, and to the next. */
-export const handoffSchema = z.strictObject({
-	version: z.literal(1),
-	request: executionRequestSchema,
-	provenance: provenanceSchema,
-});
-export type Handoff = z.infer<typeof handoffSchema>;
+export { type Handoff, handoffSchema } from "./handoff.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
-type Assemble = (
-	task: Pick<
-		Parameters<typeof assembleInstructions>[0],
-		"agent" | "task" | "ticket"
-	>,
-) => ReturnType<typeof assembleInstructions>;
-type Publisher = {
+type Publisher = ChangeReader & {
 	foreignBranch(record: TicketRecord): Promise<string | undefined>;
 	publish(input: {
 		record: TicketRecord;
@@ -61,15 +56,11 @@ type Publisher = {
 };
 
 /** Tasks that have a job. The factory does not start others yet. */
-export const runnableTasks: readonly string[] = ["triage", "implement"];
-
-const nothingUsed = {
-	tokens: 0,
-	requests: 0,
-	aiCost: 0,
-	infrastructureCost: 0,
-	generatedTickets: 0,
-};
+export const runnableTasks: readonly string[] = [
+	"triage",
+	"implement",
+	"review",
+];
 
 /**
  * The trusted steps between a ticket and its pull request. A run of an agent
@@ -83,15 +74,17 @@ export function ticketPipeline(options: {
 	tracker: Pick<TicketTracker, "read" | "openBlockers" | "authorization"> &
 		Pick<TicketTracker, "commentOnce">;
 	pulls: Publisher;
+	reviews: ReviewPublisher | undefined;
+	/** Agents that review every change. */
+	required: string[];
 	assemble: Assemble;
 	/** The trusted commit that this process works from. */
 	base: string;
-	/** The most time the job that runs an agent leaves it. */
-	runtimeSeconds: number;
-	/** The most time all jobs of a run can take, waiting for machines included. */
-	holdSeconds: number;
+	times: Times;
 }) {
-	const { config, team, factory, tracker, pulls, assemble, base } = options;
+	const { config, team, factory, tracker, pulls, assemble, base, times } =
+		options;
+	const review = reviewSteps(options);
 
 	/** Decides on a ticket by rules alone, for the words it has now. */
 	async function triage(ticket: number, runId: string): Promise<string> {
@@ -131,59 +124,47 @@ export function ticketPipeline(options: {
 			});
 			return { note: `#${ticket}: ${reason}` };
 		}
-		const { runtimeSeconds, holdSeconds } = options;
+		const words = await factory.read(ticket);
+		const routing = routeTicket(config, team, words);
+		if (routing.kind !== "assigned") {
+			const reason = "The rules no longer assign an agent to this ticket";
+			await factory.record(ticket, {
+				id: `unroutable:${runId}`,
+				type: "escalated",
+				reason,
+			});
+			return { note: `#${ticket}: ${reason}` };
+		}
+		const { lead } = routing;
 		const claim = await factory.claim({
 			ticket,
 			runId,
-			atMost: { runtimeSeconds },
-			holdSeconds,
+			agent: lead,
+			atMost: { runtimeSeconds: times.runtimeSeconds },
+			holdSeconds: times.holdSeconds,
 		});
 		if (!claim.claimed)
 			return { note: `#${ticket} was not claimed: ${claim.reason}` };
-		const { title, body, author, contentDigest, limits, record } = claim;
+		const { title, body, contentDigest, limits, record } = claim;
 		try {
-			const routing = routeTicket(config, team, { title, body, author });
-			if (routing.kind !== "assigned") {
-				await factory.finish({
-					ticket,
-					runId,
-					usage: nothingUsed,
-					result: { type: "released" },
-				});
-				await factory.record(ticket, {
-					id: `unroutable:${runId}`,
-					type: "escalated",
-					reason: "The rules no longer assign an agent to this ticket",
-				});
-				return { note: `#${ticket} has no agent any more` };
-			}
-			const { instructions, prompt, provenance } = assemble({
-				agent: routing.lead,
-				task: "implement",
-				ticket: { number: ticket, title, body, contentDigest },
-			});
-			const { model } = config.execution;
-			const handoff = handoffSchema.parse({
-				version: 1,
-				request: {
-					version: 1,
-					runId,
-					ticket,
+			if (contentDigest !== words.contentDigest)
+				throw Error(`#${ticket} changed while its work was prepared`);
+			const run = handRun({
+				config,
+				assemble,
+				times,
+				limits,
+				task: {
+					agent: lead,
 					task: "implement",
-					agent: routing.lead,
-					base: record.head ?? base,
-					canEdit: true,
-					instructions,
-					prompt,
-					...(model && { model }),
-					limits: {
-						...limits,
-						runtimeSeconds: limits.runtimeSeconds ?? runtimeSeconds,
-					},
+					ticket: { number: ticket, title, body, contentDigest },
 				},
-				provenance,
+				run: { runId, base: record.head ?? base, canEdit: true },
 			});
-			return { handoff, note: `#${ticket} goes to ${routing.lead}` };
+			return {
+				handoff: { version: 1, runs: [run] },
+				note: `#${ticket} goes to ${lead}`,
+			};
 		} catch (error) {
 			// Nothing ran, so the ticket must not wait until the claim expires.
 			await factory.finish({
@@ -200,28 +181,38 @@ export function ticketPipeline(options: {
 	 * Ends what an earlier attempt of the same workflow left. GitHub starts
 	 * another attempt only when all jobs of the one before have ended.
 	 */
-	async function endEarlierAttempt(record: TicketRecord, runId: string) {
-		const { runId: held, ticket } = record;
+	async function endEarlierAttempt(ticket: number, runId: string) {
 		const [, workflow, attempt] = /^(.*)-(\d+)$/.exec(runId) ?? [];
-		const [, other, before] = /^(.*)-(\d+)$/.exec(held ?? "") ?? [];
-		if (held && workflow === other && Number(before) < Number(attempt))
-			await factory.finish({
-				ticket,
-				runId: held,
-				usage: "unknown",
-				result: { type: "released" },
-			});
+		const { ledger } = await factory.read(ticket);
+		for (const run of ledger.runs) {
+			const [, other, before] = /^(.*)-(\d+)(\.[\w-]+)?$/.exec(run.runId) ?? [];
+			if (
+				run.ticket !== ticket ||
+				run.settled ||
+				workflow !== other ||
+				Number(before) >= Number(attempt)
+			)
+				continue;
+			const ended = { ticket, runId: run.runId, usage: "unknown" as const };
+			if (run.role === "reviewer")
+				await factory.finishReview({
+					...ended,
+					outcome: "infrastructure-failure",
+				});
+			else await factory.finish({ ...ended, result: { type: "released" } });
+		}
 	}
 
 	async function work(ticket: number, runId: string) {
 		const { record: found } = await factory.read(ticket);
 		if (!found) return { note: `#${ticket} is not open here` };
-		await endEarlierAttempt(found, runId);
+		await endEarlierAttempt(ticket, runId);
 		const { record = found } = await factory.read(ticket);
 		// The records decide. A message that asks for work can be old or forged.
 		const next = nextWork(config, record)?.task;
 		if (next === "triage") return { note: await triage(ticket, runId) };
 		if (next === "implement") return implement(ticket, runId);
+		if (next === "review") return review.begin(ticket, runId);
 		return { note: `#${ticket} needs nothing that has a job: ${record.state}` };
 	}
 
@@ -266,12 +257,23 @@ export function ticketPipeline(options: {
 		return numbers.filter((_, index) => found[index]);
 	}
 
-	/**
-	 * Ends a run with what a trusted check made of its output. Only an accepted
-	 * change of the run that still holds the ticket is published.
-	 */
+	/** Ends runs with what a trusted check made of the output of each. */
 	async function publish(
-		{ request: { runId, ticket }, provenance }: Handoff,
+		handoff: Handoff,
+		verdicts: Verdict[],
+	): Promise<string> {
+		const [run] = handoff.runs;
+		const [verdict] = verdicts;
+		if (!run || !verdict || verdicts.length !== handoff.runs.length)
+			throw Error("Every run needs a verdict");
+		return run.request.task === "review"
+			? review.end(handoff, verdicts)
+			: publishChange(run, verdict);
+	}
+
+	/** Publishes only an accepted change of the run that still holds the ticket. */
+	async function publishChange(
+		{ request: { runId, ticket }, provenance }: HandedRun,
 		verdict: Verdict,
 	): Promise<string> {
 		const { usage, estimated } = verdict.settlement;
@@ -345,6 +347,8 @@ export function ticketPipeline(options: {
 				);
 				await finish({ type: "failed" });
 				return `The run for #${ticket} was rejected: ${verdict.reason}`;
+			case "reviewed":
+				throw Error(`${runId} answered another task`);
 			case "infrastructure-failure":
 				await explain(`A run ended without a result: ${verdict.reason}`);
 				await finish({ type: "released" });

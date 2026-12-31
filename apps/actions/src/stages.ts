@@ -7,10 +7,12 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { checkPublisher } from "../../../adapters/github/src/checks.js";
 import type { GitHubClient } from "../../../adapters/github/src/client.js";
 import { readEvent, workStarter } from "../../../adapters/github/src/events.js";
 import { issueTracker } from "../../../adapters/github/src/issues.js";
 import { pullRequests } from "../../../adapters/github/src/pulls.js";
+import { reviewPublisher } from "../../../adapters/github/src/reviews.js";
 import { stateStore } from "../../../adapters/github/src/state.js";
 import { ticketOrchestrator } from "../../../packages/claims/src/index.js";
 import {
@@ -36,17 +38,20 @@ import {
 	ticketPipeline,
 } from "../../../packages/pipeline/src/index.js";
 import { resolveProjectTeam } from "../../../packages/registry/src/index.js";
-import { validateRun } from "../../../packages/validation/src/index.js";
+import {
+	type Verdict,
+	validateRun,
+} from "../../../packages/validation/src/index.js";
 
 export type Environment = Record<string, string | undefined>;
 type Connection = { client: GitHubClient; login: string };
 /** Gets access to the project for one purpose, or fails. */
 export type Connect = (
-	purpose: "manage-tickets" | "publish-change",
+	purpose: "manage-tickets" | "publish-change" | "publish-review",
 ) => Promise<Connection>;
 
 /** Variables with a key that no job with an agent in it may hold. */
-export const trustedSecrets = ["FACTORY_ENGINEERING_KEY"];
+export const trustedSecrets = ["FACTORY_ENGINEERING_KEY", "FACTORY_REVIEW_KEY"];
 export const providerSecret = "FACTORY_PROVIDER_KEY";
 const requestFile = "request.json";
 const minute = 60;
@@ -86,9 +91,12 @@ async function prepare(options: {
 		baseBranch: await changes.client.defaultBranch(),
 	});
 	const base = headOf(projectRoot);
+	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	const pipeline = ticketPipeline({
 		config,
-		team: resolveProjectTeam(factoryRoot, projectRoot, config).agents,
+		team: team.agents,
+		required: team.required,
+		reviews: await reviewsBy(connect, config),
 		factory: ticketOrchestrator({
 			config,
 			store: stateStore(tickets.client),
@@ -108,9 +116,20 @@ async function prepare(options: {
 				config,
 			}),
 		base,
-		...timesOf(factoryRoot, projectRoot, config, factoryRevision),
+		times: timesOf(factoryRoot, projectRoot, config, factoryRevision),
 	});
 	return { pipeline, config, base };
+}
+
+/** What the review App does, if the project has one. */
+async function reviewsBy(connect: Connect, config: ProjectConfig) {
+	const { review } = config.identities;
+	if (!review) return undefined;
+	const { client, login } = await connect("publish-review");
+	return {
+		publish: reviewPublisher(client, { self: login }).publish,
+		check: checkPublisher(client, { appId: review.appId }).publish,
+	};
 }
 
 /** How long an agent may work, and how long its ticket is held for it. */
@@ -183,11 +202,30 @@ export async function decide(options: {
 		writeFileSync(join(directory, requestFile), text);
 		appendFileSync(
 			required(environment, "GITHUB_OUTPUT"),
-			`trusted=${base}\nbase=${handoff.request.base}\nrequest=${digest(text)}\n`,
+			Object.entries(outputsFor(handoff, base, text))
+				.map(([name, value]) => `${name}=${value}\n`)
+				.join(""),
 		);
 	}
 	return note;
 }
+
+/** What the jobs after this one need before they can read the request. */
+function outputsFor({ runs }: Handoff, trusted: string, text: string) {
+	const { base, against } = runs[0]?.request ?? {};
+	return {
+		trusted,
+		base,
+		// Comparing needs an older commit too, and nobody knows how old it is.
+		history: against === undefined ? 1 : 0,
+		request: digest(text),
+		runs: JSON.stringify(runs.map((_, index) => index)),
+	};
+}
+
+/** The folder for the result of one run, by its place in the request. */
+const resultOf = (environment: Environment, index: number) =>
+	join(required(environment, "FACTORY_RESULTS"), `factory-result-${index}`);
 
 /** Runs the agent. Nothing here can reach GitHub. */
 export async function runAgent(options: {
@@ -195,12 +233,15 @@ export async function runAgent(options: {
 	provider: ExecutionProvider;
 }): Promise<string> {
 	const { environment, provider } = options;
-	const { request } = readHandoff(environment);
-	if (request.runId !== runIdOf(environment))
+	const index = Number(required(environment, "FACTORY_RUN"));
+	const request = readHandoff(environment).runs[index]?.request;
+	if (!request) throw Error(`There is no run ${index} in the request`);
+	const own = runIdOf(environment);
+	if (request.runId !== own && !request.runId.startsWith(`${own}.`))
 		throw Error(
 			'This run has ended, and another one would not be counted. Use "Re-run all jobs" instead',
 		);
-	const output = required(environment, "FACTORY_RESULT");
+	const output = resultOf(environment, index);
 	mkdirSync(output, { recursive: true });
 	const report = await execute({
 		provider,
@@ -213,7 +254,7 @@ export async function runAgent(options: {
 	return `The run ${report.outcome}${report.reason ? `: ${report.reason}` : ""}`;
 }
 
-/** Checks what the agent's job left, publishes it if it may, and ends the run. */
+/** Checks what the agents' jobs left, publishes what it may, and ends the runs. */
 export async function publish(options: {
 	factoryRoot: string;
 	environment: Environment;
@@ -222,14 +263,19 @@ export async function publish(options: {
 	const { environment } = options;
 	const handoff = readHandoff(environment);
 	const { pipeline, config } = await prepare(options);
-	const output = required(environment, "FACTORY_RESULT");
-	// The job before this one may have ended without leaving anything.
-	mkdirSync(output, { recursive: true });
-	const verdict = await validateRun({
-		output,
-		source: required(environment, "FACTORY_SOURCE"),
-		request: handoff.request,
-		config,
-	});
-	return pipeline.publish(handoff, verdict);
+	const verdicts: Verdict[] = [];
+	for (const [index, { request }] of handoff.runs.entries()) {
+		const output = resultOf(environment, index);
+		// The job for this run may have ended without leaving anything.
+		mkdirSync(output, { recursive: true });
+		verdicts.push(
+			await validateRun({
+				output,
+				source: required(environment, "FACTORY_SOURCE"),
+				request,
+				config,
+			}),
+		);
+	}
+	return pipeline.publish(handoff, verdicts);
 }
