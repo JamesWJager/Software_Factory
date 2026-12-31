@@ -364,6 +364,13 @@ export function ticketOrchestrator(options: {
 		};
 	}
 
+	/** Whether somebody approved a ticket and no triage has seen it yet. */
+	async function isUnread({ record, assessedGrant }: TicketDocument) {
+		if (record.state !== "needs-triage") return false;
+		const authorization = await tracker.authorization(record.ticket);
+		return authorization !== undefined && authorization.grant !== assessedGrant;
+	}
+
 	/**
 	 * Shows the recorded state on the ticket. Another process can save a newer
 	 * state meanwhile, so this ends only when what it showed is still true.
@@ -373,6 +380,8 @@ export function ticketOrchestrator(options: {
 		for (;;) {
 			const { document } = await load(await store.snapshot(), ticket);
 			if (!document || document.record.state === shown) return;
+			// Taking an approval off would look like a refusal. Triage reads it next.
+			if (await isUnread(document)) return;
 			shown = document.record.state;
 			await tracker.setState(ticket, document.record.state);
 		}
@@ -706,6 +715,9 @@ export function ticketOrchestrator(options: {
 			},
 		);
 		await carryOut(ticket);
+		// An approval that covers other words does not stay on the ticket.
+		if (authorization && result.kind === "unauthorized")
+			await showState(ticket);
 		return result;
 	}
 

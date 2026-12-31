@@ -27,7 +27,7 @@ The orchestrator maps these states to the project's ticket tracker. Only eligibl
 
 The GitHub adapter follows these rules.
 
-Each state is an issue label. A ticket needs exactly one. The factory adds the new label before it removes the old one, so an interrupted change leaves two rather than none, and repeating it finishes the job.
+Each state is an issue label. A ticket needs exactly one. The factory adds the new label before it removes the old one, so an interrupted change leaves two rather than none, and repeating it finishes the job. It leaves the labels alone while an approval waits to be read, which takes about a minute.
 
 Someone with write, maintain or admin access authorizes work by adding `ready-for-agent`. The factory checks who added it, because an issue form or a person with less access can set the same label. A label added by another App does not count, even with a person's token, and neither does one on a closed ticket.
 

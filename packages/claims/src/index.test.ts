@@ -400,6 +400,54 @@ it("notices an answer, a new ticket and a human handing work back", async () => 
 	expect((await factory.read(1)).record?.state).toBe("needs-triage");
 });
 
+it.each([
+	["beside the first label", false],
+	["in place of the first label", true],
+])("leaves an approval %s alone until it has read it", async (_case, isMoved) => {
+	const world = setup();
+	const { github } = world;
+	github.addIssue(7, { labels: [{ name: "needs-triage" }] });
+	const factory = world.start();
+	await factory.open(7);
+	if (isMoved) Object.assign(github.issues.get(7) ?? {}, { labels: [] });
+	github.label(7, "ready-for-agent", "owner");
+	const approved = world.labels();
+	await factory.sync(7);
+	expect(world.labels()).toEqual(approved);
+	const { contentDigest } = await factory.read(7);
+	const decide = (id: string, digest: string) =>
+		factory.triage({
+			ticket: 7,
+			id,
+			contentDigest: digest,
+			decision: { kind: "unauthorized" },
+		});
+	expect(await decide("1", contentDigest)).toMatchObject({ kind: "applied" });
+	expect(world.labels()).toEqual(["ready-for-agent"]);
+});
+
+it("takes an approval off that does not cover the ticket's words", async () => {
+	const world = setup();
+	const { github } = world;
+	github.addIssue(7, { labels: [{ name: "needs-triage" }] });
+	const factory = world.start();
+	await factory.open(7);
+	const { contentDigest } = await factory.read(7);
+	github.label(7, "ready-for-agent", "owner");
+	await factory.authorize({ ticket: 7, contentDigest, at: github.now });
+	Object.assign(github.issues.get(7) ?? {}, { body: "Something else" });
+	const { contentDigest: changed } = await factory.read(7);
+	expect(
+		await factory.triage({
+			ticket: 7,
+			id: "1",
+			contentDigest: changed,
+			decision: { kind: "unauthorized" },
+		}),
+	).toEqual({ kind: "unauthorized" });
+	expect(world.labels()).toEqual(["needs-triage"]);
+});
+
 it("does not assess a ticket again while it waits for authorization", async () => {
 	const world = setup();
 	const { github } = world;
