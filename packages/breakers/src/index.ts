@@ -48,13 +48,13 @@ const breakers = {
 } satisfies Record<Breaker, { stops: PausableOperation[]; what: string }>;
 const breakerSchema = z.enum(Object.keys(breakers) as [Breaker]);
 
-const incidentSchema = z.strictObject({
+const problemSchema = z.strictObject({
 	breaker: breakerSchema,
 	at: z.iso.datetime(),
 	ticket: z.number().int().positive(),
 	detail: z.string(),
 });
-type Incident = z.infer<typeof incidentSchema>;
+type Problem = z.infer<typeof problemSchema>;
 
 const pauseSchema = z.strictObject({
 	id: z.string().regex(/^\w+$/),
@@ -62,7 +62,7 @@ const pauseSchema = z.strictObject({
 	operations: z.array(operationSchema),
 	at: z.iso.datetime(),
 	/** What made it necessary. */
-	incidents: z.array(incidentSchema),
+	problems: z.array(problemSchema),
 	/** The issue that tells people about it, and that they close to end it. */
 	notice: z.number().int().positive().optional(),
 	/** The person who ended it. */
@@ -76,11 +76,11 @@ export type Pause = z.infer<typeof pauseSchema>;
 
 /** Problems that still count, and every pause there has been. */
 export const operationsSchema = z.strictObject({
-	incidents: z.array(incidentSchema),
+	problems: z.array(problemSchema),
 	pauses: z.array(pauseSchema),
 });
 export type Operations = z.infer<typeof operationsSchema>;
-export const nothingPaused: Operations = { incidents: [], pauses: [] };
+export const nothingPaused: Operations = { problems: [], pauses: [] };
 
 const day = 86_400_000;
 /** Older problems say little about how the factory works now. */
@@ -107,13 +107,11 @@ function trip(
 	operations: Operations,
 	breaker: Breaker,
 	at: string,
-	incidents: Incident[],
+	problems: Problem[],
 ): Operations {
 	const { pauses } = operations;
 	return {
-		incidents: operations.incidents.filter(
-			(other) => other.breaker !== breaker,
-		),
+		problems: operations.problems.filter((other) => other.breaker !== breaker),
 		pauses: [
 			...pauses,
 			{
@@ -121,7 +119,7 @@ function trip(
 				breaker,
 				operations: breakers[breaker].stops,
 				at,
-				incidents,
+				problems,
 			},
 		],
 	};
@@ -133,19 +131,19 @@ const isTripped = (operations: Operations, breaker: Breaker) =>
 export function count(
 	{ breakers: limits }: ProjectConfig,
 	operations: Operations,
-	incident: Incident,
+	problem: Problem,
 ): Operations {
-	const { breaker, at } = incident;
+	const { breaker, at } = problem;
 	// It is known already. Counting starts again when a person has dealt with it.
 	if (isTripped(operations, breaker)) return operations;
-	const incidents = [
-		...operations.incidents.filter(
+	const problems = [
+		...operations.problems.filter(
 			(other) => new Date(at).getTime() - new Date(other.at).getTime() < memory,
 		),
-		incident,
+		problem,
 	];
-	const same = incidents.filter((other) => other.breaker === breaker);
-	const next = { ...operations, incidents };
+	const same = problems.filter((other) => other.breaker === breaker);
+	const next = { ...operations, problems };
 	return same.length >= (limits[breaker] ?? Number.POSITIVE_INFINITY)
 		? trip(next, breaker, at, same)
 		: next;
@@ -153,10 +151,10 @@ export function count(
 
 /** Starts a count of problems in a row again, because something went well. */
 export const forget = (operations: Operations, breaker: Breaker): Operations =>
-	operations.incidents.some((other) => other.breaker === breaker)
+	operations.problems.some((other) => other.breaker === breaker)
 		? {
 				...operations,
-				incidents: operations.incidents.filter(
+				problems: operations.problems.filter(
 					(other) => other.breaker !== breaker,
 				),
 			}
@@ -166,7 +164,7 @@ export const forget = (operations: Operations, breaker: Breaker): Operations =>
 export function watchSpending(
 	{ breakers: { dailyAiCost: most } }: ProjectConfig,
 	operations: Operations,
-	{ ticket, at }: Pick<Incident, "ticket" | "at">,
+	{ ticket, at }: Pick<Problem, "ticket" | "at">,
 	spentSince: (start: Date) => number,
 ): Operations {
 	const breaker = "dailyAiCost";
@@ -207,14 +205,14 @@ const names: Record<PausableOperation, string> = {
 /** The words of the issue that tells people about a pause. */
 export function noticeOf(pause: Pause) {
 	const stopped = pause.operations.map((operation) => names[operation]);
-	const { length } = pause.incidents;
+	const { length } = pause.problems;
 	return {
 		title: `The factory paused ${stopped.join(" and ")}`,
 		body: [
 			pause.breaker === "dailyAiCost"
 				? "The agents spent more within a day than the project allows."
 				: `There were ${length} ${breakers[pause.breaker].what}.`,
-			pause.incidents
+			pause.problems
 				.map(({ at, ticket, detail }) =>
 					`- ${at}, ticket ${ticket}: ${detail}`.replace(/\s+/g, " "),
 				)

@@ -150,6 +150,8 @@ const ledgerPath = "ledger.json";
 const operationsDocumentSchema = operationsSchema.extend({
 	version: z.literal(1),
 });
+const operationsDocument = (operations: Operations) =>
+	operationsDocumentSchema.parse({ version: 1, ...operations });
 const operationsPath = "operations.json";
 const auditPath = (ticket: number) => `audit/${ticket}.json`;
 const ticketPath = (ticket: number) => `tickets/${ticket}.json`;
@@ -225,20 +227,46 @@ export type Decision<T> = { result: T; message: string } & Partial<State>;
 /**
  * Reads, decides and saves as one step. When somebody else saved in between,
  * the decision is made again from what is there now, so two processes can never
- * both act on the same state. The ticket, the ledger, the pauses and the audit
- * records change together, so nothing happens without a record of it.
+ * both act on the same state.
  */
-export async function change<T>(
+async function save<T>(
 	store: StateStore,
 	wait: (milliseconds: number) => Promise<void>,
-	ticket: number,
-	decide: (state: State) => Decision<T>,
+	what: string,
+	decide: (base: Snapshot) => Promise<{
+		result: T;
+		message: string;
+		changes: Record<string, unknown>;
+	}>,
 ): Promise<T> {
 	const attempts = 20;
 	for (let attempt = 1; attempt <= attempts; attempt++) {
 		const base = await store.snapshot();
+		const { result, message, changes } = await decide(base);
+		if (
+			!Object.keys(changes).length ||
+			(await store.commit(base, changes, message))
+		)
+			return result;
+		// Spread the writers out, so that they do not keep meeting.
+		await wait(Math.random() * 200 * attempt);
+	}
+	throw Error(`${what} changed too often to save a decision`);
+}
+
+/**
+ * Decides about one ticket. The ticket, the ledger, the pauses and the audit
+ * records change together, so a decision always comes with its record.
+ */
+export const change = <T>(
+	store: StateStore,
+	wait: (milliseconds: number) => Promise<void>,
+	ticket: number,
+	decide: (state: State) => Decision<T>,
+): Promise<T> =>
+	save(store, wait, `Ticket #${ticket}`, async (base) => {
 		const state = await load(base, ticket);
-		const next = decide(state);
+		const { result, message, ...next } = decide(state);
 		const changes: Record<string, unknown> = {};
 		if (next.document && next.document !== state.document) {
 			const { trail = [], ...document } = next.document;
@@ -247,19 +275,26 @@ export async function change<T>(
 				changes[auditPath(ticket)] = await withTrail(base, ticket, trail);
 		}
 		if (next.operations && next.operations !== state.operations)
-			changes[operationsPath] = operationsDocumentSchema.parse({
-				version: 1,
-				...next.operations,
-			});
+			changes[operationsPath] = operationsDocument(next.operations);
 		if (next.ledger && next.ledger !== state.ledger)
 			changes[ledgerPath] = { version: 1, ledger: next.ledger };
-		if (
-			!Object.keys(changes).length ||
-			(await store.commit(base, changes, next.message))
-		)
-			return next.result;
-		// Spread the writers out, so that they do not keep meeting.
-		await wait(Math.random() * 200 * attempt);
-	}
-	throw Error(`Ticket #${ticket} changed too often to save a decision`);
-}
+		return { result, message, changes };
+	});
+
+/** Changes what is recorded about pauses, whatever tickets do meanwhile. */
+export const changeOperations = (
+	store: StateStore,
+	wait: (milliseconds: number) => Promise<void>,
+	message: string,
+	decide: (operations: Operations) => Operations,
+): Promise<boolean> =>
+	save(store, wait, "The pauses", async (base) => {
+		const operations = await loadOperations(base);
+		const next = decide(operations);
+		const isChanged = next !== operations;
+		return {
+			result: isChanged,
+			message,
+			changes: isChanged ? { [operationsPath]: operationsDocument(next) } : {},
+		};
+	});

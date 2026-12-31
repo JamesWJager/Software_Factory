@@ -32,10 +32,16 @@ const patterns: RegExp[] = [
 	/\bgithub_pat_\w{16,}/g,
 	/\bsk-[A-Za-z0-9_-]{16,}/g,
 	/\bxox[a-z]-[A-Za-z0-9-]{10,}/g,
+	/\bnpm_\w{16,}/g,
+	/\bglpat-[\w-]{16,}/g,
+	/\bAIza[\w-]{16,}/g,
+	/(?<=\bhooks\.slack\.com\/)[\w/-]+/g,
 	/\b(AKIA|ASIA)[A-Z0-9]{16}\b/g,
 	/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
 	/(?<=\bbearer )[\w.~+/=-]{8,}/gi,
 	/(?<=\bbasic )[A-Za-z0-9+/]{8,}={0,2}/gi,
+	// Settings whose name says that their value is secret.
+	/(?<=(secret|token|passw(or)?d|passphrase|(api|access|private)[_-]?key)[\w-]{0,40}["']?\s{0,3}[=:]\s{0,3}["']?)[^\s"',;[]{8,}/gi,
 	/(?<=:\/\/[^\s/:@]*:)[^\s/@]+(?=@)/g,
 ];
 

@@ -31,6 +31,12 @@ it.each([
 	["a signed token", `eyJhbGciOi.eyJpc3MiOi.${"c2ln".repeat(5)}`],
 	["a bearer header", "Bearer abcdef0123456789"],
 	["a basic header", "basic YWJjOmRlZg=="],
+	["a package token", token("npm_")],
+	["a GitLab token", token("glpat-")],
+	["a Google key", token("AIza")],
+	["a Slack address", "https://hooks.slack.com/services/T0/B0/a1B2a1B2"],
+	["a variable", "AWS_SECRET_ACCESS_KEY=a1B2/a1B2+a1B2"],
+	["a setting", '"db_password": "a1B2-hunter2"'],
 	["a URL password", "https://user:hunter2pass@example.com"],
 	[
 		"a private key",
@@ -51,6 +57,14 @@ it.each([
 		"abcdef01",
 	])
 		expect(text).not.toContain(part);
+});
+
+it("keeps ordinary words about secrets", () => {
+	for (const text of [
+		"The token expired, and maxTokensPerTicket: 10000 is too low",
+		"src/password.ts:12 has no test",
+	])
+		expect(redact(text)).toBe(text);
 });
 
 it("removes known secrets, also when they are encoded", () => {

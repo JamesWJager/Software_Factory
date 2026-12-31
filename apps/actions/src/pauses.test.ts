@@ -55,14 +55,14 @@ it("pauses merges after a broken one until somebody closes the notice", async ()
 	const at = new Date().toISOString();
 	const operations = {
 		version: 1,
-		incidents: [],
+		problems: [],
 		pauses: [
 			{
 				id: "p1",
 				breaker: "failedVerifications",
 				operations: ["merge"],
 				at,
-				incidents: [
+				problems: [
 					{
 						breaker: "failedVerifications",
 						at,

@@ -336,12 +336,20 @@ export function ticketPipeline(options: {
 	/** Reports on several tickets. A problem with one has not stopped the rest. */
 	function summary(
 		quiet: string,
-		{ notes, failures }: Awaited<ReturnType<typeof verifyAll>>,
+		{
+			notes,
+			failures,
+		}: {
+			notes: string[];
+			failures: { ticket?: number; message: string }[];
+		},
 	) {
 		if (!failures.length) return { note: notes.join("\n") || quiet };
 		throw Error(
-			`Some tickets could not be brought up to date:\n${failures
-				.map(({ ticket, message }) => `#${ticket}: ${message}`)
+			`Some things could not be brought up to date:\n${failures
+				.map(({ ticket, message }) =>
+					ticket === undefined ? message : `#${ticket}: ${message}`,
+				)
 				.join("\n")}`,
 		);
 	}

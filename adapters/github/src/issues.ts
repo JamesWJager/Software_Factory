@@ -37,6 +37,18 @@ const eventSchema = z.object({
 	created_at: z.iso.datetime().optional(),
 	actor: user.nullish(),
 	label: z.object({ name: z.string() }).optional(),
+	/** Where another issue or a pull request mentions this one. */
+	source: z
+		.object({
+			issue: z
+				.object({
+					pull_request: z
+						.object({ merged_at: z.iso.datetime().nullish() })
+						.nullish(),
+				})
+				.nullish(),
+		})
+		.nullish(),
 	/** Set when a commit did it through its message. */
 	commit_id: z.string().nullish(),
 	/** Set when an App acted with a person's token. */
@@ -321,7 +333,16 @@ export function issueTracker(client: GitHubClient, self: string) {
 				eventSchema,
 			);
 			const last = events.findLast(({ event }) => event === "closed");
+			const closedAt = new Date(last?.created_at ?? 0).getTime();
+			// GitHub does not say when a merge did it, only that they coincide.
+			const isByMerge = events.some(({ source }) => {
+				const mergedAt = source?.issue?.pull_request?.merged_at;
+				return (
+					mergedAt && Math.abs(closedAt - new Date(mergedAt).getTime()) < 60_000
+				);
+			});
 			const isByHand =
+				!isByMerge &&
 				last?.actor?.type === "User" &&
 				!last.performed_via_github_app &&
 				!last.commit_id;

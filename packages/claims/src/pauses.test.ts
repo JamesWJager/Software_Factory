@@ -56,7 +56,7 @@ it("stops new work after too many failures until a person resumes it", async () 
 	expect(pauses(world)).toEqual([]);
 	await runOn(world, 2, failed, { detail: `It left ghp_${"x".repeat(36)}` });
 	expect(pauses(world)).toMatchObject([
-		{ operations: ["implementation"], incidents: [{}, {}] },
+		{ operations: ["implementation"], problems: [{}, {}] },
 	]);
 	const [notice, ...others] = notices(world);
 	expect(others).toEqual([]);
@@ -148,8 +148,24 @@ it("stops all agents once they spent too much within a day", async () => {
 	expect(pauses(world)).toHaveLength(1);
 });
 
-it("counts changes that fail the project's checks, and unsettled disputes", async () => {
-	const world = setup(settings("failedChecks: 2, unresolvedDisputes: 1"));
+it("counts the cost of runs that were under way when a pause ended", async () => {
+	const world = setup(settings("dailyAiCost: 5"));
+	const factory = await ready(world, 2);
+	const claim = { ticket: 2, runId: "run-2", agent: "typescript" };
+	await factory.claim(claim);
+	await runOn(world, 1, published(9), { usage: { aiCost: 5 } });
+	world.later(1);
+	world.github.close(notices(world)[0]?.number ?? 0, "owner");
+	await factory.recover();
+	world.later(1);
+	const costs = { ...usage, aiCost: 5 };
+	const result = published(10);
+	await factory.finish({ ticket: 2, runId: "run-2", usage: costs, result });
+	expect(pauses(world)).toHaveLength(2);
+});
+
+it("counts changes that fail the project's checks in a row", async () => {
+	const world = setup(settings("failedChecks: 2"));
 	const review = (ticket: number, failedChecks?: string[]) =>
 		world.start().review({
 			ticket,
@@ -169,7 +185,7 @@ it("counts changes that fail the project's checks, and unsettled disputes", asyn
 	expect(pauses(world)).toMatchObject([
 		{
 			breaker: "failedChecks",
-			incidents: [{ ticket: 3, detail: `ci failed on ${a}` }, { ticket: 4 }],
+			problems: [{ ticket: 3, detail: `ci failed on ${a}` }, { ticket: 4 }],
 		},
 	]);
 });
@@ -256,6 +272,62 @@ it("holds back every merge while the development branch is broken", async () => 
 	expect(world.gates).toHaveLength(3);
 });
 
+it("lets the repair in even if opening its ticket was interrupted", async () => {
+	const world = setup(settings("createdTickets: 1"));
+	await mergeable(world, 1);
+	world.github.loseAnswerTo("POST", "/issues");
+	await merge(world, 1, false).catch(() => {});
+	await world.start().recover();
+	const [repair, ...others] = [...world.github.issues.values()].filter(
+		({ body }) => body?.startsWith("<!-- factory:corrective "),
+	);
+	expect(others).toEqual([]);
+	expect(pauses(world)).toMatchObject([
+		{ breaker: "failedVerifications" },
+		{ breaker: "createdTickets" },
+	]);
+	world.gates.length = 0;
+	await mergeable(world, repair?.number ?? 0);
+	expect(world.gates).toMatchObject([{ isPaused: false }]);
+});
+
+it("holds merges back again when one breaks while a pause ends", async () => {
+	const world = setup();
+	await mergeable(world, 1, 2, 3, 4);
+	await merge(world, 1, false);
+	const show = world.gates.push.bind(world.gates);
+	let count = 0;
+	// GitHub breaks down after the first commit was let go.
+	world.gates.push = (gate) => {
+		if (++count > 1) throw Error("GitHub is down");
+		return show(gate);
+	};
+	world.later(1);
+	const first = notices(world)[0]?.number ?? 0;
+	world.github.close(first, "owner");
+	await expect(world.start().readNotice(first)).rejects.toThrow(
+		"GitHub is down",
+	);
+	world.later(1);
+	await merge(world, 2, false);
+	// People can end the new pause, although not every commit shows it.
+	expect(notices(world)).toHaveLength(2);
+	await expect(world.start().readNotice(first)).rejects.toThrow();
+	world.gates.push = show;
+	world.gates.length = 0;
+	expect(await world.start().readNotice(first)).toBe("unchanged");
+	const held = world.gates.filter(({ evidence }) => evidence === "paused-p2");
+	expect(held.length).toBeGreaterThanOrEqual(2);
+	expect(held.every(({ isPaused }) => isPaused)).toBe(true);
+	expect(world.gates.some(({ evidence }) => /^resumed/.test(evidence))).toBe(
+		false,
+	);
+	expect(pauses(world)).toMatchObject([
+		{ shown: "resumed" },
+		{ shown: "paused" },
+	]);
+});
+
 it("opens no more tickets of its own once there are too many", async () => {
 	const world = setup(settings("createdTickets: 1, failedVerifications: 5"));
 	await mergeable(world, 1, 2);
@@ -297,6 +369,12 @@ it("finishes an interrupted pause, and replaces a notice that is gone", async ()
 		await start().recover();
 		// A commit message closed it, and nobody may have meant that.
 		expect(pauses(world)[0].resumed).toBeUndefined();
+		// A merged pull request did, which GitHub reports as its author's act.
+		github.close(notice?.number ?? 0, "owner");
+		github.mention(notice?.number ?? 0, github.now.toISOString());
+		await start().recover();
+		expect(pauses(world)[0].resumed).toBeUndefined();
+		github.now = new Date(github.now.getTime() + 3_600_000);
 		github.close(notice?.number ?? 0, "owner");
 		await start().recover();
 		expect(pauses(world)[0].resumed).toMatchObject({ by: "owner" });
@@ -354,4 +432,19 @@ it("records who did what to which commit, what it cost and what came of it", asy
 	// A repetition adds nothing.
 	await merge(world, 1, true);
 	expect(audit(world, 1)).toEqual(entries);
+});
+
+it("records what a run reports after it was given up, once", async () => {
+	const world = setup();
+	const factory = await ready(world, 1);
+	await factory.claim({ ticket: 1, runId: "slow", agent: "typescript" });
+	world.later(24);
+	await factory.recover();
+	const late = { ticket: 1, runId: "slow", usage, result: published(11) };
+	await factory.finish(late);
+	await factory.finish(late);
+	expect(audit(world, 1).slice(-2)).toMatchObject([
+		{ type: "run-ended", usage: "unknown" },
+		{ type: "run-ended", usage, detail: "It reported after it was given up" },
+	]);
 });
