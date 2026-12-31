@@ -164,7 +164,11 @@ it("rehearses the certification of a release", async () => {
 	expect(github.pulls.size).toBe(1);
 
 	// Removing it keeps what people wrote.
-	removeInstallation(projectRoot, planRemoval(projectRoot).digest);
+	removeInstallation(
+		process.cwd(),
+		projectRoot,
+		planRemoval(process.cwd(), projectRoot).digest,
+	);
 	const isLeft = (path: string) => existsSync(join(projectRoot, path));
 	expect(isLeft(configPath)).toBe(true);
 	expect(isLeft("src/a.ts")).toBe(true);

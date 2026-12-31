@@ -214,31 +214,82 @@ export const defaultTimeouts = (entryPoint: EntryPoint) =>
 		),
 	);
 
-const writtenJobs = z.object({
-	jobs: z.record(
-		z.string(),
-		z.object({
-			steps: z.array(
-				z.object({ with: z.record(z.string(), z.unknown()).optional() }),
-			),
-		}),
-	),
-});
-/** The secrets a workflow uses, whatever the configuration names today. */
-export function writtenSecrets(text: string): EntryPointSecrets | undefined {
-	let found: unknown;
+function parseOrNothing(text: string): unknown {
 	try {
-		found = parse(text);
+		return parse(text);
 	} catch {
 		return undefined;
 	}
-	const { data } = writtenJobs.safeParse(found);
+}
+const adjustable = z.looseObject({
+	jobs: z.record(z.string(), z.looseObject({ "timeout-minutes": minutes })),
+});
+const object = z.record(z.string(), z.unknown()).catch({});
+/** Every step of a workflow. What does not look like one is left out. */
+function stepsOf(text: string) {
+	const { jobs } = object.parse(parseOrNothing(text));
+	return Object.values(object.parse(jobs)).flatMap((job) =>
+		z
+			.array(object)
+			.catch([])
+			.parse(object.parse(job).steps)
+			.map(({ uses, with: inputs }) => ({
+				uses,
+				inputs: object.parse(inputs),
+			})),
+	);
+}
+/**
+ * What a workflow names as the factory's runtime: a commit, or anything else
+ * that the project put there. Nothing when it does not run the factory.
+ */
+export function runtimeOf(text: string): string | undefined {
+	return stepsOf(text)
+		.flatMap(
+			({ uses }) =>
+				/\/actions\/runtime@(.+)$/.exec(
+					typeof uses === "string" ? uses : "",
+				)?.[1] ?? [],
+		)
+		.at(0);
+}
+
+/** The factory commit a workflow is pinned to. */
+export function pinnedRevision(text: string): string | undefined {
+	const found = runtimeOf(text);
+	return found && /^[a-f0-9]{40}$/.test(found) ? found : undefined;
+}
+
+/**
+ * What a workflow says apart from what the project may adjust, or nothing when
+ * it is no workflow with such limits. Comments, formatting and the order of keys
+ * do not count.
+ */
+export function withoutAdjustments(text: string): string | undefined {
+	const { data } = adjustable.safeParse(parseOrNothing(text));
+	if (!data) return undefined;
+	for (const job of Object.values(data.jobs))
+		delete (job as Record<string, unknown>)["timeout-minutes"];
+	const sorted = (_: string, value: unknown) =>
+		typeof value === "object" && value !== null && !Array.isArray(value)
+			? Object.fromEntries(
+					Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)),
+				)
+			: value;
+	try {
+		return JSON.stringify(data, sorted);
+	} catch {
+		// It refers to itself, which setup never writes.
+		return undefined;
+	}
+}
+
+/** The secrets a workflow uses, whatever the configuration names today. */
+export function writtenSecrets(text: string): EntryPointSecrets | undefined {
 	const inputs = Object.assign(
 		{},
-		...Object.values(data?.jobs ?? {}).flatMap(({ steps }) =>
-			steps.map((step) => step.with),
-		),
-	);
+		...stepsOf(text).map((step) => step.inputs),
+	) as Record<string, unknown>;
 	const [engineering, provider, review] = [
 		"engineering-key",
 		"provider-key",
@@ -246,7 +297,7 @@ export function writtenSecrets(text: string): EntryPointSecrets | undefined {
 	].map(
 		(input) =>
 			/^\$\{\{ secrets\.([A-Z_][A-Z0-9_]*) \}\}$/.exec(
-				String(inputs[input]),
+				typeof inputs[input] === "string" ? inputs[input] : "",
 			)?.[1],
 	);
 	return engineering && provider
@@ -280,11 +331,7 @@ export function readAdjustments(
 	} catch {
 		return { problem: "It is not a valid workflow" };
 	}
-	const parsed = z
-		.looseObject({
-			jobs: z.record(z.string(), z.looseObject({ "timeout-minutes": minutes })),
-		})
-		.safeParse(found);
+	const parsed = adjustable.safeParse(found);
 	const timeouts = Object.fromEntries(
 		Object.entries(parsed.data?.jobs ?? {}).map(([name, job]) => [
 			name,

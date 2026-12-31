@@ -54,7 +54,7 @@ Record an excerpt for each result, and the commit it is about. Take out names, k
 | Budget controls exercised | Set `maxCostPerTicket` to a few cents, and approve a new ticket | Its first run stops at the limit. No second one starts, and the ticket goes to a human with what is used up |
 | Failed run recovered | Cancel a workflow run while its `agent` job works, before you set a cost limit | The ticket returns to the queue, and another run finishes it |
 | Repeatable installation | Run `setup` and `provision` again | Every file reads `unchanged`, and `provision` has nothing to create |
-| Safe uninstall preserving existing resources | Run `uninstall` and approve its digest | The lockfile and the workflow go. `.factory/config.yml` stays because you edited it, and so do your own files, tickets and pull requests |
+| Safe uninstall preserving existing resources | Turn the ruleset off. Run `uninstall`, approve its digest, and push the result | The lockfile and the workflow go, and new tickets start nothing. `.factory/config.yml` stays because you edited it, and so do your own files, tickets and pull requests |
 | Independent developer completes setup from documentation | Ask somebody who has not seen the factory | They reach a green `doctor` without help |
 
 Start with the row about a failed run. Nobody knows what a cancelled run used, so the factory charges it everything it was given. With a limit, that is all the ticket or the month had left. Without one, it counts as nothing, so the limit at your provider is what protects you here. Then set `maxCostPerTicket` and `maxMonthlyAiCost` in `.factory/config.yml` to what you authorized.

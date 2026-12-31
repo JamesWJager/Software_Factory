@@ -1,6 +1,7 @@
 import type { ProjectConfig } from "../../config/src/index.js";
 import {
 	entryPointOf,
+	pinnedRevision,
 	readAdjustments,
 	renderEntryPoint,
 	workflowPath,
@@ -16,7 +17,7 @@ export function proposeWorkflow(
 	current: string | undefined,
 ): { content: string; isOurs: boolean } {
 	const entryPoint = entryPointOf(factoryRoot, config, revision);
-	const pinned = /runtime@([a-f0-9]{40})\b/.exec(current ?? "")?.[1];
+	const pinned = pinnedRevision(current ?? "");
 	const read =
 		current !== undefined && pinned !== undefined
 			? readAdjustments(current, {
@@ -40,6 +41,21 @@ export function proposeWorkflow(
 				: renderEntryPoint(entryPoint, read.adjustments),
 		isOurs: true,
 	};
+}
+
+/**
+ * Whether this is what setup writes for a configuration, at the commit that the
+ * workflow names, apart from what the project may adjust.
+ */
+export function isWrittenBySetup(
+	factoryRoot: string,
+	config: ProjectConfig,
+	workflow: string,
+): boolean {
+	const revision = pinnedRevision(workflow);
+	if (revision === undefined) return false;
+	const entryPoint = entryPointOf(factoryRoot, config, revision);
+	return !("problem" in readAdjustments(workflow, entryPoint));
 }
 
 /** Says why a project's workflow must not run this revision, if it must not. */
