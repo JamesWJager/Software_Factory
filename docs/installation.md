@@ -75,7 +75,7 @@ Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the conf
 
 Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write. The workflow also goes when you changed only its time limits, comments or formatting. If you changed more, it stays and goes on starting the factory until you delete it, and the preview says so.
 
-Nothing on GitHub is removed: the labels, the environments with their secrets, the Apps and the ruleset stay. Turn the ruleset off or delete it before you merge the removal. Without the factory nobody reports the check `Factory / merge-eligibility`, so the ruleset would block every pull request, the removal included.
+Nothing on GitHub is removed: the labels, the environments with their secrets, the Apps and the ruleset stay. If the ruleset is on, turn it off or delete it before you merge the removal. Without the factory nobody reports the check `Factory / merge-eligibility`, so the ruleset would block every pull request into the default branch, the removal included.
 
 ## Resolve skills and teams
 

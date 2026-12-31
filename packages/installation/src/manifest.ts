@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { workflowPath } from "../../distribution/src/index.js";
+import {
+	withoutAdjustments,
+	workflowPath,
+} from "../../distribution/src/index.js";
 import { digest, readProjectFile, writeProjectFile } from "./files.js";
 
 export const configPath = ".factory/config.yml";
@@ -14,10 +17,21 @@ const recordedFileSchema = z.strictObject({
 	digest: sha256.nullable(),
 	/** The content before the factory first wrote, or null if there was none. */
 	previous: z.string().nullable(),
+	/** The digest without what the project may adjust, if there is such a thing. */
+	unadjusted: sha256.optional(),
 	/** What a write that has not been confirmed was going to leave behind. */
 	pending: sha256.optional(),
 });
 export type RecordedFile = z.infer<typeof recordedFileSchema>;
+
+/** What to remember about a file that was written. */
+export function recordOf(path: string, content: string) {
+	const rest = path === workflowPath ? withoutAdjustments(content) : undefined;
+	return {
+		digest: digest(content),
+		...(rest !== undefined && { unadjusted: digest(rest) }),
+	};
+}
 
 /**
  * The installation manifest: what the factory owns and what was there before.

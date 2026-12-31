@@ -214,6 +214,16 @@ export const defaultTimeouts = (entryPoint: EntryPoint) =>
 		),
 	);
 
+function parseOrNothing(text: string): unknown {
+	try {
+		return parse(text);
+	} catch {
+		return undefined;
+	}
+}
+const adjustable = z.looseObject({
+	jobs: z.record(z.string(), z.looseObject({ "timeout-minutes": minutes })),
+});
 const writtenJobs = z.object({
 	jobs: z.record(
 		z.string(),
@@ -224,15 +234,27 @@ const writtenJobs = z.object({
 		}),
 	),
 });
+/** The factory commit a workflow runs. A comment can name others. */
+export const pinnedRevision = (text: string) =>
+	/^[\s-]*uses: *["']?[^\s#"']*\/actions\/runtime@([a-f0-9]{40})\b/m.exec(
+		text,
+	)?.[1];
+
+/**
+ * What a workflow says apart from what the project may adjust, or nothing when
+ * it is no workflow with such limits. Comments and formatting do not count.
+ */
+export function withoutAdjustments(text: string): string | undefined {
+	const { data } = adjustable.safeParse(parseOrNothing(text));
+	if (!data) return undefined;
+	for (const job of Object.values(data.jobs))
+		delete (job as Record<string, unknown>)["timeout-minutes"];
+	return JSON.stringify(data);
+}
+
 /** The secrets a workflow uses, whatever the configuration names today. */
 export function writtenSecrets(text: string): EntryPointSecrets | undefined {
-	let found: unknown;
-	try {
-		found = parse(text);
-	} catch {
-		return undefined;
-	}
-	const { data } = writtenJobs.safeParse(found);
+	const { data } = writtenJobs.safeParse(parseOrNothing(text));
 	const inputs = Object.assign(
 		{},
 		...Object.values(data?.jobs ?? {}).flatMap(({ steps }) =>
@@ -246,7 +268,7 @@ export function writtenSecrets(text: string): EntryPointSecrets | undefined {
 	].map(
 		(input) =>
 			/^\$\{\{ secrets\.([A-Z_][A-Z0-9_]*) \}\}$/.exec(
-				String(inputs[input]),
+				typeof inputs[input] === "string" ? inputs[input] : "",
 			)?.[1],
 	);
 	return engineering && provider
@@ -280,11 +302,7 @@ export function readAdjustments(
 	} catch {
 		return { problem: "It is not a valid workflow" };
 	}
-	const parsed = z
-		.looseObject({
-			jobs: z.record(z.string(), z.looseObject({ "timeout-minutes": minutes })),
-		})
-		.safeParse(found);
+	const parsed = adjustable.safeParse(found);
 	const timeouts = Object.fromEntries(
 		Object.entries(parsed.data?.jobs ?? {}).map(([name, job]) => [
 			name,
@@ -304,23 +322,18 @@ const waiting = z.object({
 	}),
 });
 /**
- * Whether setup wrote a workflow, for whatever revision, secrets and checks,
- * and nobody changed more in it than they may.
+ * Whether a workflow is one that setup writes today, for whatever revision,
+ * secrets and checks, apart from what the project may adjust.
  */
 export function isFromSetup(factoryRoot: string, text: string): boolean {
-	const revision = /runtime@([a-f0-9]{40})\b/.exec(text)?.[1];
+	const revision = pinnedRevision(text);
 	if (revision === undefined) return false;
-	let found: unknown;
-	try {
-		found = parse(text);
-	} catch {
-		return false;
-	}
 	const read = readAdjustments(text, {
 		compatibility: readCompatibility(factoryRoot),
 		revision,
 		secrets: writtenSecrets(text),
-		waitsFor: waiting.safeParse(found).data?.on.workflow_run?.workflows,
+		waitsFor: waiting.safeParse(parseOrNothing(text)).data?.on.workflow_run
+			?.workflows,
 	});
 	return !("problem" in read);
 }

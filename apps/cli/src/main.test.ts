@@ -343,7 +343,7 @@ it.concurrent("diagnoses and removes an installation through the built CLI", asy
 	});
 	const proposed = await run(["uninstall"]);
 	expect(proposed.status).toBe(3);
-	expect(proposed.stdout).toContain("no pull request can be merged");
+	expect(proposed.stdout).toContain("If the ruleset is on");
 	expect(existsSync(join(project, ".factory/factory.lock"))).toBe(true);
 	const digest = digestOf(proposed.stdout) ?? "";
 	expect((await run(["uninstall", "--approve", digest])).status).toBe(0);

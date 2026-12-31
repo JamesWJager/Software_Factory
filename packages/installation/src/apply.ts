@@ -1,5 +1,5 @@
 import { digest, readProjectFile, writeProjectFile } from "./files.js";
-import { readManifest, writeManifest } from "./manifest.js";
+import { readManifest, recordOf, writeManifest } from "./manifest.js";
 import { planInstallation } from "./plan.js";
 
 /**
@@ -25,7 +25,10 @@ export function applyInstallation(
 	for (const [path, { pending, ...recorded }] of manifest) {
 		const current = readProjectFile(projectRoot, path);
 		const written = current !== undefined && digest(current) === pending;
-		manifest.set(path, written ? { ...recorded, digest: pending } : recorded);
+		manifest.set(
+			path,
+			written ? { ...recorded, ...recordOf(path, current) } : recorded,
+		);
 	}
 	const writes = plan.files.filter((file) => "diff" in file);
 	for (const { path, content } of writes)
@@ -39,7 +42,7 @@ export function applyInstallation(
 		const current = readProjectFile(projectRoot, path);
 		const adopted = action === "unchanged" && owner === "factory";
 		if (adopted && !manifest.has(path) && current !== undefined)
-			manifest.set(path, { digest: digest(current), previous: current });
+			manifest.set(path, { ...recordOf(path, current), previous: current });
 	}
 	writeManifest(projectRoot, manifest);
 	for (const { path, content, action } of writes) {
@@ -47,7 +50,7 @@ export function applyInstallation(
 		const { pending: _, ...recorded } = manifest.get(path) ?? {
 			previous: null,
 		};
-		manifest.set(path, { ...recorded, digest: digest(content) });
+		manifest.set(path, { ...recorded, ...recordOf(path, content) });
 	}
 	writeManifest(projectRoot, manifest);
 	return plan;

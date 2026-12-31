@@ -20,6 +20,7 @@ import {
 	removeInstallation,
 	renderRemoval,
 } from "./index.js";
+import { recordOf } from "./manifest.js";
 
 const configPath = ".factory/config.yml";
 const workflowPath = ".github/workflows/software-factory.yml";
@@ -206,50 +207,125 @@ it("keeps the owner's edits on removal and says so", () => {
 const complete =
 	"{autonomyLevel: 3, credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}, checks: {workflows: [CI]}}";
 
-it("removes a workflow in which only the time limits or comments changed", () => {
+const shorter = (text: string) =>
+	`# Ours: was runtime@${"d".repeat(40)}\n${text.replace(/timeout-minutes: \d+/, "timeout-minutes: 7")}`;
+/** What a manifest looks like that an earlier factory wrote. */
+function forgetLimits(root: string) {
+	const record = JSON.parse(read(root, manifestPath));
+	delete record.files[workflowPath].unadjusted;
+	write(root, manifestPath, JSON.stringify(record));
+}
+
+it.each([
+	["everything", complete],
+	["no secrets yet", "autonomyLevel: 3"],
+	["no review App", complete.replace(", review: {appId: 22}", "")],
+	[
+		"no checks to wait for",
+		complete.replace(", checks: {workflows: [CI]}", ""),
+	],
+])("removes a workflow in which only limits or comments changed: %s", (_, yaml) => {
+	for (const isOld of [false, true]) {
+		const root = project();
+		install(root, yaml, "b");
+		if (isOld) forgetLimits(root);
+		write(root, workflowPath, shorter(read(root, workflowPath)));
+		// Whatever the configuration says by now.
+		write(root, configPath, "autonomyLevel: 1 # ours");
+		expect(actions(planRemoval(process.cwd(), root).files)).toMatchObject({
+			[configPath]: "keep",
+			[workflowPath]: "delete",
+		});
+		uninstall(root);
+		expect(existsSync(join(root, workflowPath))).toBe(false);
+	}
+});
+
+it("recognizes the workflow of a factory that wrote others", () => {
 	const root = project();
+	install(root, complete);
+	const older = read(root, workflowPath).replaceAll(
+		"ubuntu-24.04",
+		"ubuntu-22.04",
+	);
+	const record = JSON.parse(read(root, manifestPath));
+	record.files[workflowPath] = {
+		previous: null,
+		...recordOf(workflowPath, older),
+	};
+	write(root, manifestPath, JSON.stringify(record));
+	write(root, workflowPath, shorter(older));
+	expect(actions(planRemoval(process.cwd(), root).files)[workflowPath]).toBe(
+		"delete",
+	);
+	// An update keeps the limits, and what it writes is recognized as well.
+	const updated = project();
+	install(updated, complete, "b");
+	write(updated, workflowPath, shorter(read(updated, workflowPath)));
+	install(updated, complete, "c");
+	expect(read(updated, workflowPath)).toContain("timeout-minutes: 7");
+	write(
+		updated,
+		workflowPath,
+		read(updated, workflowPath).replace(/: 7$/m, ": 8"),
+	);
+	expect(actions(planRemoval(process.cwd(), updated).files)[workflowPath]).toBe(
+		"delete",
+	);
+});
+
+it("keeps a workflow with other edits, and warns if it still runs", () => {
+	const root = project();
+	install(root, complete);
+	const before = read(root, workflowPath);
+	const says = (edited: string) => {
+		write(root, workflowPath, edited);
+		const plan = planRemoval(process.cwd(), root);
+		expect(actions(plan.files)[workflowPath]).toBe("keep");
+		return renderRemoval(plan);
+	};
+	for (const edited of [
+		before.replace("fail-fast: false", "fail-fast: true"),
+		`${before}  ours:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+		before.replace("      - CI", "      - CI\n      - Ours"),
+		before.replace("timeout-minutes: 90", "timeout-minutes: 900"),
+	]) {
+		expect(edited).not.toBe(before);
+		expect(says(edited)).toContain(
+			"software-factory.yml: You edited it, so it stays and goes on starting the factory. Delete it yourself",
+		);
+	}
+	const odd = `on: push\njobs: {a: {steps: [{with: {engineering-key: {toString: x}}}]}}`;
+	for (const edited of ["on: push", "{", "", odd])
+		expect(says(edited)).toContain(
+			"software-factory.yml: You edited it, so it stays\n",
+		);
+	uninstall(root);
+	expect(read(root, workflowPath)).toBe(odd);
+});
+
+it("does not bring a workflow of the factory back", () => {
+	const root = project({ "main.go": "" });
 	install(root, complete, "b");
-	const ours = `# Ours\n${read(root, workflowPath).replace("timeout-minutes: 90", "timeout-minutes: 30")}`;
-	expect(ours).toContain("timeout-minutes: 30");
-	write(root, workflowPath, ours);
-	// Whatever the configuration says by now.
-	write(root, configPath, "autonomyLevel: 1 # ours");
-	const plan = planRemoval(process.cwd(), root);
-	expect(actions(plan.files)).toMatchObject({
-		[configPath]: "keep",
-		[workflowPath]: "delete",
-	});
+	rmSync(join(root, manifestPath));
+	install(root, complete);
+	install(root, complete, "c");
+	expect(actions(planRemoval(process.cwd(), root).files)[workflowPath]).toBe(
+		"delete",
+	);
 	uninstall(root);
 	expect(existsSync(join(root, workflowPath))).toBe(false);
 });
 
-it("keeps a workflow with other edits, and warns that it still runs", () => {
-	const root = project();
-	install(root, complete);
-	const before = read(root, workflowPath);
-	for (const edited of [
-		before.replace("fail-fast: false", "fail-fast: true"),
-		`${before}  ours:\n    runs-on: ubuntu-latest\n    steps: []\n`,
-		"on: push",
-		"{",
-	]) {
-		write(root, workflowPath, edited);
-		const plan = planRemoval(process.cwd(), root);
-		expect(actions(plan.files)[workflowPath]).toBe("keep");
-		expect(renderRemoval(plan)).toMatch(
-			/keep +\.github\/workflows\/software-factory\.yml: You edited it, so it stays and goes on starting the factory\. Delete it yourself/,
-		);
-	}
-	uninstall(root);
-	expect(read(root, workflowPath)).toBe("{");
-});
-
-it("says what stays on GitHub, and that its rule would block every merge", () => {
+it("says what stays on GitHub, and what the ruleset would block", () => {
 	const root = project();
 	install(root);
 	const text = renderRemoval(planRemoval(process.cwd(), root));
 	expect(text).toContain("the ruleset Software Factory");
-	expect(text).toContain("no pull request can be merged");
+	expect(text).toContain("If the ruleset is on");
+	expect(text).toContain(
+		"no pull request into the default branch can be merged",
+	);
 });
 
 it("restores the lockfile it replaced when it adopted a project", () => {

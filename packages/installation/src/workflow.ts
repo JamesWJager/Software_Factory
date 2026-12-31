@@ -1,6 +1,7 @@
 import type { ProjectConfig } from "../../config/src/index.js";
 import {
 	entryPointOf,
+	pinnedRevision,
 	readAdjustments,
 	renderEntryPoint,
 	workflowPath,
@@ -16,7 +17,7 @@ export function proposeWorkflow(
 	current: string | undefined,
 ): { content: string; isOurs: boolean } {
 	const entryPoint = entryPointOf(factoryRoot, config, revision);
-	const pinned = /runtime@([a-f0-9]{40})\b/.exec(current ?? "")?.[1];
+	const pinned = pinnedRevision(current ?? "");
 	const read =
 		current !== undefined && pinned !== undefined
 			? readAdjustments(current, {

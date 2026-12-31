@@ -1,20 +1,50 @@
 import { lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isFromSetup, workflowPath } from "../../distribution/src/index.js";
+import {
+	isFromSetup,
+	pinnedRevision,
+	workflowPath,
+} from "../../distribution/src/index.js";
 import {
 	digest,
 	readProjectFile,
 	temporarySuffix,
 	writeProjectFile,
 } from "./files.js";
-import { isAsWritten, manifestPath, readManifest } from "./manifest.js";
+import {
+	isAsWritten,
+	manifestPath,
+	type RecordedFile,
+	readManifest,
+	recordOf,
+} from "./manifest.js";
 import { rulesetName } from "./resources.js";
 
 export type Removal = {
 	path: string;
 	/** "gone": already removed, by the owner or by an interrupted removal. */
 	action: "delete" | "restore" | "keep" | "gone";
+	/** It stays, and it starts the factory. */
+	starts?: true;
 };
+
+/**
+ * Whether the factory wrote what is there. The project may set time limits in the
+ * workflow. One that stayed for that would go on starting the factory.
+ */
+function isOwnFile(
+	factoryRoot: string,
+	recorded: RecordedFile,
+	path: string,
+	content: string,
+) {
+	if (isAsWritten(recorded, content)) return true;
+	if (path !== workflowPath) return false;
+	return recorded.unadjusted === undefined
+		? // An earlier factory did not record this.
+			isFromSetup(factoryRoot, content)
+		: recordOf(path, content).unadjusted === recorded.unadjusted;
+}
 
 /** Proposes how to undo an installation without losing anyone's edits. */
 export function planRemoval(factoryRoot: string, projectRoot: string) {
@@ -31,12 +61,13 @@ export function planRemoval(factoryRoot: string, projectRoot: string) {
 			const content = readProjectFile(projectRoot, path);
 			current.push(content === undefined ? null : digest(content));
 			if (content === undefined) return { path, action: "gone" };
-			// The project may set its own time limits, and an update keeps them. A
-			// workflow that stayed for them would go on starting the factory.
-			const isOurs =
-				isAsWritten(recorded, content) ||
-				(path === workflowPath && isFromSetup(factoryRoot, content));
-			if (!isOurs) return { path, action: "keep" };
+			const starts =
+				path === workflowPath && pinnedRevision(content) !== undefined;
+			if (!isOwnFile(factoryRoot, recorded, path, content))
+				return { path, action: "keep", ...(starts && { starts }) };
+			// Setup found one of the factory's own there, whose record was lost.
+			if (path === workflowPath && pinnedRevision(recorded.previous ?? ""))
+				return { path, action: "delete" };
 			return {
 				path,
 				action: recorded.previous === null ? "delete" : "restore",
@@ -88,17 +119,17 @@ const explanations: Record<Removal["action"], string> = {
 export function renderRemoval(plan: ReturnType<typeof planRemoval>) {
 	return [
 		...plan.files.map(
-			({ path, action }) =>
-				`${action.padEnd(10)}${path}: ${
-					action === "keep" && path === workflowPath
-						? "You edited it, so it stays and goes on starting the factory. Delete it yourself to stop that"
-						: explanations[action]
+			({ path, action, starts }) =>
+				`${action.padEnd(10)}${path}: ${explanations[action]}${
+					starts
+						? " and goes on starting the factory. Delete it yourself to stop that"
+						: ""
 				}`,
 		),
 		"",
 		"Everything else in the project stays, including issues and pull requests.",
 		"",
-		`On GitHub, the labels, the environments with their secrets, both Apps and the ruleset ${rulesetName} stay too. Turn the ruleset off or delete it first: without the factory nobody reports the check it requires, so no pull request can be merged, not even the one that removes these files.`,
+		`Nothing on GitHub is removed either. The labels, the environments with their secrets, the Apps and the ruleset ${rulesetName} stay, as far as they exist. If the ruleset is on, turn it off or delete it first: without the factory nobody reports the check it requires, so no pull request into the default branch can be merged, not even one that removes these files.`,
 		"",
 		`Plan ${plan.digest}`,
 	].join("\n");
