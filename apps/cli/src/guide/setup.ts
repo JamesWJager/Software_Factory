@@ -365,6 +365,10 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	walk.heading(
 		passed === false ? "Almost there" : "Your software factory is set up",
 	);
+	if (passed === undefined)
+		walk.warn(
+			"You skipped the test, so nobody knows yet whether the saved keys of the Apps work.",
+		);
 	walk.say(passed === false ? "After the test passes:" : "What comes next:");
 	walk.steps([
 		"Write a small first ticket with clear acceptance criteria. Give it the label ready-for-agent when it may start. From then on it costs money, up to your limits.",

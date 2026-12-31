@@ -2,12 +2,22 @@
 
 An open-source project for turning a request into reviewed code and a verified release in your own repository.
 
-**Pre-alpha.** [Live certification is in progress](https://github.com/JamesWJager/Software_Factory/issues/32). The local CLI can inspect the bundled team, [preview and manage project files](docs/installation.md#preview-the-plan) and, with your approval and token, [provision GitHub settings](docs/installation.md#provision-github).
+**Pre-alpha.** [Live certification is in progress](https://github.com/JamesWJager/Software_Factory/issues/32). A [guide in your terminal](docs/installation.md#set-up-with-the-guide) sets the factory up in your project or removes it, one step at a time. The commands behind it can also [preview and manage project files](docs/installation.md#preview-the-plan) and [provision GitHub settings](docs/installation.md#provision-github) from a script.
 
 The installed workflow can [take an authorized ticket to a pull request](docs/ticket-lifecycle.md#from-a-ticket-to-a-pull-request). At level 3, independent agents [review the change](docs/ticket-lifecycle.md#reviews-by-agents) and return blocking findings for correction. A human merges. The factory [checks the merged revision before closing the ticket](docs/ticket-lifecycle.md#after-a-merge), records [audit evidence](docs/security.md#audit-records) and [pauses affected operations](docs/security.md#pauses) on repeated failures.
 
 Read the [specifications from Foundation through v1.0.0](docs/specs/README.md) for existing work, release goals and acceptance criteria.
 
+## Set it up in your project
+
+You need Node.js 24, pnpm, Git and the GitHub CLI, signed in as an admin of your project's repository.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm guide ../my-project
+```
+
+The guide explains each step, opens the right pages on GitHub and asks before it changes anything. Read [what it does and what you need](docs/installation.md#set-up-with-the-guide).
 
 ## Try the registry
 
@@ -62,6 +72,7 @@ Specialists will combine three sources of guidance:
 - [Engineering instructions](AGENTS.md)
 - [Installation, upgrades, and removal](docs/installation.md)
 - [Why setup shares one installation plan](docs/adr/0007-installation-plan.md)
+- [Why one guide walks a person through all of it](docs/adr/0015-guided-setup.md)
 - [Security profiles, permissions, and budgets](docs/security.md)
 - [Why agents and privileged operations run separately](docs/adr/0006-agent-isolation.md)
 - [Certify a release in a disposable repository](docs/certification.md)

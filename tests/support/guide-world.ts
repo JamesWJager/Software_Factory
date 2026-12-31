@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { appPermissions } from "../../adapters/github/src/auth.js";
 import type {
 	GitHubRequest,
@@ -70,7 +71,7 @@ export class GuideWorld {
 	constructor() {
 		writeFileSync(
 			this.#settings,
-			`[user]\n\tname = Owner\n\temail = owner@example.com\n[init]\n\tdefaultBranch = main\n[url "file://${this.origin}"]\n\tinsteadOf = https://github.com/acme/shop.git\n`,
+			`[user]\n\tname = Owner\n\temail = owner@example.com\n[init]\n\tdefaultBranch = main\n[url "${pathToFileURL(this.origin)}"]\n\tinsteadOf = https://github.com/acme/shop.git\n`,
 		);
 		execFileSync("git", ["init", "-q", "--bare", this.origin], {
 			env: this.#environment,

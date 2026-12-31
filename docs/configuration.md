@@ -61,7 +61,7 @@ set `privateKeySecret` to another name.
 | `engineering` | Contents, issues and pull requests: write. Checks and commit statuses: read |
 | `review` | Checks and pull requests: write. Commit statuses and contents: read |
 
-Install both on the project's repository. Keep their keys in the environment
+[The guide](installation.md#set-up-with-the-guide) opens the form for each App with these permissions filled in, and checks them afterwards. Install both on the project's repository. Keep their keys in the environment
 `factory-trusted` and the provider credential in `factory-agents`.
 [Provisioning](installation.md#provision-github) creates both.
 
@@ -109,7 +109,7 @@ checks:
 ```
 
 - `required` names checks, usually jobs, that must have run. If one of them stays away, the ticket goes to a human.
-- `workflows` names the workflows, by their `name`, whose end the factory waits for, on pull requests and on the development branch. Without this list, or with checks of other services, it looks once an hour. Run setup again after you change it.
+- `workflows` names the workflows, by their `name`, whose end the factory waits for, on pull requests and on the development branch. Without this list, or with checks of other services, it looks once an hour. Setup suggests every named workflow that runs on a push or a pull request. Run setup again after you change it.
 
 ## Choose whether pull requests must be up to date
 

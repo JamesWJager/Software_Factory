@@ -164,6 +164,7 @@ it("finds a finished setup complete when it is walked again", async () => {
 	);
 	expect(ending).toBe("finished");
 	expect(text).not.toContain("Created");
+	expect(text).toContain("You skipped the test");
 	expect(world.git("rev-parse", "origin/main")).toBe(commit);
 });
 

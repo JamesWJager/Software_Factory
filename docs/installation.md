@@ -1,10 +1,57 @@
 # Installation, upgrades, and removal
 
-Design proposal. The CLI can preview an installation, write its files, diagnose them and remove them. It can also preview and create the GitHub settings the factory needs. The setup skill and the remaining commands are planned. Command and package names are provisional.
+Start with the guide. It walks you through the whole setup in your terminal, and through the removal. The rest of this page describes the separate commands behind it, for scripts and for anyone who wants to do a part by hand. The setup skill and the remaining commands are planned. Command and package names are provisional.
+
+## Set up with the guide
+
+You need:
+
+- [Node.js 24](https://nodejs.org) or newer, [pnpm](https://pnpm.io/installation) and [Git](https://git-scm.com)
+- the [GitHub CLI](https://cli.github.com), signed in with `gh auth login` as an admin of your project's repository
+- a project in its own GitHub repository. If the repository is private, GitHub needs to offer you environments and rulesets there, which takes a paid plan.
+- a Claude API key with credit, or a Claude subscription
+
+Get the factory once:
+
+```sh
+git clone https://github.com/JamesWJager/Software_Factory.git
+cd Software_Factory
+pnpm install --frozen-lockfile
+```
+
+Then start the guide in that folder, with the path of your project:
+
+```sh
+pnpm guide ../my-project
+```
+
+It first checks that both folders are clean and up to date. Then it goes through seven steps:
+
+| Step | What happens |
+| --- | --- |
+| 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter, or change them one by one |
+| 2. GitHub | It creates the labels and the two environments that will hold your keys |
+| 3. First App | It opens GitHub's form for the App that writes the changes, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
+| 4. Second App | The same for the App that publishes the reviews |
+| 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
+| 6. Your project | It writes the factory's files, commits only them, and pushes. If a rule protects your default branch, it uses a pull request |
+| 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless tickets are already waiting, and it tells you if there are any |
+
+**Nothing happens without your yes.** Before it creates, writes, deletes or pushes anything, it says what that is and waits. Type `show` to see every detail first.
+
+**Stop whenever you like** with Ctrl+C. Start the guide again, and it goes on from there. Until your project has its files, your choices wait in `.git/software-factory-draft.yml`, which Git never commits. No key is in it.
+
+**Your keys go to GitHub and nowhere else.** The guide holds them in memory only, and hands them to the GitHub CLI, which encrypts them before it sends them. It never shows, logs or stores one. [Why it handles them at all](adr/0015-guided-setup.md).
+
+### Check, change or remove it later
+
+Start the guide again with the same command. It asks whether you want to go through the setup again or remove the factory. Going through it again finds what is missing, and lets you replace an App or a key.
+
+The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the Apps, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
 
 ## Choose an entry point
 
-Start with one CLI command, supply configuration for non-interactive use, or invoke `/setup-software-factory` in a coding agent. The setup skill interviews the owner and invokes the same [installation operations](adr/0007-installation-plan.md) as the CLI. All paths support a dry run and produce equivalent validated configuration for the same choices.
+Besides the guide, you can run each command yourself, supply configuration for non-interactive use, or later invoke `/setup-software-factory` in a coding agent. The setup skill will interview the owner and invoke the same [installation operations](adr/0007-installation-plan.md) as the CLI. All paths show an exact plan before they change anything, and produce equivalent validated configuration for the same choices.
 
 | Project | Starting point |
 | --- | --- |
@@ -31,7 +78,7 @@ Keep the minimal project configuration in `.factory/config.yml` and exact revisi
 
 ### Preview the plan
 
-Run `node dist/apps/cli/src/main.js plan [project] [--config <file>] [--json]`. It writes nothing and makes no network calls. Without `--config` it starts from the project's existing configuration. Otherwise it uses the defaults and suggests leaving out specialists for technology the manifests do not mention.
+Run `node dist/apps/cli/src/main.js plan [project] [--config <file>] [--json]`. It writes nothing and makes no network calls. Without `--config` it starts from the project's existing configuration. Otherwise it uses the defaults, suggests leaving out specialists for technology the manifests do not mention, and lists the workflows that [check a push or a pull request](configuration.md#name-the-projects-checks).
 
 Each file has an owner and an action:
 
@@ -71,7 +118,7 @@ The installation manifest does not record these settings yet. Once created they 
 
 ### Diagnose and remove
 
-Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may change the time limits, comments and formatting of the workflow, and later updates keep your time limits. Any other edit fails the check and stops setup, because small changes can let a credential out. Undo it, or delete the file and run setup again. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
+Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may change the time limits, comments and formatting of the workflow, and later updates keep your time limits. Any other edit fails the check and stops setup, because small changes can let a credential out. Undo it, or delete the file and run setup again. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither. [The guide](#set-up-with-the-guide) does check them.
 
 Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write. The workflow also goes when you changed only its time limits, comments or formatting. If you changed more, it stays. It can then go on starting the factory until you delete it, and the preview says so.
 
@@ -87,7 +134,7 @@ A versioned Git repository can publish a team definition with agents, skills, an
 
 ## Apply and verify
 
-Preview file changes, GitHub App registration manifests, labels, environments, variables, branch rules, required checks, workflows, templates, and schedules. The parts that exist are described above. Preserve existing resources, obtain approval before applying changes, guide manual GitHub steps, and verify the result. Rerunning an interrupted installation should complete outstanding steps without duplicating resources.
+Preview file changes, GitHub App registration manifests, labels, environments, variables, branch rules, required checks, workflows, templates, and schedules. The parts that exist are described above. Preserve existing resources, obtain approval before applying changes, [guide manual GitHub steps](#set-up-with-the-guide), and verify the result. Rerunning an interrupted installation should complete outstanding steps without duplicating resources.
 
 Run non-destructive diagnostics for configuration, skill and agent resolution, authentication, permissions, provider connectivity, and branch compatibility. Offer optional certification with a disposable ticket, isolated implementation, test PR, independent review, and verified cleanup. Certification never deploys to production. Activation requires owner confirmation.
 
