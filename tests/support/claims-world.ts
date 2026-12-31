@@ -37,16 +37,20 @@ export function setup(settings = "autonomyLevel: 3") {
 			repository: "acme/shop",
 			wait: async () => {},
 		});
-	/** A new process, which knows only what GitHub remembers. */
-	const start = () =>
-		ticketOrchestrator({
+	/**
+	 * A new process, which knows only what GitHub remembers. The owner can have
+	 * changed the settings meanwhile.
+	 */
+	const start = (current = settings) => {
+		const config = parseProjectConfig(current);
+		return ticketOrchestrator({
 			gate: {
 				show: async (gate) => void gates.push(gate),
 				read: async () => ({ checksHold: true, isDisputed: false }),
 			},
-			config: parseProjectConfig(settings),
+			config,
 			store: stateStore(client()),
-			tracker: issueTracker(client(), app.login),
+			tracker: issueTracker(client(), app.login, config.authorization?.viaApps),
 			pulls: {
 				async read(number) {
 					const pull = pulls.get(number);
@@ -59,6 +63,7 @@ export function setup(settings = "autonomyLevel: 3") {
 			now: () => clock.now,
 			wait: async () => {},
 		});
+	};
 	const tasks = () => scheduled.splice(0).map(([n, work]) => [n, work.task]);
 	const labels = (n = 7) => github.issues.get(n)?.labels.map((l) => l.name);
 	const later = (hours: number) => {
@@ -69,12 +74,16 @@ export function setup(settings = "autonomyLevel: 3") {
 export type World = ReturnType<typeof setup>;
 
 /** Takes a ticket through triage, the way its owner and a planner would. */
-export async function ready(world: World, ticket = 7) {
+export async function ready(
+	world: World,
+	ticket = 7,
+	viaApp?: { id: number; slug: string },
+) {
 	const { github, start } = world;
 	github.addIssue(ticket, { labels: [{ name: "needs-triage" }] });
 	const factory = start();
 	await factory.open(ticket);
-	github.label(ticket, "ready-for-agent", "owner");
+	github.label(ticket, "ready-for-agent", "owner", "labeled", viaApp);
 	const { contentDigest } = await factory.read(ticket);
 	const event = {
 		type: "triaged",

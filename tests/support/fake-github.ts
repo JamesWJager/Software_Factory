@@ -286,7 +286,7 @@ export class FakeGitHub {
 		name: string,
 		by: string | User,
 		event = "labeled",
-		viaApp?: string,
+		viaApp?: { id: number; slug: string },
 	) {
 		const issue = this.issues.get(number);
 		if (!issue) throw Error(`No issue ${number}`);
@@ -301,7 +301,7 @@ export class FakeGitHub {
 				created_at: this.now.toISOString(),
 				actor,
 				label: { name },
-				performed_via_github_app: viaApp ? { slug: viaApp } : null,
+				performed_via_github_app: viaApp ?? null,
 			},
 		]);
 	}

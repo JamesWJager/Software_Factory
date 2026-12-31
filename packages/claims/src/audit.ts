@@ -16,6 +16,8 @@ const runStartedSchema = z.strictObject({
 	agent: text,
 	/** Who authorized the work. */
 	initiator: text.optional(),
+	/** The App that passed that on, if GitHub named one. */
+	initiatedVia: text.optional(),
 	/** What the agent's role may do. */
 	permissions: z.array(text),
 	provider: text,
@@ -45,7 +47,7 @@ const runStartedSchema = z.strictObject({
 /** What is known about a run before it begins. */
 export type RunDescription = Omit<
 	z.infer<typeof runStartedSchema>,
-	"type" | "at" | "initiator"
+	"type" | "at" | "initiator" | "initiatedVia"
 >;
 
 const entrySchema = z.discriminatedUnion("type", [
@@ -58,6 +60,8 @@ const entrySchema = z.discriminatedUnion("type", [
 		id: text,
 		/** The person who decided it. Otherwise it was the factory. */
 		by: text.optional(),
+		/** The App that passed on an authorization for that person. */
+		via: text.optional(),
 		runId: text.optional(),
 		from: text,
 		to: text,
@@ -102,6 +106,13 @@ function personBehind(event: TicketEvent) {
 	}
 }
 
+/** The App through which that person authorized the work. */
+function appBehind(event: TicketEvent) {
+	return event.type === "triaged" && event.outcome === "ready"
+		? event.authorizedVia
+		: undefined;
+}
+
 /** Describes an event that was applied to a ticket. */
 export function eventEntry(
 	event: TicketEvent,
@@ -110,6 +121,7 @@ export function eventEntry(
 	now: Date,
 ): AuditEntry {
 	const by = personBehind(event);
+	const via = appBehind(event);
 	const { pullRequest, head, mergeCommit } = after;
 	return {
 		type: "event",
@@ -117,6 +129,7 @@ export function eventEntry(
 		event: event.type,
 		id: event.id,
 		...(by !== undefined && { by }),
+		...(via !== undefined && { via }),
 		...("runId" in event && event.runId && { runId: event.runId }),
 		from: before.state,
 		to: after.state,

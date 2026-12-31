@@ -288,8 +288,8 @@ function whatIsUsedUp(
 			explainLimit(config, denial.ledger, request, reason),
 		),
 		raises
-			? "To go on, raise the limit in `.factory/config.yml` and add `ready-for-agent` again."
-			: "To start the count again, add `ready-for-agent` again.",
+			? "To go on, raise the limit in `.factory/config.yml` and add `ready-for-agent` again yourself."
+			: "To start the count again, add `ready-for-agent` again yourself.",
 	].join(" ");
 }
 
@@ -314,7 +314,7 @@ function whatIsUsedUpForNow(
 
 const notices = {
 	"attempts-exhausted":
-		"The factory used all its attempts on this ticket. A human has to take over. To start the count again, add `ready-for-agent`.",
+		"The factory used all its attempts on this ticket. A human has to take over. To start the count again, add `ready-for-agent` yourself.",
 	"merged-before-ready":
 		"The pull request was merged before every gate passed. The factory now verifies the result.",
 	"review-needed":
@@ -652,15 +652,18 @@ export function ticketOrchestrator(options: {
 		await update(ticket, (state) => {
 			const current = known(state, ticket);
 			const { authorized } = current;
+			const isKnown = authorized?.grant === grant && authorized.reported;
 			return {
 				result: undefined,
 				message: `Record who authorized #${ticket}`,
-				...(!(authorized?.grant === grant && authorized.reported) && {
-					document: {
-						...current,
-						authorized: { grant, content: contentDigest, reported: true },
-					},
-				}),
+				...(!isKnown &&
+					mayApprove(current.record, authorization) && {
+						document: {
+							...current,
+							record: authorizedNow(current.record, authorization),
+							authorized: { grant, content: contentDigest, reported: true },
+						},
+					}),
 			};
 		});
 	}
@@ -741,9 +744,20 @@ export function ticketOrchestrator(options: {
 						: decision.event),
 					id: input.id,
 					// GitHub says who authorized it, whatever the assessment assumed.
-					...(isReady && { authorizedBy: authorization?.authorizedBy }),
+					...(isReady && {
+						authorizedBy: authorization?.authorizedBy,
+						authorizedVia: authorization?.authorizedVia,
+					}),
 				} as TicketEvent;
-				const next = advance(document, event);
+				const next = advance(
+					isReady
+						? {
+								...document,
+								record: authorizedNow(document.record, authorization),
+							}
+						: document,
+					event,
+				);
 				return {
 					message,
 					result: next.result,
@@ -800,11 +814,10 @@ export function ticketOrchestrator(options: {
 			const mine = state.ledger.runs.find((run) => run.runId === runId);
 			if (mine && (mine.settled || current.record.runId !== runId))
 				return refuse("not-available");
-			const next = advance(current, {
-				id: `claim:${runId}`,
-				type: "claimed",
-				runId,
-			});
+			const next = advance(
+				{ ...current, record: authorizedNow(current.record, authorization) },
+				{ id: `claim:${runId}`, type: "claimed", runId },
+			);
 			if (!mine && next.result.kind !== "applied")
 				return refuse(
 					next.result.kind === "rejected" &&
@@ -875,11 +888,12 @@ export function ticketOrchestrator(options: {
 	async function describe(ticket: number, runs: RunDescription[]) {
 		await update(ticket, (state) => {
 			const current = known(state, ticket);
-			const { authorizedBy: initiator } = current.record;
+			const { authorizedBy: initiator, authorizedVia } = current.record;
 			const entries = runs.map((run) => ({
 				type: "run-started" as const,
 				at: now().toISOString(),
 				...(initiator !== undefined && { initiator }),
+				...(authorizedVia !== undefined && { initiatedVia: authorizedVia }),
 				...run,
 			}));
 			return {
@@ -1580,9 +1594,10 @@ export function ticketOrchestrator(options: {
 			// The label may also be an old one that somebody restored.
 			if (!authorization || authorization.grant === assessedGrant)
 				return undefined;
-			return state === "needs-info"
-				? { id, type: "clarified" }
-				: { id, type: "returned", returnedBy: authorization.authorizedBy };
+			if (state === "needs-info") return { id, type: "clarified" };
+			return mayApprove(current, authorization)
+				? { id, type: "returned", returnedBy: authorization.authorizedBy }
+				: undefined;
 		}
 		return undefined;
 	}
@@ -1766,6 +1781,27 @@ const isFinished = (state: State, ticket: number) =>
 	state.document?.record.state === "completed" &&
 	!state.document.pending.length &&
 	!activeRuns(state, ticket).length;
+
+/** A ticket that waits for a human is not for an App to hand back. */
+const mayApprove = (
+	{ state }: TicketRecord,
+	{ authorizedVia }: Authorization,
+) => state !== "ready-for-human" || authorizedVia === undefined;
+
+/** Names whoever stands behind the work from now on. */
+function authorizedNow(
+	record: TicketRecord,
+	authorization: Authorization | undefined,
+): TicketRecord {
+	if (!authorization) return record;
+	const { authorizedBy, authorizedVia } = authorization;
+	const { authorizedVia: _, ...rest } = record;
+	return {
+		...rest,
+		authorizedBy,
+		...(authorizedVia !== undefined && { authorizedVia }),
+	};
+}
 
 /**
  * An authorization covers the words the ticket had when it was first seen. It

@@ -113,6 +113,16 @@ export const projectConfigSchema = z
 				"Identities must differ",
 			)
 			.default({}),
+		/** What may start work on a ticket for a person with write access. */
+		authorization: z
+			.strictObject({
+				/**
+				 * IDs of GitHub Apps that may pass on what a person with write access
+				 * authorizes through them.
+				 */
+				viaApps: z.array(positiveInteger).min(1).max(10),
+			})
+			.optional(),
 		credentials: z
 			.strictObject({
 				providerSecret: reference.optional(),
@@ -128,6 +138,17 @@ export const projectConfigSchema = z
 		{
 			error: "Agents must not receive an App key",
 			path: ["credentials", "providerSecret"],
+		},
+	)
+	.refine(
+		({ authorization, identities }) =>
+			![identities.engineering, identities.review].some(
+				(identity) =>
+					identity && authorization?.viaApps.includes(identity.appId),
+			),
+		{
+			error: "The factory's own Apps cannot authorize work",
+			path: ["authorization", "viaApps"],
 		},
 	);
 
@@ -146,7 +167,11 @@ export function parseProjectConfig(source: string) {
 	if (!result.success) {
 		const paths = [
 			...new Set(
-				result.error.issues.map((issue) => issue.path.join(".") || "root"),
+				result.error.issues.map(({ code, path, message }) => {
+					const place = path.join(".") || "root";
+					// Only our own rules have words that cannot repeat the input.
+					return code === "custom" ? `${place} (${message})` : place;
+				}),
 			),
 		];
 		throw Error(`Invalid project configuration at ${paths.join(", ")}`);

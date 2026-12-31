@@ -27,6 +27,8 @@ export type StateStore = {
 
 export type Authorization = {
 	authorizedBy: string;
+	/** Name and ID of the App that passed it on, if GitHub named one. */
+	authorizedVia?: string;
 	/** Tells this act of authorizing from an earlier or later one. */
 	grant: string;
 	at: Date;

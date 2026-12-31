@@ -45,6 +45,8 @@ export const ticketRecordSchema = z.strictObject({
 	/** Tickets that must be completed first. */
 	blockedBy: z.array(prerequisite).optional(),
 	authorizedBy: text.optional(),
+	/** The App that passed it on, if GitHub named one. */
+	authorizedVia: text.optional(),
 	/** The human who approved `head`. */
 	approvedBy: text.optional(),
 	/** Events already applied, so a repeated delivery changes nothing. */
@@ -65,7 +67,11 @@ const eventSchema = <T extends string, S extends z.ZodRawShape>(
 ) => z.strictObject({ id: text, type: z.literal(type), ...shape });
 
 export const ticketEventSchema = z.union([
-	eventSchema("triaged", { outcome: z.literal("ready"), authorizedBy: text }),
+	eventSchema("triaged", {
+		outcome: z.literal("ready"),
+		authorizedBy: text,
+		authorizedVia: text.optional(),
+	}),
 	eventSchema("triaged", { outcome: z.literal("unclear"), question: text }),
 	eventSchema("triaged", {
 		outcome: z.literal("blocked"),
@@ -410,7 +416,10 @@ export function transition(
 			return record.head !== undefined &&
 				authorize(config, "reviewer", "recommend-approval").allowed
 				? toReview(record.head)
-				: queue({ authorizedBy: event.authorizedBy });
+				: queue({
+						authorizedBy: event.authorizedBy,
+						authorizedVia: event.authorizedVia,
+					});
 		case "clarified":
 			return moveTo("needs-triage");
 		case "unblocked":

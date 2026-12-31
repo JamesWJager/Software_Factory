@@ -976,3 +976,94 @@ it("tracks the repair of several merges in one ticket", async () => {
 	await breakWith(9, "e2e");
 	expect(repairs()).toHaveLength(2);
 });
+
+const helper = { id: 33, slug: "helper" };
+const trusting = "{autonomyLevel: 3, authorization: {viaApps: [33]}}";
+
+it("leaves a ticket with a human when only an App hands it back", async () => {
+	const world = setup(trusting);
+	const { github } = world;
+	const factory = await ready(world);
+	await factory.record(7, { id: "stop", type: "escalated", reason: "Look" });
+	github.label(7, "ready-for-agent", "owner", "labeled", helper);
+	const { record, contentDigest } = await factory.read(7);
+	await factory.authorize({ ticket: 7, contentDigest, at: github.now });
+	await factory.sync(7);
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect((await factory.read(7)).record).toEqual(record);
+	github.label(7, "ready-for-agent", "owner");
+	await factory.sync(7);
+	expect((await factory.read(7)).record?.state).toBe("needs-triage");
+});
+
+it("names the person who hands a ticket with a pull request back", async () => {
+	const world = setup(trusting);
+	const { github, pulls } = world;
+	const factory = await ready(world, 7, helper);
+	await claim(factory);
+	pulls.set(5, { head: a, open: true });
+	await factory.finish({
+		ticket: 7,
+		runId: "run-1",
+		usage,
+		result: { type: "published", pullRequest: 5, head: a },
+	});
+	await factory.record(7, { id: "stop", type: "escalated", reason: "Look" });
+	github.label(7, "ready-for-agent", "owner");
+	await factory.sync(7);
+	const { contentDigest } = await factory.read(7);
+	await factory.triage({
+		ticket: 7,
+		id: "again",
+		contentDigest,
+		decision: {
+			kind: "decided",
+			event: { type: "triaged", outcome: "ready", authorizedBy: "owner" },
+		},
+	});
+	const { record } = await factory.read(7);
+	expect(record).toMatchObject({ state: "in-review", authorizedBy: "owner" });
+	expect(record).not.toHaveProperty("authorizedVia");
+});
+
+it("records who gave the approval that a run works with", async () => {
+	const world = setup(trusting);
+	const { github } = world;
+	const factory = await ready(world);
+	const approver = async () => {
+		const { record } = await factory.read(7);
+		return [record?.authorizedBy, record?.authorizedVia];
+	};
+	const approveAgain = async (viaApp?: typeof helper) => {
+		github.label(7, "ready-for-agent", "owner", "unlabeled");
+		github.label(7, "ready-for-agent", "owner", "labeled", viaApp);
+	};
+	const report = async () => {
+		const { contentDigest } = await factory.read(7);
+		await factory.authorize({ ticket: 7, contentDigest, at: github.now });
+	};
+	expect(await approver()).toEqual(["owner", undefined]);
+	// The App approves other words, and GitHub reports it.
+	Object.assign(github.issues.get(7) ?? {}, { body: "Something else" });
+	await approveAgain(helper);
+	await report();
+	expect(await approver()).toEqual(["owner", "helper (33)"]);
+	await approveAgain();
+	await report();
+	expect(await approver()).toEqual(["owner", undefined]);
+	// The report got lost, so the claim is the first to see it.
+	await approveAgain(helper);
+	expect(await claim(factory)).toMatchObject({ claimed: true });
+	expect(await approver()).toEqual(["owner", "helper (33)"]);
+});
+
+it("stops trusting an App once the project no longer names it", async () => {
+	const world = setup(trusting);
+	const { github } = world;
+	await ready(world, 7, helper);
+	const factory = world.start("autonomyLevel: 3");
+	expect(await claim(factory)).toEqual({ claimed: false, reason: "escalated" });
+	expect(github.comments.get(7)?.at(-1)?.body).toContain(
+		"Nobody with write access authorizes this work any more",
+	);
+});

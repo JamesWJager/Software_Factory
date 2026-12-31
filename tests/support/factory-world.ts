@@ -287,8 +287,8 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 		{ action: message.event_type, client_payload: message.client_payload },
 	];
 	/** Has the owner authorize a ticket, and GitHub report it. */
-	const authorize = (number = 7) => {
-		github.label(number, "ready-for-agent", "owner");
+	const authorize = (number = 7, viaApp?: { id: number; slug: string }) => {
+		github.label(number, "ready-for-agent", "owner", "labeled", viaApp);
 		const issue = structuredClone(github.issues.get(number));
 		return workflow("issues", { ...authorizing, issue });
 	};

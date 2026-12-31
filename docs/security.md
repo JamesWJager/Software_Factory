@@ -27,6 +27,23 @@ The runtime classifies changes by path. A path it cannot interpret needs approva
 
 Verify who authorized a ticket before spending project resources. A public submission alone grants no execution authority. Read governing instructions from a trusted revision. Treat tickets, comments, source files, dependencies, build output, and logs as untrusted input. A pull request cannot replace the instructions used to review itself.
 
+### Approvals through an App
+
+A label that an App adds for a person looks like that person's own, but nobody may have looked at the ticket. So it approves nothing by default. A project can [name Apps](configuration.md#let-an-app-approve-work-for-you) whose labels count. This gives away a check on purpose, and the reasons are in [a decision record](adr/0011-approvals-through-named-apps.md):
+
+- Every tool that can act for you through a named App can start work and spend your budget. Set `maxCostPerTicket` and `maxMonthlyAiCost` first.
+- A tool that reads tickets can be talked into approving one by the words of the ticket. In a public repository, anyone can write those words.
+- It covers the words of a ticket, at the start and when they change while work is under way. An App cannot hand back a ticket that waits for a human, or end a pause.
+- The setting has no effect on the approval of a protected change, in either direction. GitHub does not say whether a review was sent through an App. A tool that may write to pull requests for you could therefore approve one in your name, with or without this setting. Do not let it.
+- The person behind the App needs write access at that moment, and again when a run claims the ticket. The factory recognizes the App by the ID that GitHub reports, never by a name or a text.
+- The factory's own two Apps are refused, so no agent of the factory can approve work through them. Give agents a provider credential that cannot act on GitHub.
+- The factory sees only what GitHub reports. GitHub names Apps, but not a personal access token or a tool such as `gh`. A label that somebody adds with one of those counts as theirs, with or without this setting.
+- The setting comes from the default branch. It is part of the factory's definition, so a change that an agent proposes to it needs a human's approval.
+- The audit record names the person and the App for every run, and the pull request names the latest approval at the moment it was opened.
+- Going back is limited. A factory from before this setting refuses a configuration that has it, and cannot read the records of any ticket that an App approved, finished ones included.
+
+### Permissions of a role
+
 Start with no permissions. The orchestrator grants only operations allowed by project policy for the assigned task. Agent instructions cannot increase those grants. The following examples distinguish local work and recommendations from privileged operations.
 
 | Role | Eligible operations |
@@ -127,8 +144,8 @@ Record the initiator, task, agent, provider, model, skill versions, permissions,
 
 The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git reference](adr/0009-state-on-a-git-reference.md). A decision is saved together with its entry. What a run was given follows before its agent starts. There are three kinds of entries:
 
-- `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided.
-- `run-started`: the agent, task, provider, model, permissions, limits, who authorized the work, and the commits and digests of everything the agent was given. Without `model`, the provider chose.
+- `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided. `via` names the App that passed on an authorization for that person.
+- `run-started`: the agent, task, provider, model, permissions, limits, who authorized the work (`initiator`, and `initiatedVia` when an App passed it on), and the commits and digests of everything the agent was given. Without `model`, the provider chose.
 - `run-ended`: the outcome, a short reason, and what the run used. `estimated` marks costs that nobody billed. A run that reported after it was given up has a second one.
 
 `operations.json` beside them holds each pause with its cause and who ended it. Prompts, answers and transcripts are left out. Reasons are cut short, and common credential formats are removed from them. No filter knows every secret, so agents get none [but their own](#credentials-and-provider-selection). Read the records with:

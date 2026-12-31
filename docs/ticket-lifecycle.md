@@ -29,7 +29,7 @@ The GitHub adapter follows these rules.
 
 Each state is an issue label. A ticket needs exactly one. The factory adds the new label before it removes the old one, so an interrupted change leaves two rather than none, and repeating it finishes the job. It leaves the labels alone while an approval waits to be read, which takes about a minute.
 
-Someone with write, maintain or admin access authorizes work by adding `ready-for-agent`. The factory checks who added it, because an issue form or a person with less access can set the same label. A label added by another App does not count, even with a person's token, and neither does one on a closed ticket.
+Someone with write, maintain or admin access authorizes work by adding `ready-for-agent`. The factory checks who added it, because an issue form or a person with less access can set the same label. A label added by an App does not count, even with a person's token, unless the project [names that App](configuration.md#let-an-app-approve-work-for-you) and the person has that access. One on a closed ticket never counts.
 
 Prerequisites come from GitHub's issue dependencies and from a `Blocked by` line or section in the text. Each must be closed as completed. One closed as not planned, or one the factory cannot read, still holds the ticket back. The factory reads only its own repository, so link a prerequisite in another one as a dependency. Named only in the text, it holds the ticket until someone removes it.
 
@@ -66,7 +66,7 @@ Every decision is saved before its effects, together with the steps still to do.
 
 A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
 
-Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent. If the ticket has a pull request, it goes back to review, which decides whether the change needs rework.
+Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again yourself, because an App cannot do this for you. That also starts the count of attempts again, but not what was spent. If the ticket has a pull request, it goes back to review, which decides whether the change needs rework.
 
 ### From a ticket to a pull request
 
