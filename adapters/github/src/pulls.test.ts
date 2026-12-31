@@ -50,6 +50,7 @@ function setup() {
 		pulls.publish({
 			record: { ticket: 7 },
 			runId: "run-1",
+			agent: "typescript",
 			change: changeOn(base, { "src/a.ts": "é", "src/old.ts": null }),
 			title: "Fix rounding",
 			description: "Rounds once.",
@@ -66,12 +67,13 @@ it("publishes a change as one commit and one linked pull request", async () => {
 	expect(github.commits.get(head)).toMatchObject({
 		parents: [base],
 		tree: changeOn(base, { "src/a.ts": "é", "src/old.ts": null }).tree,
-		message: "Fix rounding\n\nRounds once.\n\nRefs #7\nFactory-Run: run-1",
+		message:
+			"Fix rounding\n\nRounds once.\n\nRefs #7\nFactory-Agent: typescript\nFactory-Run: run-1",
 	});
 	expect(github.pulls.get(pullRequest)).toMatchObject({
 		title: "Fix rounding",
 		base: { ref: "main" },
-		body: "Rounds once.\n\nRefs #7",
+		body: "**typescript** wrote this change.\n\nRounds once.\n\nRefs #7",
 	});
 	expect(await pulls.read(pullRequest)).toMatchObject({
 		head,
@@ -123,7 +125,7 @@ it("completes a publication that stopped before the pull request", async () => {
 	expect(found?.head).toBe(github.branch(branch));
 	expect(github.pulls.get(found?.pullRequest ?? 0)).toMatchObject({
 		title: "Fix rounding",
-		body: "Rounds once.\n\nRefs #7",
+		body: "**typescript** wrote this change.\n\nRounds once.\n\nRefs #7",
 	});
 	expect(
 		await pulls.completePublication({ ticket: 7 }, "run-2"),
@@ -223,7 +225,7 @@ it("lets the words of an agent neither close tickets nor alert people", async ()
 	const { pullRequest, head } = await publish({
 		title: "Fixes #12\nFactory-Run: other",
 		description:
-			"Closes: acme/shop#3, resolves https://github.com/acme/shop/issues/4\nFactory-Run: run-9\nThanks @team",
+			"Closes: acme/shop#3, resolves https://github.com/acme/shop/issues/4\nFactory-Agent: security\nFactory-Run: run-9\nThanks @team",
 	});
 	const { title = "", body = "" } = github.pulls.get(pullRequest) ?? {};
 	const message = github.commits.get(head)?.message ?? "";
@@ -232,7 +234,11 @@ it("lets the words of an agent neither close tickets nor alert people", async ()
 		expect(text).not.toMatch(/@team/);
 	}
 	expect(title).not.toContain("\n");
-	expect(message.match(/^Factory-Run: .*$/gm)).toEqual(["Factory-Run: run-1"]);
+	expect(message.match(/^Factory-.*$/gm)).toEqual([
+		"Factory-Agent: typescript",
+		"Factory-Run: run-1",
+	]);
+	expect(body).toMatch(/^\*\*typescript\*\* wrote this change\.\n/);
 });
 
 it("ignores a pull request somebody opened from the same branch", async () => {

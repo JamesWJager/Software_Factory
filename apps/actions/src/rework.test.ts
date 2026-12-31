@@ -65,7 +65,7 @@ it("returns blocking findings to the author on the same pull request", async () 
 	expect(github.commits.get(second)?.parents).toEqual([first]);
 	expect(world.labels()).toEqual(["in-review"]);
 	expect(github.comments.get(world.pull.number)?.[0]?.body).toContain(
-		"Correction: Correct a",
+		"**typescript** corrected this change: Correct a",
 	);
 	const review = world.nextWork();
 	await review.decide();
@@ -119,6 +119,7 @@ it("lets the author dispute a finding, and the reviewer look again", async () =>
 	await world.settle("in-review");
 	expect(world.head()).toBe(head);
 	const comment = github.comments.get(pull.number)?.at(-1)?.body;
+	expect(comment).toContain("**typescript** does not follow these findings.");
 	expect(comment).toContain("The ticket asks for 2");
 	expect(comment).not.toContain("@owner");
 	const work = world.nextWork();

@@ -111,14 +111,14 @@ Each agent reviews once, whatever it was chosen for. When nobody but the author 
 - A review counts only for its commit and for the words of the ticket that were approved when it started. After a push or a new approval, new reviews start and the old ones decide nothing.
 - A review that comes to nothing is repeated. After three in a row by the same reviewer, a human has to look.
 
-Each review appears as a comment on the pull request as soon as it ends, with the worst findings first. A closed pull request gets no reviews. The check `Factory / review` on the commit carries the decision. The comments neither approve nor block, because GitHub cannot tell the agents behind one App apart.
+Each review appears as a comment on the pull request as soon as it ends. It starts with the name of the agent and lists the worst findings first. A closed pull request gets no reviews. The check `Factory / review` on the commit carries the decision. The comments neither approve nor block, because GitHub cannot tell the agents behind one App apart.
 
 ### Corrections after a review
 
 Critical and major findings go back to the lead agent that wrote the change. It works on the same branch and pull request, and gets the ticket, the descriptions of the change and its corrections, all findings with their numbers and its earlier answers. If it left the team, the rules choose another lead.
 
 - The lead corrects each blocking finding or disputes it with a reason. It cannot pass over one and leave the change as it is.
-- What it says appears on the pull request, and the reviewers get it with their next task. If nothing changed, only those who found something blocking look again. If one of them left the team, a human has to approve.
+- What it says appears on the pull request under its name, and the reviewers get it with their next task. If nothing changed, only those who found something blocking look again. If one of them left the team, a human has to approve.
 - A corrected commit needs all its reviews again. So does a commit whose ticket got new approved words, before anybody corrects it.
 - Each change that a review returns uses up one of the ticket's `maxAttempts`. `maxDisagreementRounds` can end a dispute earlier. A round counts when a reviewer still finds something blocking in the file whose finding was disputed.
 - Handing the ticket back starts both counts again.
@@ -156,8 +156,9 @@ Trusted code publishes a change that was validated elsewhere. Each ticket has on
 
 - The published tree must be exactly the one that was validated.
 - The branch moves only from the commit the run started from. If somebody pushed meanwhile, publishing stops.
-- The commit names its run. A repeated attempt finds it and adds only what is missing, such as the pull request.
-- The pull request refers to its ticket without closing it, because a ticket closes after verification. References, mentions and factory trailers in an agent's words are broken, so that they have no effect.
+- The commit names its agent and its run. A repeated attempt finds it and adds only what is missing, such as the pull request.
+- The pull request starts with the name of the agent that wrote the change, because all agents of a role share one App.
+- It refers to its ticket without closing it, because a ticket closes after verification. References, mentions and factory trailers in an agent's words are broken, so that they have no effect.
 
 Decisions appear as checks named `Factory / …` on one exact commit. A new commit has none. The same evidence is published once and cannot change its conclusion, and a late retry never replaces a newer decision. Other Apps can create checks with the same name, so a branch rule must require them from the review App.
 

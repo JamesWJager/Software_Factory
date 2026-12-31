@@ -35,7 +35,7 @@ it("takes an authorized ticket to one linked pull request", async () => {
 	expect(github.pulls.size).toBe(1);
 	expect(pull).toMatchObject({
 		title: "Fix a",
-		body: "It is 2.\n\nRefs #7",
+		body: "**typescript** wrote this change.\n\nIt is 2.\n\nRefs #7",
 		base: { ref: "main" },
 		head: { ref: "factory/ticket-7" },
 	});
