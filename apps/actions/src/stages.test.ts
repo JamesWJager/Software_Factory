@@ -35,7 +35,9 @@ it("takes an authorized ticket to one linked pull request", async () => {
 	expect(github.pulls.size).toBe(1);
 	expect(pull).toMatchObject({
 		title: "Fix a",
-		body: "**typescript** wrote this change.\n\nIt is 2.\n\nRefs #7",
+		body: expect.stringMatching(
+			/^Written by the \*\*TypeScript Engineer\*\* agent for ticket #7\.\n\nIt is 2\.\n/,
+		),
 		base: { ref: "main" },
 		head: { ref: "factory/ticket-7" },
 	});
@@ -144,6 +146,7 @@ it("says why a run ended without a result", async () => {
 	expect(world.labels()).toEqual(["ready-for-human"]);
 	const comments = world.github.comments.get(7)?.map(({ body }) => body) ?? [];
 	expect(comments).toHaveLength(4);
+	expect(comments[0]).toContain("The TypeScript Engineer agent ended without");
 	expect(comments[0]).toContain("refused the credential");
 	expect(comments[1]).toContain("outage");
 });

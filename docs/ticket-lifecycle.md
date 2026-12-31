@@ -157,8 +157,10 @@ Trusted code publishes a change that was validated elsewhere. Each ticket has on
 - The published tree must be exactly the one that was validated.
 - The branch moves only from the commit the run started from. If somebody pushed meanwhile, publishing stops.
 - The commit names its agent and its run. A repeated attempt finds it and adds only what is missing, such as the pull request.
-- The pull request starts with the name of the agent that wrote the change, because all agents of a role share one App.
+- The pull request opens with the agent that wrote the change and the ticket it is for, because all agents of a role share one App. The agent then says what changed, why, how it was tested and what deserves a closer look. The last line reminds readers that the description is the agent's own account, which the checks do not rely on.
 - It refers to its ticket without closing it, because a ticket closes after verification. References, mentions and factory trailers in an agent's words are broken, so that they have no effect.
+
+A review starts with what came out of it in words, such as "The Security Engineer agent found nothing to fix". What the reviewer checked follows, then the findings with those to fix before merging first. The last line names the commit, which GitHub shows as a short link. The author's answer to a review has the same form. These texts are only for people: the factory reads its decisions from its records.
 
 Decisions appear as checks named `Factory / …` on one exact commit. A new commit has none. The same evidence is published once and cannot change its conclusion, and a late retry never replaces a newer decision. Other Apps can create checks with the same name, so a branch rule must require them from the review App.
 

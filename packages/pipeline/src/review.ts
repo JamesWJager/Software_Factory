@@ -5,13 +5,8 @@ import type {
 	ticketOrchestrator,
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
-import { joinWithin, type ProjectCheck } from "../../contracts/src/index.js";
-import {
-	bySeverity,
-	type Finding,
-	isBlocking,
-	placeOf,
-} from "../../execution/src/index.js";
+import type { ProjectCheck } from "../../contracts/src/index.js";
+import { bySeverity, isBlocking } from "../../execution/src/index.js";
 import type { NumberedFinding } from "../../instructions/src/index.js";
 import type { TicketRecord } from "../../lifecycle/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
@@ -33,6 +28,13 @@ import {
 	reviewRunId,
 	type Times,
 } from "./handoff.js";
+import {
+	code,
+	counted,
+	type NameOf,
+	outcomeOf,
+	renderReview,
+} from "./texts.js";
 
 /** The change under review, as the Git host has it. */
 export type ChangeReader = {
@@ -70,67 +72,6 @@ export type ReviewPublisher = {
 
 type Done = Review & { result: NonNullable<Review["result"]> };
 const isDone = (review: Review): review is Done => review.result !== undefined;
-
-const code = (text: string) => `\`${text.replace(/[`\r\n]/g, " ")}\``;
-
-/** GitHub takes no longer texts, and signs that are made harmless grow a bit. */
-const longestReview = 50_000;
-
-const describe = ({ path, line }: Pick<Finding, "path" | "line">) =>
-	code(placeOf(line === undefined ? { path } : { path, line }));
-const inRecords = (count: number) =>
-	`${count} more findings are in the factory's records.`;
-
-/** A review as people read it on the pull request, the worst findings first. */
-export function renderReview({ agent, head, result }: Done) {
-	const { summary, findings } = result;
-	const { length } = findings;
-	const start = [
-		`**${agent}** reviewed ${code(head)}: ${length || "no"} finding${length === 1 ? "" : "s"}, ${findings.filter(isBlocking).length} blocking.`,
-		summary,
-	];
-	const list = [...findings]
-		.sort(bySeverity)
-		.map((finding, index) =>
-			[
-				`**${index + 1}. ${finding.severity}** in ${describe(finding)}`,
-				finding.problem,
-				`Evidence: ${finding.evidence}`,
-				`Expected: ${finding.expected}`,
-			].join("\n\n"),
-		);
-	return joinWithin([...start, ...list], longestReview, inRecords);
-}
-
-/** What the lead agent answers, as people read it on the pull request. */
-export const renderAnswer = (
-	agent: string,
-	{ correction, disputes }: Pick<Answer, "correction" | "disputes">,
-) =>
-	joinWithin(
-		[
-			...(correction
-				? [
-						`**${agent}** corrected this change: ${correction.title}`,
-						correction.description,
-					]
-				: []),
-			...(disputes.length
-				? [
-						`**${agent}** does not follow these findings. The reviewers look at them again.`,
-					]
-				: []),
-			...disputes.map(({ agent: reviewer, problem, reason, ...place }, index) =>
-				[
-					`**${index + 1}.** ${describe(place)}, found by **${reviewer}**`,
-					problem,
-					`Answer: ${reason}`,
-				].join("\n\n"),
-			),
-		],
-		longestReview,
-		inRecords,
-	);
 
 /** The lead agent's words since the pull request was opened, for a prompt. */
 export const storyOf = (answers: Answer[]) => ({
@@ -171,10 +112,14 @@ export function reviewSteps(options: {
 	reviews: ReviewPublisher | undefined;
 	assemble: Assemble;
 	times: Times;
+	nameOf: NameOf;
 }) {
 	type Known = Awaited<ReturnType<typeof factory.read>>;
-	const { config, team, required, factory, pulls, assemble, times } = options;
+	const { config, team, required, factory, pulls, assemble, times, nameOf } =
+		options;
 
+	const render = ({ agent, head, result }: Done) =>
+		renderReview({ agent, head, ...result }, nameOf);
 	const escalate = (ticket: number, id: string, reason: string) =>
 		factory.record(ticket, { id, type: "escalated", reason });
 
@@ -269,7 +214,7 @@ export function reviewSteps(options: {
 				pullRequest,
 				head,
 				key: review.runId,
-				text: renderReview(review),
+				text: render(review),
 			});
 		// Names the evidence, so that a repetition is recognized as one.
 		const evidence = `review:${createHash("sha256")
@@ -288,20 +233,16 @@ export function reviewSteps(options: {
 				.at(-1) as string,
 			conclusion: isApproved ? "success" : "failure",
 			title: isApproved
-				? "No blocking findings"
-				: `${blocking.length} blocking finding${blocking.length === 1 ? "" : "s"}`,
+				? "Nothing has to be fixed"
+				: `${counted(blocking.length, "problem")} to fix before merging`,
 			summary: [
-				...reviewers.map(
-					({ agent, reasons }) => `- **${agent}**: ${reasons.join("; ")}`,
-				),
-				...done
-					.filter(
-						(review) => !reviewers.some(({ agent }) => agent === review.agent),
-					)
-					.map(
-						({ agent }) =>
-							`- **${agent}**: chosen before the team or its settings changed`,
-					),
+				`Agents who did not write pull request ${pullRequest} reviewed it:`,
+				"",
+				...done.map(({ agent, result }) => {
+					const reasons = reviewers.find((reviewer) => reviewer.agent === agent)
+						?.reasons ?? ["chosen before the team or its settings changed"];
+					return `- **${nameOf(agent)}** ${outcomeOf(result.findings)} (${reasons.join("; ")})`;
+				}),
 				...(reasons.length
 					? [
 							"",
@@ -541,7 +482,7 @@ export function reviewSteps(options: {
 						pullRequest: record.pullRequest,
 						head: review.head,
 						key: review.runId,
-						text: renderReview(review),
+						text: render(review),
 					});
 		if (record?.state !== "in-review") return notes.join("\n");
 		const change = await subject(record);

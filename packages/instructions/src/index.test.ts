@@ -85,6 +85,31 @@ it("combines the rules, responsibilities, project guidance and skills", () => {
 	expect(instructions).not.toContain("disable-model-invocation");
 });
 
+it("has agents write for the people who read the pull request", () => {
+	const change = { against: revision, title: "x", body: "" };
+	const implement = assemble().instructions;
+	expect(
+		inOrder(implement, [
+			"People read your answer on the pull request.",
+			"## What changed",
+			"## Why",
+			"## How it was tested",
+			"## Worth a closer look",
+		]),
+	).toBe(true);
+	const review = assemble({ task: "review", agent: "security", change });
+	expect(
+		inOrder(review.instructions, [
+			"People read your answer on the pull request.",
+			"**What I checked**",
+			"**What I could not check**",
+		]),
+	).toBe(true);
+	expect(assemble({ task: "rework", change }).instructions).toContain(
+		"People read your answer on the pull request.",
+	);
+});
+
 it("selects the skills that fit the task", () => {
 	const names = (task: "implement" | "review", agent: string) =>
 		assemble({

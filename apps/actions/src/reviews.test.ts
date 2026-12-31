@@ -43,7 +43,9 @@ it("has agents who did not write a change review its exact commit", async () => 
 		commit_id: head,
 		event: "COMMENT",
 		user: { login: "factory-review[bot]" },
-		body: expect.stringContaining("**reviewer** reviewed"),
+		body: expect.stringContaining(
+			"**The Code Reviewer agent found nothing to fix.**",
+		),
 	});
 	expect(world.checks("review")).toMatchObject([
 		{ name: "Factory / review", head_sha: head, conclusion: "success" },
@@ -57,11 +59,19 @@ it("returns a change with a blocking finding and shows it on the pull request", 
 	await world.settle("needs-rework");
 	expect(world.labels()).toEqual(["needs-rework"]);
 	expect(world.checks("review")).toMatchObject([
-		{ conclusion: "failure", output: { title: "1 blocking finding" } },
+		{
+			conclusion: "failure",
+			output: {
+				title: "1 problem to fix before merging",
+				summary: expect.stringContaining(
+					"- **Security Engineer** found 1 problem to fix before merging (reviews every change)",
+				),
+			},
+		},
 	]);
 	const body = world.github.reviews.get(world.pull.number)?.[1]?.body ?? "";
-	expect(body).toContain("**1. major** in `src/a.ts:1`");
-	expect(body).toContain("Expected: It says 3.");
+	expect(body).toContain("**1. To fix (major)** in `src/a.ts:1`");
+	expect(body).toContain("**What should happen:** It says 3.");
 	// Words of an agent alert nobody.
 	expect(body).not.toMatch(/#3|@owner/);
 });
@@ -148,6 +158,10 @@ it("asks for a human's approval of a protected change", async () => {
 	await world.run(world.authorize());
 	await world.settle();
 	expect(world.labels()).toEqual(["needs-approval"]);
+	const [pull] = [...world.github.pulls.values()];
+	const comment = world.github.comments.get(7)?.at(-1)?.body;
+	expect(comment).toContain(`Pull request ${pull?.number} passed its reviews`);
+	expect(comment).toContain(`commit ${pull?.head.sha}`);
 });
 
 it.each([
@@ -249,7 +263,7 @@ it("puts what blocks first and says what it left out", async () => {
 	]);
 	await world.settle();
 	const body = world.github.reviews.get(world.pull.number)?.[0]?.body ?? "";
-	expect(body).toContain("**1. critical**");
+	expect(body).toContain("**1. To fix (critical)**");
 	expect(body).toMatch(/\d+ more findings/);
 	expect(body.length).toBeLessThan(65_000);
 });
@@ -276,7 +290,7 @@ it("chooses reviewers by what the change really contains", async () => {
 		`database review ${head}`,
 	]);
 	expect(world.checks("review")[0]?.output.summary).toMatch(
-		/\*\*database\*\*: database files changed/,
+		/\*\*Database Engineer\*\* found nothing to fix \(database files changed/,
 	);
 	expect(world.labels()).toEqual(["ready-to-merge"]);
 });
