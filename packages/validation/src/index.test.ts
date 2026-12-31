@@ -159,6 +159,7 @@ it("accepts a change and says exactly what it contains", async () => {
 		title: "Fix rounding",
 		description: "Rounds once.",
 		size: { files: 5, lines: 3 },
+		conflicts: [],
 		approval: { approvalRequired: false, reasons: [] },
 		change: {
 			base,
@@ -761,7 +762,7 @@ describe("a change that is merged with the default branch", () => {
 		const resolve = async (
 			merge: string,
 			edit: (root: string) => void,
-			start = base,
+			{ start = base, kept = [] as string[] } = {},
 		) => {
 			const request: ExecutionRequest = {
 				...world.request,
@@ -778,7 +779,7 @@ describe("a change that is merged with the default branch", () => {
 						edit(directory);
 						return {
 							status: "completed",
-							output: { ...answer, disputes: [] },
+							output: { ...answer, disputes: [], kept },
 							usage,
 						};
 					},
@@ -808,12 +809,15 @@ describe("a change that is merged with the default branch", () => {
 			expect(git(root, "log", "-1", "--format=%B")).toContain(
 				"Merge conflict in src/a.ts",
 			);
+			expect(git(root, "show", `${base}:src/a.ts`)).toBe("ours");
+			expect(git(root, "show", `${merge}:src/a.ts`)).toBe("theirs");
 			write(root, "src/a.ts", "both\n");
 		});
 		expect(verdict).toMatchObject({
 			status: "accepted",
-			// What the default branch brought along is not the agent's work.
-			size: { files: 1, lines: 6 },
+			// What either side had already is not the agent's work.
+			size: { files: 1, lines: 2 },
+			conflicts: ["src/a.ts"],
 			change: {
 				base,
 				merge,
@@ -835,6 +839,8 @@ describe("a change that is merged with the default branch", () => {
 			undefined,
 			`both\n>>>>>>> ${merge}\n`,
 			`<<<<<<< ${base}\nboth\n`,
+			"<<<<<<< HEAD\nours\ntheirs\n",
+			"ours\n=======\ntheirs\n",
 		])
 			expect(
 				await resolve(merge, (root) => {
@@ -846,14 +852,77 @@ describe("a change that is merged with the default branch", () => {
 			});
 	});
 
-	it("accepts files that are right as Git left them", async () => {
+	it("wants a word about each conflict that Git cannot mark", async () => {
 		const { source, change, resolve } = diverged();
 		const merge = change(() => rmSync(join(source, "src/a.ts")));
 		expect(await resolve(merge, () => {})).toMatchObject({
+			status: "rejected",
+			reason:
+				"It did not say what becomes of src/a.ts, which both sides changed",
+		});
+		expect(
+			await resolve(merge, () => {}, { kept: ["src/a.ts"] }),
+		).toMatchObject({
 			status: "accepted",
 			size: { files: 0, lines: 0 },
+			conflicts: ["src/a.ts"],
 			change: { merge, files: [{ path: "src/a.ts" }] },
 		});
+		expect(
+			await resolve(merge, (root) => rmSync(join(root, "src/a.ts"))),
+		).toMatchObject({
+			status: "rejected",
+			reason: expect.stringContaining("Nothing is left of the change"),
+		});
+	});
+
+	it("takes no file for resolved that Git put aside", async () => {
+		const { source, change, resolve } = diverged();
+		const merge = change(() => {
+			rmSync(join(source, "src/a.ts"));
+			write(source, "src/a.ts/index.ts", "theirs\n");
+		});
+		expect(
+			await resolve(merge, () => {}, {
+				kept: ["src/a.ts", "src/b.ts"],
+			}),
+		).toMatchObject({
+			status: "rejected",
+			reason: expect.stringMatching(/^It left a conflict in src\/a\.ts~/),
+		});
+	});
+
+	it("does not let a file of the project hide a conflict", async () => {
+		const { source, base, change, resolve, side } = diverged();
+		const merge = change(() => write(source, "src/a.ts", "theirs\n"));
+		for (const rule of ["-merge", "merge=union", "conflict-marker-size=3"]) {
+			const own = side(`own-${rule.replace(/\W/g, "")}`, () => {
+				write(source, "src/a.ts", "ours\n");
+				write(source, ".gitattributes", `*.ts ${rule}\n`);
+			});
+			expect(own).not.toBe(base);
+			// The checkout is at the ticket's commit, as it is in a job.
+			expect(await resolve(merge, () => {}, { start: own })).toMatchObject({
+				status: "rejected",
+				reason: "It left a conflict in src/a.ts",
+			});
+		}
+	});
+
+	it("leaves marks alone that belong to a document", async () => {
+		const { source, change, resolve, side } = diverged();
+		const about = "Title\n=======\n";
+		const merge = change(() => write(source, "src/a.ts", `${about}theirs\n`));
+		const own = side("titled", () =>
+			write(source, "src/a.ts", `${about}ours\n`),
+		);
+		expect(
+			await resolve(
+				merge,
+				(root) => write(root, "src/a.ts", `${about}both\n`),
+				{ start: own },
+			),
+		).toMatchObject({ status: "accepted" });
 	});
 
 	it("takes no other change for the merge", async () => {
@@ -876,10 +945,14 @@ describe("a change that is merged with the default branch", () => {
 			write(source, ".github/workflows/other.yml", "on: push\n");
 		});
 		expect(
-			await resolve(merge, (root) => write(root, "src/a.ts", "both\n"), own),
+			await resolve(merge, (root) => write(root, "src/a.ts", "both\n"), {
+				start: own,
+			}),
 		).toMatchObject({
 			status: "rejected",
-			reason: expect.stringContaining("which only a person can change"),
+			reason: expect.stringMatching(
+				/^A person has to resolve this conflict.*only a person can change$/,
+			),
 		});
 	});
 });

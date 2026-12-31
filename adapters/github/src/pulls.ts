@@ -252,8 +252,7 @@ export function pullRequests(
 		if (pull?.merged_at) throw Error(`#${pull.number} was already merged`);
 		if (record.head !== undefined && change.base !== record.head)
 			throw Error(`The change does not start from ${record.head}`);
-		if (!change.files.length && !change.merge)
-			throw Error("The change is empty");
+		if (!change.files.length) throw Error("The change is empty");
 		const title = inert(words.title).replace(/\s+/g, " ").trim();
 		if (!title) throw Error("The change has no title");
 		const text = inert(words.description).trim().slice(0, 50_000);

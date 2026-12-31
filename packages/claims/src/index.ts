@@ -60,6 +60,7 @@ import type {
 	Gate,
 	PullRequests,
 	Schedule,
+	Snapshot,
 	StateStore,
 	TicketTracker,
 } from "./ports.js";
@@ -1382,25 +1383,34 @@ export function ticketOrchestrator(options: {
 		return found;
 	}
 
-	/** Every open change, to see which one gets the latest default branch next. */
-	async function changesInLine() {
-		const snapshot = await store.snapshot();
-		const operations = await loadOperations(snapshot);
-		const tickets: InLine[] = [];
+	/** Every open change that can be merged, as far as pauses go. */
+	const changesInLine = async (snapshot?: Snapshot) =>
+		lineIn(snapshot ?? (await store.snapshot()));
+	async function lineIn(snapshot: Snapshot): Promise<InLine[]> {
+		const isPaused = pauseOf(await loadOperations(snapshot), "merge");
+		const line: InLine[] = [];
 		for (const ticket of ticketsIn(snapshot)) {
 			const { document } = await load(snapshot, ticket);
 			const { state, head, pullRequest } = document?.record ?? {};
 			if (!document || !state || !head || pullRequest === undefined) continue;
 			if (state === "completed") continue;
-			const { updates = [], isRepair = false } = document;
-			tickets.push({ ticket, state, head, pullRequest, updates, isRepair });
+			const { updates = [], isRepair } = document;
+			// While the default branch is broken, only its repair can be merged.
+			if (isPaused && !isRepair) continue;
+			const last = updates.at(-1);
+			const isBegun =
+				last?.head === head && !last.refused && !last.conflict
+					? finished.includes(state)
+					: updates.length > 0 && inProgress.includes(state);
+			line.push({ ticket, state, head, pullRequest, updates, isBegun });
 		}
-		return { isPaused: pauseOf(operations, "merge") !== undefined, tickets };
+		return line;
 	}
 
 	/**
 	 * Notes that a finished commit is about to get the latest default branch, and
-	 * answers false when the ticket has moved on. Repeating it changes nothing.
+	 * answers false when the ticket has moved on or it is the turn of another.
+	 * Repeating it changes nothing.
 	 */
 	async function beginUpdate(input: {
 		ticket: number;
@@ -1408,21 +1418,23 @@ export function ticketOrchestrator(options: {
 		onto: string;
 	}): Promise<boolean> {
 		const { ticket, head, onto } = input;
-		return update(ticket, (state) => {
+		return update(ticket, async (state, base) => {
 			const current = known(state, ticket);
 			const { updates = [], record } = current;
 			const message = `Bring #${ticket} up to date`;
+			const line = await changesInLine(base);
 			if (
 				record.head !== head ||
-				!["ready-to-merge", "needs-approval"].includes(record.state)
+				!finished.includes(record.state) ||
+				line.some((other) => other.isBegun && other.ticket !== ticket)
 			)
 				return { message, result: false };
 			const last = updates.at(-1);
-			if (last?.head === head && last.onto === onto)
-				return { message, result: true };
+			const isInterrupted = last?.head === head && !last.conflict;
+			if (isInterrupted && last.onto === onto) return { message, result: true };
 			const entry = { at: now().toISOString(), head, onto };
 			// The default branch moved on before an interrupted one got anywhere.
-			const earlier = last?.head === head ? updates.slice(0, -1) : updates;
+			const earlier = isInterrupted ? updates.slice(0, -1) : updates;
 			return {
 				message,
 				result: true,
@@ -1440,9 +1452,7 @@ export function ticketOrchestrator(options: {
 				result: undefined,
 				document: {
 					...current,
-					updates: (current.updates ?? []).map((entry) =>
-						entry.head === head ? { ...entry, refused: true as const } : entry,
-					),
+					updates: markLast(current, head, { refused: true }),
 				},
 			};
 		});
@@ -1460,9 +1470,7 @@ export function ticketOrchestrator(options: {
 			const next = advance(current, { id, type: "conflicted", head });
 			const message = `Return the conflict of #${ticket}`;
 			if (next.result.kind !== "applied") return { message, ...next };
-			const updates = (current.updates ?? []).map((entry) =>
-				entry.head === head ? { ...entry, conflict: true as const } : entry,
-			);
+			const updates = markLast(current, head, { conflict: true });
 			return {
 				message,
 				result: next.result,
@@ -1823,14 +1831,32 @@ export function ticketOrchestrator(options: {
 	};
 }
 
-/** A change that is not merged yet. */
+/** Says what became of the latest update of a commit. */
+const markLast = (
+	{ updates = [] }: TicketDocument,
+	head: string,
+	outcome: { refused: true } | { conflict: true },
+) =>
+	updates.map((entry, index) =>
+		index === updates.length - 1 && entry.head === head
+			? { ...entry, ...outcome }
+			: entry,
+	);
+
+/** States of a change that a person can merge, or has to approve first. */
+const finished: TicketState[] = ["ready-to-merge", "needs-approval"];
+/** States that a change goes through again after an update. */
+const inProgress: TicketState[] = ["in-review", "needs-rework", "in-progress"];
+
+/** A change that is not merged yet, or not verified since. */
 export type InLine = {
 	ticket: number;
 	state: TicketState;
 	head: string;
 	pullRequest: number;
 	updates: NonNullable<TicketDocument["updates"]>;
-	isRepair: boolean;
+	/** An update of it is under way, and nothing came of it yet. */
+	isBegun: boolean;
 };
 
 const activeRuns = ({ ledger }: State, ticket: number) =>

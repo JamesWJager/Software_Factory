@@ -15,7 +15,7 @@ const change = (
 	head: `${ticket}`.repeat(40),
 	pullRequest: ticket + 100,
 	updates: [],
-	isRepair: false,
+	isBegun: false,
 	...more,
 });
 const earlier = [
@@ -25,12 +25,12 @@ const earlier = [
 /** Which tickets get an update, with these changes in line. */
 async function updated(
 	tickets: InLine[],
-	{ current = [] as number[], isPaused = false } = {},
+	{ current = [] as number[], broken = [] as number[] } = {},
 ) {
 	const merged: number[] = [];
 	const comments: number[] = [];
 	const factory = {
-		changesInLine: async () => ({ isPaused, tickets }),
+		changesInLine: async () => tickets,
 		beginUpdate: async () => true,
 		sync: async () => {},
 		read: async (ticket: number) => ({
@@ -41,8 +41,11 @@ async function updated(
 		config: parseProjectConfig("{pullRequests: {requireUpToDate: true}}"),
 		factory,
 		pulls: {
-			missing: async (head) =>
-				current.includes(Number(head[0])) ? undefined : latest,
+			missing: async (head) => {
+				if (broken.includes(Number(head[0]))) throw Error("Not found");
+				return current.includes(Number(head[0])) ? undefined : latest;
+			},
+			difference: async () => ({ paths: [] }),
 			bringUpToDate: async ({ ticket }) => {
 				merged.push(ticket);
 				return "updated";
@@ -52,8 +55,8 @@ async function updated(
 			},
 		},
 	});
-	await updateNext();
-	return { merged, comments };
+	const note = await updateNext("run");
+	return { merged, comments, note };
 }
 
 it("updates only one of several finished changes", async () => {
@@ -67,8 +70,16 @@ it("updates only one of several finished changes", async () => {
 
 it.each([
 	["is up to date", change(2, "ready-to-merge"), [2]],
-	["is reviewed again", change(2, "in-review", { updates: earlier }), []],
-	["is corrected", change(2, "needs-rework", { updates: earlier }), []],
+	[
+		"is reviewed again",
+		change(2, "in-review", { updates: earlier, isBegun: true }),
+		[],
+	],
+	[
+		"is corrected",
+		change(2, "needs-rework", { updates: earlier, isBegun: true }),
+		[],
+	],
 	["was merged and is not verified", change(2, "verifying"), []],
 ])("lets the others wait while one %s", async (_, first, current) => {
 	const { merged } = await updated([change(1, "ready-to-merge"), first], {
@@ -101,13 +112,26 @@ it("goes on with the approvals when no finished change can be updated", async ()
 	expect(merged).toEqual([1]);
 });
 
-it("updates only the repair while merges are paused", async () => {
-	const { merged } = await updated(
-		[
-			change(1, "ready-to-merge"),
-			change(2, "ready-to-merge", { isRepair: true }),
-		],
-		{ isPaused: true },
+it("finishes an update that was interrupted before it begins another", async () => {
+	const { merged } = await updated([
+		change(1, "ready-to-merge"),
+		change(2, "needs-approval", { isBegun: true }),
+	]);
+	expect(merged).toEqual([2]);
+});
+
+it("does not count what GitHub refused", async () => {
+	const refused = { ...earlier[0], onto: latest, refused: true } as const;
+	const updates = Array(5).fill(refused) as InLine["updates"];
+	const { merged } = await updated([change(1, "ready-to-merge", { updates })]);
+	expect(merged).toEqual([1]);
+});
+
+it("leaves out a change that cannot be compared, and says so", async () => {
+	const { merged, note } = await updated(
+		[change(1, "ready-to-merge"), change(2, "ready-to-merge")],
+		{ broken: [1] },
 	);
 	expect(merged).toEqual([2]);
+	expect(note).toContain("Cannot be compared: #1: Not found");
 });

@@ -142,6 +142,9 @@ const rulesForChanges = ({
 - Run the project's own checks before you finish, and say which ones ran and how they ended.
 ${rulesForWords}`;
 
+const rulesForConflicts = `- If the task says that your change conflicts with the default branch, resolve that first: understand what both sides are for, keep both, and leave none of Git's marks. Change nothing else for it. If the default branch already does what your change does, keep only the part that is missing. Git cannot mark every conflict, for example in a file that one side deleted or that is not text. Decide about those too, and name in "kept" each file in conflict that is right the way it is now. Say in your description how you settled each one. You cannot dispute a conflict.
+`;
+
 const taskRules: Record<RunTask, (config: ProjectConfig) => string> = {
 	implement: (config) => `Your task is to implement one ticket.
 
@@ -149,12 +152,11 @@ ${rulesForChanges(config)}
 - Answer "completed" with a title and a description for the pull request. Give the description these sections: ${sections}. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
 	rework: (
 		config,
-	) => `Your task is to correct a change that you proposed for one ticket. The project's checks or its reviewers found problems, or it conflicts with the default branch.
+	) => `Your task is to correct a change that you proposed for one ticket. ${config.pullRequests?.requireUpToDate ? "The project's checks or its reviewers found problems, or it conflicts with the default branch." : "The project's checks or its reviewers found problems."}
 
 ${rulesForChanges(config)}
 - Your change is already applied. Correct it instead of starting again.
-- If the task says that your change conflicts with the default branch, resolve that first: understand what both sides are for, keep both, and leave none of Git's marks. Change nothing else for it. If the default branch already does what your change does, keep the part that is missing.
-- Settle every blocking finding: correct what it describes, wherever it occurs. The others are optional.
+${config.pullRequests?.requireUpToDate ? rulesForConflicts : ""}- Settle every blocking finding: correct what it describes, wherever it occurs. The others are optional.
 - Make every check that failed pass. Find out why it failed, and run it yourself where you can. You cannot dispute a check.
 - If a blocking finding is wrong, leave that part and dispute the finding: give its number and what shows that it is wrong. The reviewers judge it again. A finding that is only inconvenient is not wrong.
 - Answer "completed" with a title and a description of the correction, and with your disputes. In a few sentences, say what you changed for each problem and how you tested it. Answer "disputed" if every blocking finding is wrong and nothing has to change. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
@@ -178,8 +180,8 @@ type ProposedChange = {
 	/** The words of the pull request. Anybody may have written them. */
 	title: string;
 	body: string;
-	/** A commit of the default branch that it conflicts with. */
-	conflict?: string;
+	/** Its own commit, and the one of the default branch it conflicts with. */
+	conflict?: { own: string; theirs: string };
 	/** Checks of the project that failed on it. */
 	failures?: { name: string; detail: string }[];
 	/** What reviewers found in it, in the order of their numbers. */
@@ -214,7 +216,7 @@ function requestFor(task: RunTask, ticket: number, change?: ProposedChange) {
 			...(conflict === undefined
 				? []
 				: [
-						`The default branch changed the same places meanwhile. Its commit ${commit.parse(conflict)} is merged into your copy already, and "git log -1" lists the conflicts that Git could not resolve. Resolve them.`,
+						`The default branch changed the same places meanwhile. Its commit ${commit.parse(conflict.theirs)} is merged into your copy already, and "git log -1" lists the conflicts that Git could not resolve. Resolve them. "git show ${commit.parse(conflict.theirs)}:<path>" shows a file as the default branch has it, and "git show ${commit.parse(conflict.own)}:<path>" as your change had it.`,
 					]),
 			...(task === "rework" &&
 			!findings.length &&

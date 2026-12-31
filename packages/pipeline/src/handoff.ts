@@ -64,7 +64,7 @@ export function handRun(input: {
 			task: task.task,
 			agent: task.agent,
 			...(task.change && { against: task.change.against }),
-			...(task.change?.conflict && { merge: task.change.conflict }),
+			...(task.change?.conflict && { merge: task.change.conflict.theirs }),
 			instructions,
 			prompt,
 			...(model && { model }),

@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import {
+	finding,
 	published,
 	reviewed,
 	reviewing,
@@ -205,6 +206,118 @@ it("counts a conflict that stays unresolved as an attempt, up to the limit", asy
 	).toContain("It left a conflict in src/a.ts");
 });
 
+it("does not accept a dispute for an answer to a conflict", async () => {
+	const minor = { ...finding, severity: "minor" };
+	const dispute = {
+		output: {
+			status: "disputed",
+			disputes: [{ finding: 1, reason: "It is fine." }],
+		},
+		usage,
+	};
+	const world = await published(
+		[reviewed(minor), reviewed(), ...Array(4).fill(dispute)],
+		{ ...upToDate, budgets: { maxAttempts: 2 } },
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	moveOn(world, theirs);
+	await developed(world);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.given.filter((run) => run.includes("rework"))).toHaveLength(2);
+});
+
+it("gives a conflict beside a workflow file to a person at once", async () => {
+	const world = await published(Array(6).fill(reviewed()), upToDate);
+	const { github } = world;
+	const { tree = "" } = github.commits.get(world.head()) ?? {};
+	const files = new Map(github.trees.get(tree));
+	files.set(".github/workflows/x.yml", {
+		mode: "100644",
+		sha: github.addBlob("on: push"),
+	});
+	const { sha } = github.addCommit(
+		github.addTree(files),
+		[world.head()],
+		"By hand",
+	);
+	github.refs.set("refs/heads/factory/ticket-7", sha);
+	await world.tell("pull_request_target", {
+		pull_request: { head: { ref: "factory/ticket-7" } },
+	});
+	await world.settle();
+	expect(world.labels()).toEqual(["needs-approval"]);
+	moveOn(world, theirs);
+	await developed(world);
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.given.filter((run) => run.includes("rework"))).toEqual([]);
+	expect(
+		github.comments
+			.get(7)
+			?.map(({ body }) => body)
+			.join("\n"),
+	).toContain("changes a workflow file");
+});
+
+it("goes on after a person resolved a conflict and handed the ticket back", async () => {
+	const world = await published(
+		[
+			...Array(2).fill(reviewed()),
+			...Array(2).fill({ ...resolved(""), edit: { "notes.md": "x" } }),
+			...Array(2).fill(reviewed()),
+		],
+		{ ...upToDate, budgets: { maxAttempts: 2 } },
+	);
+	const { github } = world;
+	await world.settle();
+	const old = world.head();
+	const main = moveOn(world, theirs);
+	await developed(world);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	const { tree = "" } = github.commits.get(main) ?? {};
+	const { sha } = github.addCommit(tree, [old, main], "By hand");
+	const files = new Map(github.trees.get(tree));
+	files.set("src/a.ts", {
+		mode: "100644",
+		sha: github.addBlob("export const a = 3;\n"),
+	});
+	const fixed = github.addCommit(github.addTree(files), [sha], "By hand");
+	github.refs.set("refs/heads/factory/ticket-7", fixed.sha);
+	await world.tell("pull_request_target", {
+		pull_request: { head: { ref: "factory/ticket-7" } },
+	});
+	await world.run(world.authorize());
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	expect(gate(world)).toMatchObject({
+		conclusion: "success",
+		head_sha: fixed.sha,
+	});
+});
+
+it("tells the reviewers which files were in conflict", async () => {
+	const world = await published(
+		[
+			...Array(2).fill(reviewed()),
+			resolved("export const a = 11;\n"),
+			...Array(2).fill(reviewed()),
+		],
+		upToDate,
+	);
+	await world.settle();
+	moveOn(world, theirs);
+	await developed(world);
+	await world.run(world.nextWork());
+	const review = world.nextWork();
+	await review.decide();
+	expect(review.request().runs[0].request.prompt).toContain(
+		"had both changed `src/a.ts`",
+	);
+	expect(comments(world).join("\n")).toContain("had both changed `src/a.ts`");
+});
+
 it("asks a person when GitHub does not take what an agent resolved", async () => {
 	const world = await published(
 		[...Array(2).fill(reviewed()), resolved("export const a = 11;\n")],
@@ -225,7 +338,7 @@ it("asks a person when GitHub does not take what an agent resolved", async () =>
 			.get(7)
 			?.map(({ body }) => body)
 			.join("\n"),
-	).toContain("Merge the default branch into the pull request");
+	).toContain("then add `ready-for-agent` yourself");
 });
 
 it("asks a person when GitHub does not let the factory update it", async () => {
@@ -317,4 +430,35 @@ it("does not update anything while merges are paused", async () => {
 	await developed(world);
 	await world.tell("schedule");
 	expect(merges(world)).toEqual([]);
+});
+
+it("begins only one update when two jobs want one", async () => {
+	const world = await published(Array(4).fill(reviewed()), upToDate);
+	await world.settle();
+	const { github, labels } = world;
+	const document = structuredClone(world.records(7)) as {
+		record: { ticket: number; head: string; pullRequest: number };
+		updates?: object[];
+	};
+	moveOn(world, { "x.md": "x" });
+	// Another job got there first, and its ticket goes through its reviews.
+	github.addIssue(8, {
+		title: "Other",
+		body: "x",
+		labels: [{ name: "in-review" }],
+	});
+	github.record("tickets/8.json", {
+		...document,
+		record: { ...document.record, ticket: 8, state: "in-review" },
+		updates: [
+			{
+				at: new Date().toISOString(),
+				head: "a".repeat(40),
+				onto: "b".repeat(40),
+			},
+		],
+	});
+	await developed(world);
+	expect(merges(world)).toEqual([]);
+	expect(labels()).toEqual(["ready-to-merge"]);
 });

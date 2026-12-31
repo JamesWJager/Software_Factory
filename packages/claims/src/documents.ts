@@ -277,11 +277,11 @@ export const change = <T>(
 	store: StateStore,
 	wait: (milliseconds: number) => Promise<void>,
 	ticket: number,
-	decide: (state: State) => Decision<T>,
+	decide: (state: State, base: Snapshot) => Decision<T> | Promise<Decision<T>>,
 ): Promise<T> =>
 	save(store, wait, `Ticket #${ticket}`, async (base) => {
 		const state = await load(base, ticket);
-		const { result, message, ...next } = decide(state);
+		const { result, message, ...next } = await decide(state, base);
 		const changes: Record<string, unknown> = {};
 		if (next.document && next.document !== state.document) {
 			const { trail = [], ...document } = next.document;

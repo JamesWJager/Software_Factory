@@ -76,9 +76,12 @@ export async function prepareWorkspace(options: {
 	/** Names that must not be present at all. */
 	forbiddenSecrets: readonly string[];
 }) {
-	const { source, against, merge, environment, allowed, forbiddenSecrets } =
-		options;
+	const { source, merge, environment, allowed, forbiddenSecrets } = options;
 	let { base } = options;
+	/** Commits that the agent can look at, without what came before them. */
+	const others = new Set(
+		[options.against, merge, merge && base].flatMap((commit) => commit ?? []),
+	);
 	// An agent can read what its parent process was started with.
 	for (const name of [...jobCredentials, ...forbiddenSecrets])
 		if (environment[name]) throw Error(`${name} must not be where agents run`);
@@ -106,7 +109,8 @@ export async function prepareWorkspace(options: {
 		const settings = await git(source, ["config", "--includes", "--list"]);
 		if (credentialSettings.test(settings))
 			throw Error("The checkout holds credentials for GitHub");
-		if (merge !== undefined) base = await mergeCommits(source, base, merge);
+		if (merge !== undefined)
+			base = (await mergeCommits(source, base, merge)).commit;
 		const copy = await copyCommit(source, base, directory);
 		try {
 			await copy.inCopy("checkout", "-q", "--detach", base);
@@ -124,16 +128,16 @@ export async function prepareWorkspace(options: {
 			// The agent's own repository: the same commit, and no remote.
 			await git(directory, ["init", "-q"]);
 			await git(directory, ["fetch", "-q", "--depth=1", copy.root, base]);
-			if (against !== undefined) {
+			for (const other of others) {
 				await copy.inCopy(
 					"fetch",
 					"-q",
 					"--no-tags",
 					"--depth=1",
 					source,
-					against,
+					other,
 				);
-				await git(directory, ["fetch", "-q", "--depth=1", copy.root, against]);
+				await git(directory, ["fetch", "-q", "--depth=1", copy.root, other]);
 			}
 			await git(directory, ["update-ref", "--no-deref", "HEAD", base]);
 			await git(directory, ["reset", "-q"]);

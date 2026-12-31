@@ -33,6 +33,8 @@ export type Verdict = {
 			disputes: Dispute[];
 			change: Change;
 			size: { files: number; lines: number };
+			/** Files that both sides of a merge had changed. */
+			conflicts: string[];
 			/** What a person has to approve before this can be merged. */
 			approval: ReturnType<typeof assessChange>;
 	  }
@@ -131,9 +133,9 @@ export async function validateRun(options: {
 		if (!hasChange) throw new Refusal("The run finished without a change");
 		if (requireFile(output, changeFile).size > largestChange * 2)
 			throw new Refusal("The change is far larger than its files may be");
-		const { change, size } = await readChange(
+		const { change, size, conflicts } = await readChange(
 			source,
-			request,
+			{ ...request, kept: "kept" in answer ? answer.kept : undefined },
 			join(output, changeFile),
 			config.complexity.medium,
 		);
@@ -145,6 +147,7 @@ export async function validateRun(options: {
 			disputes: "disputes" in answer ? answer.disputes : [],
 			change,
 			size,
+			conflicts,
 			approval: assessChange(
 				config,
 				change.files.map(({ path }) => path),

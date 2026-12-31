@@ -41,18 +41,23 @@ type Git = (...args: string[]) => Promise<string>;
  * it, so every step stays small until the one before has passed.
  *
  * With `merge`, the run started from that commit merged into the base. What it
- * did there is judged like any change, and no conflict may be left.
+ * did there is judged like any change, and no conflict may be left. Where Git
+ * could not mark one, the run has to change the file or say that it is `kept`.
  */
 export async function readChange(
 	source: string,
-	start: { base: string; merge?: string | undefined },
+	start: {
+		base: string;
+		merge?: string | undefined;
+		kept?: string[] | undefined;
+	},
 	bundle: string,
 	most: Size,
-): Promise<{ change: Change; size: Size }> {
-	const { merge } = start;
-	const base =
+): Promise<{ change: Change; size: Size; conflicts: string[] }> {
+	const { merge, kept = [] } = start;
+	const { commit: base, conflicts } =
 		merge === undefined
-			? start.base
+			? { commit: start.base, conflicts: [] }
 			: await mergeCommits(source, start.base, merge);
 	const copy = await copyCommit(source, base);
 	const { root, inCopy } = copy;
@@ -76,7 +81,14 @@ export async function readChange(
 		requireOrdinary(edits);
 		await requireSameTree(copy, base, tree, edits);
 		await requireDistinct(read, base, proposed);
-		const lines = await countLines(read, base);
+		if (merge !== undefined)
+			for (const side of [start.base, merge])
+				await inCopy("fetch", "-q", "--no-tags", "--depth=1", source, side);
+		const lines = await countLines(
+			read,
+			base,
+			merge === undefined ? [] : [start.base, merge],
+		);
 		if (lines > most.lines)
 			throw new Refusal(
 				`It changes ${lines} lines, and the project allows ${most.lines}`,
@@ -84,11 +96,25 @@ export async function readChange(
 
 		let published = edits;
 		if (merge !== undefined) {
-			await requireResolved(copy, tree, start.base, merge);
+			await requireResolved(read, conflicts, {
+				sides: [start.base, merge],
+				start: base,
+				kept,
+			});
 			// What the default branch brought is there already.
-			await inCopy("fetch", "-q", "--no-tags", "--depth=1", source, merge);
 			published = await compare(read, `${merge}^{tree}`, tree, Infinity);
-			requireOrdinary(published);
+			if (!published.length)
+				throw new Refusal(
+					"Nothing is left of the change, because the default branch has the same files",
+				);
+			try {
+				requireOrdinary(published);
+			} catch (error) {
+				if (!(error instanceof Refusal)) throw error;
+				throw new Refusal(
+					`A person has to resolve this conflict, because the pull request already has a file that agents may not publish. ${error.message}`,
+				);
+			}
 		}
 		const files: Change["files"] = [];
 		for (const { path, mode, blob } of published)
@@ -113,38 +139,53 @@ export async function readChange(
 				files,
 			},
 			size: { files: edits.length, lines },
+			conflicts,
 		};
 	} finally {
 		remove(root);
 	}
 }
 
-/** Git marks each side of a conflict with the commit it comes from. */
+/** Lines that Git writes around the two sides of a conflict. */
+const marks = /^(<{7} |={7}\r?$|>{7} )/gm;
+/** What Git calls a file whose place was taken by a folder or another file. */
+const movedAside = /~[a-f0-9]{40}(_\d+)?$/;
+
+/** Fails when a file that both sides changed was left undecided. */
 async function requireResolved(
-	{ inCopy }: Awaited<ReturnType<typeof copyCommit>>,
-	tree: string,
-	base: string,
-	merge: string,
+	read: Git,
+	conflicts: string[],
+	{
+		sides,
+		start,
+		kept,
+	}: {
+		sides: [string, string];
+		start: string;
+		kept: string[];
+	},
 ) {
-	const marks = [`<<<<<<< ${base}`, `>>>>>>> ${merge}`];
-	const found = await inCopy(
-		"grep",
-		"--name-only",
-		"-z",
-		"--text",
-		"--fixed-strings",
-		...marks.flatMap((mark) => ["-e", mark]),
-		tree,
-	).catch((error) => {
-		// It ends like this when there is nothing to find.
-		if (error.code === 1) return "";
-		return blame(error);
-	});
-	const [first] = found.split("\0");
-	if (first)
-		throw new Refusal(
-			`It left a conflict in ${printable(first.slice(tree.length + 1))}`,
-		);
+	const find = async (revision: string, path: string) => {
+		const listed = await read("ls-tree", "-z", revision, "--", path);
+		if (!listed.includes(" blob ")) return undefined;
+		const text = await read("cat-file", "blob", `${revision}:${path}`);
+		return { listed, marks: text.match(marks)?.length ?? 0 };
+	};
+	for (const path of conflicts) {
+		const name = printable(path);
+		const now = await find(proposed, path);
+		if (!now) continue;
+		// A document about Git can have such lines of its own.
+		const own = await Promise.all(sides.map((side) => find(side, path)));
+		const most = Math.max(...own.map((file) => file?.marks ?? 0));
+		if (now.marks > most || movedAside.test(path))
+			throw new Refusal(`It left a conflict in ${name}`);
+		const before = await find(start, path);
+		if (now.listed === before?.listed && !kept.includes(path))
+			throw new Refusal(
+				`It did not say what becomes of ${name}, which both sides changed`,
+			);
+	}
 }
 
 /**
@@ -289,10 +330,25 @@ async function requireDistinct(read: Git, base: string, commit: string) {
 }
 
 /**
- * Added and removed lines together. A single odd character makes Git take a
- * file for binary and count nothing, so all lines of such a file count.
+ * Added and removed lines together. After a merge, a file counts from whichever
+ * side it is closest to: taking over one side is no work of the agent's own.
  */
-async function countLines(read: Git, base: string) {
+async function countLines(read: Git, base: string, sides: string[] = []) {
+	const [own = new Map<string, number>(), ...others] = await Promise.all(
+		[base, ...sides].map((side) => linesPerFile(read, side)),
+	);
+	return [...own].reduce(
+		(sum, [path, lines]) =>
+			sum + Math.min(lines, ...others.map((other) => other.get(path) ?? 0)),
+		0,
+	);
+}
+
+/**
+ * A single odd character makes Git take a file for binary and count nothing, so
+ * all lines of such a file count.
+ */
+async function linesPerFile(read: Git, base: string) {
 	const counts = await read(
 		"diff-tree",
 		"-r",
@@ -304,11 +360,12 @@ async function countLines(read: Git, base: string) {
 		base,
 		proposed,
 	);
-	let sum = 0;
+	const lines = new Map<string, number>();
 	for (const record of counts.split("\0").filter(Boolean)) {
 		const [added = "", removed = "", ...rest] = record.split("\t");
 		const path = rest.join("\t");
-		if (added !== "-") sum += Number(added) + Number(removed);
+		let sum = 0;
+		if (added !== "-") sum = Number(added) + Number(removed);
 		else if (!media.test(path))
 			for (const commit of [base, proposed]) {
 				const listed = await read("ls-tree", "-z", commit, "--", path);
@@ -317,6 +374,7 @@ async function countLines(read: Git, base: string) {
 						"\n",
 					).length;
 			}
+		lines.set(path, sum);
 	}
-	return sum;
+	return lines;
 }

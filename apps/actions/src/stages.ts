@@ -177,7 +177,10 @@ async function reviewsBy(connect: Connect, config: ProjectConfig) {
 				name: "merge-eligibility",
 				evidence,
 				decidedAt,
-				...gateCheck({ head, evidence, decidedAt, ...decision }),
+				...gateCheck(
+					{ head, evidence, decidedAt, ...decision },
+					config.pullRequests?.requireUpToDate,
+				),
 			}),
 		async read(pullRequest, head) {
 			const { allowMerge } = judgeChecks(config, await checks(head));
