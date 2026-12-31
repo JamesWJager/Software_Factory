@@ -305,6 +305,30 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 		run(workflow(name, payload));
 	/** What the factory wrote down about a ticket. */
 	const records = (number: number) => github.recorded(`tickets/${number}.json`);
+	/** A person merges a pull request, together with changes from elsewhere. */
+	function merge(
+		pull: { head: { ref: string } },
+		more: Record<string, string> = {},
+	) {
+		const head = github.branch(pull.head.ref) ?? "";
+		const { tree } = github.commits.get(head) ?? { tree: "" };
+		const files = new Map(github.trees.get(tree));
+		for (const [path, content] of Object.entries(more))
+			files.set(path, { mode: "100644", sha: github.addBlob(content) });
+		const { sha } = github.addCommit(
+			github.addTree(files),
+			[github.branch("main") ?? "", head],
+			"Merge",
+		);
+		github.refs.set("refs/heads/main", sha);
+		Object.assign(pull, {
+			state: "closed",
+			merged: true,
+			merge_commit_sha: sha,
+			merged_by: { login: "owner" },
+		});
+		return sha;
+	}
 	const labels = (number = 7) =>
 		github.issues.get(number)?.labels.map((label) => label.name);
 	return {
@@ -316,6 +340,7 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 		settle,
 		authorize,
 		nextWork,
+		merge,
 		labels,
 		records,
 		checks,
@@ -365,26 +390,6 @@ export async function published(
 		return sha;
 	};
 	/** A person merges it, whatever the factory says about it. */
-	const merge = (more: Record<string, string> = {}) => {
-		const { tree } = world.github.commits.get(head()) ?? { tree: "" };
-		const files = new Map(world.github.trees.get(tree));
-		for (const [path, content] of Object.entries(more))
-			files.set(path, {
-				mode: "100644",
-				sha: world.github.addBlob(content),
-			});
-		const { sha } = world.github.addCommit(
-			world.github.addTree(files),
-			[world.github.branch("main") ?? "", head()],
-			"Merge",
-		);
-		world.github.refs.set("refs/heads/main", sha);
-		Object.assign(pull, {
-			state: "closed",
-			merged: true,
-			merge_commit_sha: sha,
-		});
-		return sha;
-	};
+	const merge = (more?: Record<string, string>) => world.merge(pull, more);
 	return { ...world, pull, head, push, merge };
 }

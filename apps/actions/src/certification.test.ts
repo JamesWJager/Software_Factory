@@ -77,10 +77,11 @@ it("rehearses the certification of a release", async () => {
 	await world.settle("in-review");
 	expect(world.given).toHaveLength(2);
 	const [pull] = [...github.pulls.values()];
+	if (!pull) throw Error("Nothing was published");
 	const head = () => github.branch("factory/ticket-7") ?? "";
 
 	// A check fails on it, and then a reviewer finds something.
-	const [first] = [head()];
+	const first = head();
 	github.checksOf = (sha) => [
 		{ name: "ci", conclusion: sha === first ? "failure" : "success" },
 	];
@@ -112,8 +113,8 @@ it("rehearses the certification of a release", async () => {
 
 	// A person approves this commit and merges it.
 	expect(eligibility()?.conclusion).toBe("action_required");
-	github.reviews.set(pull?.number ?? 0, [
-		...(github.reviews.get(pull?.number ?? 0) ?? []),
+	github.reviews.set(pull.number, [
+		...(github.reviews.get(pull.number) ?? []),
 		{
 			state: "APPROVED",
 			commit_id: head(),
@@ -127,15 +128,7 @@ it("rehearses the certification of a release", async () => {
 		conclusion: "success",
 		head_sha: head(),
 	});
-	const { tree } = github.commits.get(head()) ?? { tree: "" };
-	const merge = github.addCommit(tree, [world.base, head()], "Merge");
-	github.refs.set("refs/heads/main", merge.sha);
-	Object.assign(pull ?? {}, {
-		state: "closed",
-		merged: true,
-		merge_commit_sha: merge.sha,
-		merged_by: { login: "owner" },
-	});
+	world.merge(pull);
 	await tell("pull_request_target", {
 		pull_request: { head: { ref: "factory/ticket-7" } },
 	});

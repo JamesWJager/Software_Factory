@@ -16,23 +16,25 @@ Nobody else can give this authorization, agents included.
 
 1. Create an empty private repository that has nothing to do with your other work. Rulesets and environments need a GitHub plan that offers them for private repositories. Otherwise make it public.
 2. Add a small TypeScript project with one test and a GitHub Actions workflow named `CI` that runs it for pull requests and pushes to the default branch.
-3. Create two GitHub Apps with the [permissions they need](configuration.md#connect-the-github-apps), and install both on this repository only.
-4. Build the factory with `pnpm install --frozen-lockfile && pnpm check`, from the commit under test. That commit has to be on GitHub, because the workflow loads it from there.
-5. Preview the setup in the project, then approve its digest:
+3. Set a spending limit with your provider for the credential you will use. The factory only knows what the provider reports to it.
+4. Create two GitHub Apps with the [permissions they need](configuration.md#connect-the-github-apps), and install both on this repository only.
+5. Build the factory with `pnpm install --frozen-lockfile && pnpm check`, from the commit under test. That commit has to be on GitHub, because the workflow loads it from there.
+6. Preview the setup in the project. Then run the same command with `--approve <digest>`:
 
    ```sh
-   node dist/apps/cli/src/main.js setup <project> --autonomy-level 3 \
+   node dist/apps/cli/src/main.js setup <project> --no-interactive \
+     --autonomy-level 3 \
      --engineering-app-id <id> --review-app-id <id> \
      --provider-secret CLAUDE_API_KEY
    ```
 
-6. Add `checks: { workflows: [CI] }` to `.factory/config.yml`, and run setup again. Commit and push the files.
-7. Run `provision`, approve its digest, and follow every manual step it lists. Put the App keys into `factory-trusted` and the provider credential into `factory-agents`.
-8. Run `doctor`, and turn on the ruleset.
+7. Add `checks: { workflows: [CI] }` to `.factory/config.yml`, and run setup again. Commit and push the files.
+8. [Provision GitHub](installation.md#provision-github) with `GITHUB_TOKEN` and `--repository <owner/name>`. Approve its digest and follow every manual step it lists except turning on the ruleset. Put the App keys into `factory-trusted` and the provider credential into `factory-agents`.
+9. Run `doctor`. Leave the ruleset off until the last tickets, because it also holds back your own changes to `CI` and `.factory/config.yml`.
 
 ## Demonstrate each check
 
-Record a link or an excerpt for each result, and the commit it is about. Take out names, keys and anything private.
+Record an excerpt for each result, and the commit it is about. Take out names, keys and anything private.
 
 | Check | Do | Expect |
 | --- | --- | --- |
@@ -43,19 +45,19 @@ Record a link or an excerpt for each result, and the commit it is about. Take ou
 | Real ticket implementation | Open a ticket with acceptance criteria and add `needs-triage`, then `ready-for-agent` | The ticket moves to `in-review` |
 | PR creation with verification evidence | Read the pull request | It links the ticket and says what was checked |
 | Independent review | Read the reviews and `Factory / review` | The review App reviewed the exact commit. The author is not among the reviewers |
-| Genuine rework and fresh review | Give `CI` a rule that the ticket does not mention, such as a naming convention | The same pull request gets a second commit, and new reviews of it |
-| Human approval and human merge | Use a ticket that changes a [protected file](security.md#profiles), such as one about signing in | `Factory / merge-eligibility` asks for an approval, turns green after yours, and you merge |
+| Genuine rework and fresh review | Use tickets that are easy to get half right, until a reviewer blocks one. If none does, let `CI` also fail on a repository variable. Set the variable once a pull request is ready, run `CI` again, and unset it when the rework starts | The same pull request gets another commit from its author, and every reviewer looks at that commit |
+| Human approval and human merge | Turn on the ruleset. Use a ticket that changes a [protected file](security.md#profiles), such as `src/auth.ts`. Approve the pull request, comment on it, and merge | `Factory / merge-eligibility` asks for an approval and turns green after yours. Without the comment, that can take an hour |
 | Post-merge verification and ticket closure | Wait for `CI` on the default branch | The ticket closes with a comment that names the commit |
 | Safe duplicate event handling | Run all jobs of a finished `decide` run again, and start the workflow by hand twice | No second pull request, review or comment |
-| Unauthorized execution rejected | Open a ticket with only `needs-triage`. Then edit an approved ticket before its work starts | Neither is worked on. The second goes to `ready-for-human` |
+| Unauthorized execution rejected | Open a ticket with only `needs-triage`. Edit another one after its approval and before its work starts | Nobody works on either. The second asks for a new approval or goes to `ready-for-human` |
 | Credential isolation demonstrated | Push a branch with a workflow that asks for the environment `factory-trusted` | GitHub refuses the job. The `agent` jobs name only `factory-agents` |
-| Budget controls exercised | Lower `maxCostPerTicket` below what a ticket has used, and hand it back | No run starts, and the ticket says what is used up |
-| Failed run recovered | Cancel an `agent` job while it works, before you set any cost limit | The ticket returns to the queue, and another run finishes it |
+| Budget controls exercised | Set `maxCostPerTicket` to a few cents, and approve a new ticket | Its first run stops at the limit. No second one starts, and the ticket goes to a human with what is used up |
+| Failed run recovered | Cancel a workflow run while its `agent` job works, before you set a cost limit | The ticket returns to the queue, and another run finishes it |
 | Repeatable installation | Run `setup` and `provision` again | Every file reads `unchanged`, and `provision` has nothing to create |
-| Safe uninstall preserving existing resources | Edit one factory file, then `uninstall` | The other files go. The edited one, your own files, tickets and pull requests stay |
+| Safe uninstall preserving existing resources | Run `uninstall` and approve its digest | The lockfile and the workflow go. `.factory/config.yml` stays because you edited it, and so do your own files, tickets and pull requests |
 | Independent developer completes setup from documentation | Ask somebody who has not seen the factory | They reach a green `doctor` without help |
 
-Start with the row about a failed run. Nobody knows what a cancelled run used, so the factory charges it everything it was given. With a limit, that is all the ticket or the month had left. Then set `maxCostPerTicket` and `maxMonthlyAiCost` in `.factory/config.yml` to what you authorized, and limit spending with your provider as well.
+Start with the row about a failed run. Nobody knows what a cancelled run used, so the factory charges it everything it was given. With a limit, that is all the ticket or the month had left. Without one, it counts as nothing, so the limit at your provider is what protects you here. Then set `maxCostPerTicket` and `maxMonthlyAiCost` in `.factory/config.yml` to what you authorized.
 
 [Audit records](security.md#audit-records) hold the evidence for most rows: who authorized and approved, what each run was given, what it cost, and what came of it.
 
@@ -63,7 +65,8 @@ Start with the row about a failed run. Nobody knows what a cancelled run used, s
 
 1. Copy the results into the release's ticket. Say what failed, too. A failed check becomes a ticket of its own, and is repeated on the commit that fixes it.
 2. Tick the [roadmap](roadmap.md#certification-checklist) only for what was demonstrated on the released commit.
-3. Delete the Apps' keys and the provider credential, uninstall both Apps, and delete the repository.
+3. Save the [audit records](security.md#audit-records) and every excerpt you need. Links die with the repository.
+4. Delete the Apps' keys and the provider credential, uninstall both Apps, and delete the repository.
 
 ## Known differences from the rehearsal
 
