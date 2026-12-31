@@ -137,8 +137,7 @@ runs:
         overwrite: true
         retention-days: 7
 
-    # A job that broke leaves no result. Publishing then lets the ticket go. Each
-    # result arrives in a folder with its own name.
+    # A job that broke leaves no result. Publishing then lets the ticket go.
     - name: Take over the results
       if: inputs.stage == 'publish'
       continue-on-error: true

@@ -14,6 +14,7 @@ import {
 import type { Verdict } from "../../validation/src/index.js";
 import {
 	type Assemble,
+	attemptOf,
 	type HandedRun,
 	type Handoff,
 	handRun,
@@ -41,7 +42,7 @@ export type FactoryEvent =
 	| { kind: "recover" }
 	| { kind: "ignored"; reason: string };
 
-export { type Handoff, handoffSchema } from "./handoff.js";
+export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader & {
@@ -182,15 +183,15 @@ export function ticketPipeline(options: {
 	 * another attempt only when all jobs of the one before have ended.
 	 */
 	async function endEarlierAttempt(ticket: number, runId: string) {
-		const [, workflow, attempt] = /^(.*)-(\d+)$/.exec(runId) ?? [];
+		const own = attemptOf(runId);
 		const { ledger } = await factory.read(ticket);
 		for (const run of ledger.runs) {
-			const [, other, before] = /^(.*)-(\d+)(\.[\w-]+)?$/.exec(run.runId) ?? [];
+			const other = attemptOf(run.runId);
 			if (
 				run.ticket !== ticket ||
 				run.settled ||
-				workflow !== other ||
-				Number(before) >= Number(attempt)
+				other.workflow !== own.workflow ||
+				other.number >= own.number
 			)
 				continue;
 			const ended = { ticket, runId: run.runId, usage: "unknown" as const };

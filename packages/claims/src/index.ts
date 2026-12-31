@@ -1,4 +1,5 @@
 import {
+	type Admission,
 	admitRun,
 	type DenialReason,
 	type Ledger,
@@ -114,6 +115,16 @@ const usedUp: DenialReason[] = [
 	"ticket-requests",
 	"ticket-cost",
 ];
+
+/** Says what a ticket used up, if waiting cannot change that. */
+function whatIsUsedUp(
+	denial: Extract<Admission, { admitted: false }>,
+): string | undefined {
+	const spent = denial.reasons.filter((reason) => usedUp.includes(reason));
+	return spent.length && !denial.waitForActiveRuns
+		? `This ticket has used up: ${spent.join(", ")}`
+		: undefined;
+}
 
 const notices = {
 	"attempts-exhausted":
@@ -275,6 +286,11 @@ export function ticketOrchestrator(options: {
 			});
 		}
 	}
+	/** The latest moment at which a run that starts now can be alive. */
+	const until = (holdSeconds: number | undefined) =>
+		holdSeconds !== undefined && {
+			until: new Date(now().getTime() + holdSeconds * 1000).toISOString(),
+		};
 	const startedNow = (operation: Pending["operation"]) => ({
 		operation,
 		at: now().toISOString(),
@@ -510,16 +526,13 @@ export function ticketOrchestrator(options: {
 				ticket,
 				role: "implementer",
 				at: now().toISOString(),
-				...(holdSeconds !== undefined && {
-					until: new Date(now().getTime() + holdSeconds * 1000).toISOString(),
-				}),
+				...until(holdSeconds),
 				...(input.atMost && { atMost: input.atMost }),
 			});
 			if (!admission.admitted) {
-				const { reasons, waitForActiveRuns } = admission;
-				const spent = reasons.filter((reason) => usedUp.includes(reason));
-				if (spent.length && !waitForActiveRuns)
-					return escalate(`This ticket has used up: ${spent.join(", ")}`);
+				const { reasons } = admission;
+				const spent = whatIsUsedUp(admission);
+				if (spent) return escalate(spent);
 				const { scheduled, ...waiting } = current;
 				return {
 					message,
@@ -662,14 +675,11 @@ export function ticketOrchestrator(options: {
 						reason: "The ticket changed after it was authorized",
 					}).document,
 				);
-			const at = now();
 			const request = {
 				ticket,
 				role: "reviewer" as const,
-				at: at.toISOString(),
-				...(holdSeconds !== undefined && {
-					until: new Date(at.getTime() + holdSeconds * 1000).toISOString(),
-				}),
+				at: now().toISOString(),
+				...until(holdSeconds),
 			};
 			let { ledger } = state;
 			const admitted: Extract<ReviewClaim, { claimed: true }>["runs"] = [];
@@ -686,14 +696,14 @@ export function ticketOrchestrator(options: {
 				// The others get their turn when these have ended.
 				if (!admission.admitted && admitted.length) break;
 				if (!admission.admitted) {
-					const spent = admission.reasons.filter((r) => usedUp.includes(r));
-					if (spent.length && !admission.waitForActiveRuns)
+					const spent = whatIsUsedUp(admission);
+					if (spent)
 						return refuse(
 							"escalated",
 							advance(current, {
 								id: `review-refused:${runId}`,
 								type: "escalated",
-								reason: `This ticket has used up: ${spent.join(", ")}`,
+								reason: spent,
 							}).document,
 						);
 					const { scheduled: _, ...waiting } = current;
@@ -724,7 +734,12 @@ export function ticketOrchestrator(options: {
 					...current,
 					reviews: [
 						...done,
-						...admitted.map(({ runId, agent }) => ({ runId, agent, head })),
+						...admitted.map(({ runId, agent }) => ({
+							runId,
+							agent,
+							head,
+							content: content.contentDigest,
+						})),
 					],
 				},
 			};
@@ -1046,7 +1061,9 @@ const share = (
 	...Object.fromEntries(
 		Object.entries(limits).map(([meter, limit]) => [
 			meter,
-			/cost/i.test(meter) ? limit / parts : Math.floor(limit / parts),
+			/cost/i.test(meter)
+				? limit / parts
+				: Math.max(1, Math.floor(limit / parts)),
 		]),
 	),
 });

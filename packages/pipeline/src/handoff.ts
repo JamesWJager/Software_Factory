@@ -18,8 +18,8 @@ export type HandedRun = z.infer<typeof runSchema>;
 
 /**
  * What a trusted job hands to the jobs that run agents, and to the one after
- * them. Each run gets a job of its own, so they cannot affect each other. All
- * of them concern the same ticket, task and commit.
+ * them. Each run gets a machine of its own. All of them concern the same
+ * ticket, task and commit.
  */
 export const handoffSchema = z.strictObject({
 	version: z.literal(1),
@@ -82,3 +82,13 @@ export const nothingUsed = {
 	infrastructureCost: 0,
 	generatedTickets: 0,
 };
+
+/** A review is a part of the workflow attempt that started it. */
+export const reviewRunId = (runId: string, agent: string) =>
+	`${runId}/${agent}`;
+/** The workflow attempt that a run belongs to. */
+export function attemptOf(runId: string) {
+	const [attempt = ""] = runId.split("/");
+	const [, workflow, number] = /^(.*)-(\d+)$/.exec(attempt) ?? [];
+	return { id: attempt, workflow, number: Number(number) };
+}

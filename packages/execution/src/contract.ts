@@ -34,8 +34,12 @@ export const executionRequestSchema = z.strictObject({
 });
 export type ExecutionRequest = z.infer<typeof executionRequestSchema>;
 
-/** Only the first two keep a change from being merged. */
+/** From the worst to the least. */
 export const severities = ["critical", "major", "minor", "suggestion"] as const;
+const blocking: readonly string[] = ["critical", "major"];
+/** Whether a finding keeps a change from being merged. */
+export const isBlocking = ({ severity }: Pick<Finding, "severity">) =>
+	blocking.includes(severity);
 /** A problem in a change, with everything somebody needs to act on it. */
 export const findingSchema = z.strictObject({
 	severity: z.enum(severities),

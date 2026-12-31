@@ -66,7 +66,7 @@ Every decision is saved before its effects, together with the steps still to do.
 
 A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
 
-Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent.
+Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent. If the ticket has a pull request, it goes back to review, which decides whether the change needs rework.
 
 ### From a ticket to a pull request
 
@@ -98,10 +98,10 @@ From autonomy level 3, the factory reviews each commit of its pull requests. The
 - Each reviewer runs on its own machine with a copy of the exact commit and the commit it started from. Whatever it changes there is thrown away.
 - A finding names its severity, the place, what goes wrong, the evidence and what should happen instead. An answer that lacks any of these does not count.
 - Critical and major findings return the change. Minor findings and suggestions do not.
-- A review counts only for its commit. After a push, new reviews start and the old ones decide nothing.
+- A review counts only for its commit and for the words of the ticket that were approved when it started. After a push or a new approval, new reviews start and the old ones decide nothing.
 - A review that comes to nothing is repeated. After three in a row, a human has to look.
 
-Each review appears as a comment on the pull request. The check `Factory / review` on the commit carries the decision. The comments neither approve nor block, because GitHub cannot tell the agents behind one App apart.
+Each review appears as a comment on the pull request as soon as it ends, with the worst findings first. A closed pull request gets no reviews. The check `Factory / review` on the commit carries the decision. The comments neither approve nor block, because GitHub cannot tell the agents behind one App apart.
 
 ### Pull requests and checks
 

@@ -1,6 +1,6 @@
 # Security and operating limits
 
-This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, only budgets and role permissions are enforced so far, on the path from a ticket to a pull request. A human still has to judge and merge every change. Owners choose a security profile independently of how much work they automate.
+This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, the factory so far enforces them from a ticket to a reviewed pull request, for its own work only. A human still has to judge and merge every change. Owners choose a security profile independently of how much work they automate.
 
 ## Profiles
 
@@ -63,7 +63,7 @@ The job that ran an agent may be under the agent's control, so [a trusted job ch
 - Git data that Git itself would not write, such as two files of one name
 - more than 50 MB, or more files or lines than the project's `medium` size. Pictures, fonts and other media count as files without lines.
 
-What remains is the exact content and the name of the resulting tree, so publishing can prove that nothing else reached the repository. It also lists the files a person has to approve. Nobody measured the use that a report states, so a budget is only as reliable as the job that ran the agent.
+What remains is the exact content and the name of the resulting tree, so publishing can prove that nothing else reached the repository. It also lists the files a person has to approve. All jobs of one workflow run share a place for their files. A machine that an agent took over completely could therefore replace the results of other agents, such as another review. Nobody measured the use that a report states, so a budget is only as reliable as the job that ran the agent.
 
 #### Claude Code
 

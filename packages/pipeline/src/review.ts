@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Review, ticketOrchestrator } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
-import type { Finding } from "../../execution/src/index.js";
+import {
+	type Finding,
+	isBlocking,
+	severities,
+} from "../../execution/src/index.js";
 import type { TicketRecord } from "../../lifecycle/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
 import type { Candidate } from "../../routing/src/index.js";
@@ -11,6 +15,7 @@ import {
 	type Handoff,
 	handRun,
 	nothingUsed,
+	reviewRunId,
 	type Times,
 } from "./handoff.js";
 
@@ -18,7 +23,7 @@ import {
 export type ChangeReader = {
 	read(
 		pullRequest: number,
-	): Promise<{ head: string; title: string; body: string }>;
+	): Promise<{ head: string; open: boolean; title: string; body: string }>;
 	difference(head: string): Promise<{
 		against: string;
 		paths: string[];
@@ -47,29 +52,39 @@ export type ReviewPublisher = {
 };
 
 type Done = Review & { result: NonNullable<Review["result"]> };
-
-/** Critical and major findings keep a change from being merged. */
-export const isBlocking = ({ severity }: Finding) =>
-	severity === "critical" || severity === "major";
+const isDone = (review: Review): review is Done => review.result !== undefined;
 
 const code = (text: string) => `\`${text.replace(/[`\r\n]/g, " ")}\``;
 
-/** A review as people read it on the pull request. */
+/** GitHub takes no longer texts, and signs that are made harmless grow a bit. */
+const longestReview = 50_000;
+
+/** A review as people read it on the pull request, the worst findings first. */
 export function renderReview({ agent, head, result }: Done) {
 	const { summary, findings } = result;
-	return [
+	const rank = ({ severity }: Finding) => severities.indexOf(severity);
+	const parts = [
 		`**${agent}** reviewed ${code(head)}: ${findings.length || "no"} finding${findings.length === 1 ? "" : "s"}, ${findings.filter(isBlocking).length} blocking.`,
 		summary,
-		...findings.map(
-			({ severity, path, line, problem, evidence, expected }, index) =>
-				[
-					`**${index + 1}. ${severity}** in ${code(line === undefined ? path : `${path}:${line}`)}`,
-					problem,
-					`Evidence: ${evidence}`,
-					`Expected: ${expected}`,
-				].join("\n\n"),
-		),
-	].join("\n\n");
+	];
+	const sorted = [...findings].sort((a, b) => rank(a) - rank(b));
+	for (const [index, finding] of sorted.entries()) {
+		const { severity, path, line, problem, evidence, expected } = finding;
+		const text = [
+			`**${index + 1}. ${severity}** in ${code(line === undefined ? path : `${path}:${line}`)}`,
+			problem,
+			`Evidence: ${evidence}`,
+			`Expected: ${expected}`,
+		].join("\n\n");
+		if (parts.join("\n\n").length + text.length > longestReview) {
+			parts.push(
+				`${sorted.length - index} more findings are in the factory's records.`,
+			);
+			break;
+		}
+		parts.push(text);
+	}
+	return parts.join("\n\n");
 }
 
 /** The trusted steps around reviews of one commit. */
@@ -103,7 +118,9 @@ export function reviewSteps(options: {
 		const { pullRequest, head } = record;
 		if (pullRequest === undefined || head === undefined) return undefined;
 		const pull = await pulls.read(pullRequest);
-		return pull.head === head ? { ...pull, pullRequest, head } : undefined;
+		return pull.open && pull.head === head
+			? { ...pull, pullRequest, head }
+			: undefined;
 	}
 
 	/** Decides once every reviewer has answered for this commit. */
@@ -111,6 +128,8 @@ export function reviewSteps(options: {
 		ticket: number,
 		{ pullRequest, head }: { pullRequest: number; head: string },
 		done: Done[],
+		/** Tells this decision from an earlier one on the same commit. */
+		entry: number,
 	): Promise<string> {
 		const { reviews } = options;
 		if (!reviews) throw Error("No App for reviews is configured");
@@ -147,7 +166,7 @@ export function reviewSteps(options: {
 		});
 		const { kind } = await factory.review({
 			ticket,
-			id: `${evidence}:${head}`,
+			id: `${evidence}:${entry}`,
 			head,
 			verdict: isApproved ? "approved" : "changes-requested",
 			// A list that is not complete can hide a protected file.
@@ -157,11 +176,18 @@ export function reviewSteps(options: {
 		return `Review of #${ticket}: ${isApproved ? "no blocking findings" : "changes requested"} (${kind})`;
 	}
 
-	const finished = (reviews: Review[], head: string, needed: string[]) =>
+	/** Reviews that count: of this commit, by the words that are approved now. */
+	const finished = (
+		reviews: Review[],
+		head: string,
+		content: string | undefined,
+		needed: string[],
+	) =>
 		reviews.filter(
 			(review): review is Done =>
 				review.head === head &&
-				review.result !== undefined &&
+				review.content === content &&
+				isDone(review) &&
 				needed.includes(review.agent),
 		);
 
@@ -170,7 +196,8 @@ export function reviewSteps(options: {
 		ticket: number,
 		runId: string,
 	): Promise<{ handoff?: Handoff; note: string }> {
-		const { record, workers, reviews } = await factory.read(ticket);
+		const { record, workers, reviews, authorizedContent } =
+			await factory.read(ticket);
 		const change = record && (await subject(record));
 		if (!change) {
 			await factory.sync(ticket);
@@ -189,14 +216,20 @@ export function reviewSteps(options: {
 			await escalate(ticket, `no-reviewer:${head}`, reason);
 			return { note: `#${ticket}: ${reason}` };
 		}
-		const done = finished(reviews, head, needed);
+		const done = finished(reviews, head, authorizedContent, needed);
 		const missing = needed.filter((id) => !done.some((r) => r.agent === id));
-		if (!missing.length) return { note: await conclude(ticket, change, done) };
+		if (record && !missing.length)
+			return {
+				note: await conclude(ticket, change, done, record.handled.length),
+			};
 
 		const claim = await factory.claimReviews({
 			ticket,
 			head,
-			runs: missing.map((agent) => ({ runId: `${runId}.${agent}`, agent })),
+			runs: missing.map((agent) => ({
+				runId: reviewRunId(runId, agent),
+				agent,
+			})),
 			atMost: { runtimeSeconds: times.runtimeSeconds },
 			holdSeconds: times.holdSeconds,
 		});
@@ -266,7 +299,19 @@ export function reviewSteps(options: {
 					: `${request.agent} did not review #${ticket}: ${"reason" in verdict ? verdict.reason : verdict.status}`,
 			);
 		}
-		const { record, workers, reviews } = await factory.read(ticket);
+		const { record, workers, reviews, authorizedContent } =
+			await factory.read(ticket);
+		// People should see a finding even if nothing comes of the other reviews.
+		const ended = new Set(runs.map(({ request }) => request.runId));
+		if (record?.pullRequest !== undefined)
+			for (const review of reviews)
+				if (ended.has(review.runId) && isDone(review))
+					await options.reviews?.publish({
+						pullRequest: record.pullRequest,
+						head: review.head,
+						key: review.runId,
+						text: renderReview(review),
+					});
 		if (record?.state !== "in-review") return notes.join("\n");
 		const change = await subject(record);
 		if (!change) {
@@ -275,9 +320,9 @@ export function reviewSteps(options: {
 			return [...notes, `#${ticket} has a new commit`].join("\n");
 		}
 		const needed = reviewersOf(workers);
-		const done = finished(reviews, change.head, needed);
+		const done = finished(reviews, change.head, authorizedContent, needed);
 		if (needed.every((id) => done.some((review) => review.agent === id)))
-			notes.push(await conclude(ticket, change, done));
+			notes.push(await conclude(ticket, change, done, record.handled.length));
 		else await factory.resume(ticket);
 		return notes.join("\n");
 	}

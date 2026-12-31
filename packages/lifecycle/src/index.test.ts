@@ -416,7 +416,7 @@ it("tracks pushes made while a human holds the ticket", () => {
 	});
 });
 
-it("resumes rework, not a new implementation, on a returned pull request", () => {
+it("reviews a returned pull request instead of starting a new one", () => {
 	const record = after(
 		ready,
 		claimed,
@@ -425,10 +425,10 @@ it("resumes rework, not a new implementation, on a returned pull request", () =>
 		{ type: "returned", returnedBy: "owner" },
 	);
 	expect(apply(record, ready)).toMatchObject({
-		record: { state: "needs-rework" },
+		record: { state: "in-review" },
 		plan: [
-			{ type: "set-state", state: "needs-rework" },
-			{ type: "schedule", task: "rework", head: A },
+			{ type: "set-state", state: "in-review" },
+			{ type: "schedule", task: "review", head: A },
 		],
 	});
 });

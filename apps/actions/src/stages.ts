@@ -2,11 +2,13 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	appendFileSync,
+	existsSync,
 	mkdirSync,
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { checkPublisher } from "../../../adapters/github/src/checks.js";
 import type { GitHubClient } from "../../../adapters/github/src/client.js";
 import { readEvent, workStarter } from "../../../adapters/github/src/events.js";
@@ -28,10 +30,12 @@ import {
 import {
 	type ExecutionProvider,
 	execute,
+	reportFile,
 } from "../../../packages/execution/src/index.js";
 import { configPath } from "../../../packages/installation/src/index.js";
 import { assembleInstructions } from "../../../packages/instructions/src/index.js";
 import {
+	attemptOf,
 	type Handoff,
 	handoffSchema,
 	runnableTasks,
@@ -227,6 +231,29 @@ function outputsFor({ runs }: Handoff, trusted: string, text: string) {
 const resultOf = (environment: Environment, index: number) =>
 	join(required(environment, "FACTORY_RESULTS"), `factory-result-${index}`);
 
+/**
+ * Where the result of a run arrived. GitHub's action gives each result a folder,
+ * but puts it beside them when it finds only one.
+ */
+function arrivedAt(environment: Environment, { runs }: Handoff, index: number) {
+	const own = resultOf(environment, index);
+	const only = required(environment, "FACTORY_RESULTS");
+	const path = join(only, reportFile);
+	if (existsSync(own) || !existsSync(path)) return own;
+	if (runs.length === 1) return only;
+	const report = z
+		.object({ runId: z.string() })
+		.safeParse(parseOrNothing(readFileSync(path, "utf8")));
+	return report.data?.runId === runs[index]?.request.runId ? only : own;
+}
+function parseOrNothing(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
+}
+
 /** Runs the agent. Nothing here can reach GitHub. */
 export async function runAgent(options: {
 	environment: Environment;
@@ -236,8 +263,7 @@ export async function runAgent(options: {
 	const index = Number(required(environment, "FACTORY_RUN"));
 	const request = readHandoff(environment).runs[index]?.request;
 	if (!request) throw Error(`There is no run ${index} in the request`);
-	const own = runIdOf(environment);
-	if (request.runId !== own && !request.runId.startsWith(`${own}.`))
+	if (attemptOf(request.runId).id !== runIdOf(environment))
 		throw Error(
 			'This run has ended, and another one would not be counted. Use "Re-run all jobs" instead',
 		);
@@ -265,7 +291,7 @@ export async function publish(options: {
 	const { pipeline, config } = await prepare(options);
 	const verdicts: Verdict[] = [];
 	for (const [index, { request }] of handoff.runs.entries()) {
-		const output = resultOf(environment, index);
+		const output = arrivedAt(environment, handoff, index);
 		// The job for this run may have ended without leaving anything.
 		mkdirSync(output, { recursive: true });
 		verdicts.push(

@@ -48,6 +48,8 @@ export const ticketDocumentSchema = z.strictObject({
 				runId: z.string().min(1),
 				agent: z.string().min(1),
 				head: z.string().regex(/^[a-f0-9]{40}$/),
+				/** The words of the ticket that the change is judged by. */
+				content: digest,
 				result: z
 					.strictObject({
 						at: z.iso.datetime(),

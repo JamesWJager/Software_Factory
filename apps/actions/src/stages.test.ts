@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import {
 	cpSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -212,6 +214,18 @@ function setup(steps: FakeStep[] = [], settings: object = {}) {
 			...environment,
 			FACTORY_REQUEST: outputs().request,
 		});
+		/**
+		 * What GitHub's action does with results: each goes to a folder with its
+		 * name, except when there is only one.
+		 */
+		function download() {
+			const folder = join(machine, "results");
+			if (!existsSync(folder)) return;
+			const [only, ...others] = readdirSync(folder);
+			if (!only?.startsWith("factory-result-") || others.length) return;
+			cpSync(join(folder, only), folder, { recursive: true });
+			rmSync(join(folder, only), { recursive: true });
+		}
 		/** One job for each run, one after the other. */
 		async function runAgents(by: ExecutionProvider) {
 			const notes: string[] = [];
@@ -243,7 +257,10 @@ function setup(steps: FakeStep[] = [], settings: object = {}) {
 				}),
 			decide: () => decide({ factoryRoot, environment, connect }),
 			agent: (over: ExecutionProvider = provider) => runAgents(over),
-			publish: () => publish({ factoryRoot, environment: later(), connect }),
+			publish: () => {
+				download();
+				return publish({ factoryRoot, environment: later(), connect });
+			},
 			request: () =>
 				JSON.parse(readFileSync(join(machine, "handoff/request.json"), "utf8")),
 		};
@@ -884,4 +901,91 @@ it.each([
 	expect(world.labels()).toEqual(["ready-to-merge"]);
 	expect(github.reviews.get(pull.number)).toHaveLength(2);
 	expect(github.checkRuns).toHaveLength(1);
+});
+
+it("reviews again when the approved words changed meanwhile", async () => {
+	const world = await published([
+		reviewed(),
+		reviewed(),
+		reviewed(finding),
+		reviewed(),
+	]);
+	const work = world.nextWork();
+	await work.decide();
+	await work.agent();
+	const issue = world.github.issues.get(7);
+	Object.assign(issue ?? {}, { body: `${ticket.body}\n- [ ] And b is 3` });
+	await world.run(world.authorize());
+	await work.publish();
+	expect(world.labels()).toEqual(["in-review"]);
+	expect(world.github.checkRuns).toEqual([]);
+	await world.settle();
+	expect(world.labels()).toEqual(["needs-rework"]);
+});
+
+it("uses a review again when its commit comes back", async () => {
+	const world = await published([
+		reviewed(),
+		reviewed(),
+		reviewed(finding),
+		reviewed(),
+	]);
+	const { github } = world;
+	const first = world.head();
+	await world.settle();
+	const event = { pull_request: { head: { ref: "factory/ticket-7" } } };
+	world.push();
+	await world.run(world.workflow("pull_request_target", event));
+	await world.settle();
+	expect(world.labels()).toEqual(["needs-rework"]);
+	github.refs.set("refs/heads/factory/ticket-7", first);
+	await world.run(world.workflow("pull_request_target", event));
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	expect(world.given).toHaveLength(5);
+});
+
+it("shows findings even if another review never ends", async () => {
+	const world = await published([
+		reviewed({ ...finding, severity: "critical" }),
+		{ fail: "outage" },
+		{ fail: "outage" },
+		{ fail: "outage" },
+		reviewed(),
+	]);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.github.reviews.get(world.pull.number)?.[0]?.body).toContain(
+		"critical",
+	);
+	// Handed back, the missing review comes first.
+	await world.run(world.authorize());
+	await world.settle();
+	expect(world.given.at(-1)).toBe(`security review ${world.head()}`);
+	expect(world.labels()).toEqual(["needs-rework"]);
+});
+
+it("puts what blocks first and says what it left out", async () => {
+	const long = {
+		...finding,
+		severity: "suggestion",
+		evidence: "x".repeat(4_000),
+	};
+	const world = await published([
+		reviewed(...Array(20).fill(long), { ...finding, severity: "critical" }),
+		reviewed(),
+	]);
+	await world.settle();
+	const body = world.github.reviews.get(world.pull.number)?.[0]?.body ?? "";
+	expect(body).toContain("**1. critical**");
+	expect(body).toMatch(/\d+ more findings/);
+	expect(body.length).toBeLessThan(65_000);
+});
+
+it("does not review a pull request that was closed", async () => {
+	const world = await published([]);
+	Object.assign(world.pull, { state: "closed" });
+	await world.settle();
+	expect(world.given).toHaveLength(1);
+	expect(world.labels()).toEqual(["ready-for-human"]);
 });
