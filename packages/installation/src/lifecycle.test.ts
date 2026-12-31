@@ -360,6 +360,38 @@ it("removes the workflow first, so that an interruption leaves nothing running",
 	expect(first).toEqual({ path: workflowPath, action: "delete" });
 });
 
+it("recognizes its files after Git changed the line endings, as on Windows", () => {
+	const local = {
+		".factory/agents/ours/AGENT.md": readFileSync(
+			"agents/react/AGENT.md",
+			"utf8",
+		).replace("id: react", "id: ours"),
+	};
+	const root = project(local);
+	install(root, complete);
+	const lock = read(root, lockPath);
+	const paths = [configPath, lockPath, workflowPath, manifestPath];
+	for (const path of [...paths, ...Object.keys(local)])
+		write(root, path, read(root, path).replaceAll("\n", "\r\n"));
+
+	expect(
+		new Set(
+			Object.values(actions(planInstallation(input(root, complete)).files)),
+		),
+	).toEqual(new Set(["unchanged"]));
+	for (const { check: name, status } of diagnose(input(root)))
+		if (!["git", "github", "provider"].includes(name))
+			expect([name, status]).toEqual([name, "ok"]);
+
+	// The next version still finds no edit, and writes the usual line endings.
+	install(root, complete, "b");
+	expect(read(root, lockPath)).toBe(lock.replace(/a{40}/, "b".repeat(40)));
+
+	write(root, lockPath, read(root, lockPath).replaceAll("\n", "\r\n"));
+	uninstall(root);
+	for (const path of paths) expect(existsSync(join(root, path))).toBe(false);
+});
+
 it("does not bring a workflow of the factory back", () => {
 	const root = project({ "main.go": "" });
 	install(root, complete, "b");

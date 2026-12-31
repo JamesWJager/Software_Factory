@@ -231,7 +231,7 @@ export function planInstallation(input: {
 			? [
 					compareFile(
 						agentsPath,
-						readFileSync(join(factoryRoot, "templates/AGENTS.md"), "utf8"),
+						readProjectFile(factoryRoot, "templates/AGENTS.md") ?? "",
 						readProjectFile(projectRoot, agentsPath),
 						installed.get(agentsPath),
 					),
