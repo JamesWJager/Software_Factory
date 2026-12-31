@@ -43,7 +43,7 @@ export function verifyRuntime(input: {
 			problems.push(
 				`${lockPath} does not fit this factory revision, the configuration or the project's own agents and skills. Run setup to update it`,
 			);
-		const problem = assessWorkflow(factoryRoot, projectRoot, revision);
+		const problem = assessWorkflow(factoryRoot, projectRoot, config, revision);
 		if (problem) problems.push(problem);
 	} catch (error) {
 		problems.push(error instanceof Error ? error.message : String(error));

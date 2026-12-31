@@ -95,6 +95,8 @@ export class FakeGitHub {
 	actionsEnabled = true;
 	readonly pulls = new Map<number, Pull>();
 	readonly checkRuns: CheckRun[] = [];
+	/** Messages that would start a workflow, in order. */
+	readonly dispatches: { event_type: string; client_payload: object }[] = [];
 	pageSize = 100;
 	#nextId = 1000;
 	readonly #routes: [string, RegExp, Handler][] = [];
@@ -568,6 +570,10 @@ export class FakeGitHub {
 		this.route("GET", "", () => ({
 			body: { full_name: this.repository, default_branch: "main" },
 		}));
+		this.route("POST", "/dispatches", (_, { body }) => {
+			this.dispatches.push(body as FakeGitHub["dispatches"][number]);
+			return { status: 204 };
+		});
 		this.route("GET", "/labels", () => ({ body: this.labels }));
 		this.route("POST", "/labels", (_, { body }) => {
 			const { name, description } = body as {

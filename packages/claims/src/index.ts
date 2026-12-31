@@ -1,13 +1,13 @@
 import {
 	admitRun,
 	type DenialReason,
+	type Ledger,
 	type RunLimits,
 	rejectAttempt,
 	renewAttempts,
 	type Settlement,
 	settleRun,
 	ticketUsage,
-	type Usage,
 } from "../../budget/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import {
@@ -61,6 +61,7 @@ export type Claim =
 			title: string;
 			body: string;
 			author: string;
+			contentDigest: string;
 	  }
 	| { claimed: false; reason: "budget"; limits: DenialReason[] }
 	| { claimed: false; reason: Refusal };
@@ -93,6 +94,9 @@ const outcomes = {
 	released: "infrastructure-failure",
 	blocked: "succeeded",
 } as const satisfies Record<RunResult["type"], Settlement["outcome"]>;
+
+/** Runs in a row that may end without a result before a person has to look. */
+const patienceWithFailures = 3;
 
 /** Denials that waiting cannot lift, because the ticket itself used it up. */
 const usedUp: DenialReason[] = [
@@ -301,6 +305,40 @@ export function ticketOrchestrator(options: {
 		};
 	}
 
+	/**
+	 * Remembers which words somebody authorized, as GitHub reported them at that
+	 * moment. Without this, the words found at the first look count, and those
+	 * may have been edited meanwhile.
+	 */
+	async function authorize(input: { ticket: number; contentDigest: string }) {
+		const { ticket, contentDigest } = input;
+		const authorization = await tracker.authorization(ticket);
+		if (!authorization) return;
+		await open(ticket);
+		await update(ticket, (state) => {
+			const current = known(state, ticket);
+			const isKnown = current.authorized?.grant === authorization.grant;
+			return {
+				result: undefined,
+				message: `Record who authorized #${ticket}`,
+				...(!isKnown && {
+					document: {
+						...current,
+						authorized: { grant: authorization.grant, content: contentDigest },
+					},
+				}),
+			};
+		});
+	}
+
+	/** Brings one ticket up to date, once something may have happened to it. */
+	async function sync(ticket: number) {
+		const { document } = await load(await store.snapshot(), ticket);
+		if (document) return recoverTicket(ticket);
+		const { open: isOpen, states } = await tracker.read(ticket);
+		if (isOpen && states.length) await open(ticket);
+	}
+
 	async function record(ticket: number, event: PlainEvent) {
 		const result = await update(ticket, (state) => apply(state, ticket, event));
 		await carryOut(ticket);
@@ -386,13 +424,14 @@ export function ticketOrchestrator(options: {
 	async function claim(input: {
 		ticket: number;
 		runId: string;
-		atMost?: Partial<Usage>;
+		atMost?: RunLimits;
 	}): Promise<Claim> {
 		const { ticket, runId } = input;
 		const content = await tracker.read(ticket);
 		const authorization = await tracker.authorization(ticket);
 		const blockers = await tracker.openBlockers(ticket);
-		const { title, body, author } = content;
+		const { title, body, author, contentDigest } = content;
+		const words = { title, body, author, contentDigest };
 
 		const result = await update<Claim>(ticket, (state) => {
 			const current = known(state, ticket);
@@ -410,7 +449,7 @@ export function ticketOrchestrator(options: {
 				});
 			const grant = (limits: RunLimits, record: TicketRecord) => ({
 				message,
-				result: { claimed: true, limits, record, title, body, author } as const,
+				result: { claimed: true, limits, record, ...words } as const,
 			});
 
 			const mine = state.ledger.runs.find((run) => run.runId === runId);
@@ -505,6 +544,24 @@ export function ticketOrchestrator(options: {
 				? { ...result, id, runId, attemptsLeft }
 				: { ...result, id, runId };
 		const next = advance(current, clean(event));
+		// Trying forever would cost money and hide what is wrong.
+		if (
+			next.result.kind === "applied" &&
+			result.type === "released" &&
+			failuresInARow(ledger, ticket) >= patienceWithFailures
+		) {
+			const reason = `${patienceWithFailures} runs in a row ended without a result. Their logs say why`;
+			return {
+				message,
+				ledger,
+				result: next.result,
+				document: advance(next.document, {
+					id: `${id}:escalated`,
+					type: "escalated",
+					reason,
+				}).document,
+			};
+		}
 		if (next.result.kind === "applied") return { message, ledger, ...next };
 		// What the run used is charged even when its result does not count. If it
 		// still holds the ticket, it has to let go, because it is over.
@@ -746,11 +803,34 @@ export function ticketOrchestrator(options: {
 		return { failures };
 	}
 
-	return { open, read, record, triage, claim, finish, review, recover };
+	return {
+		open,
+		sync,
+		authorize,
+		read,
+		record,
+		triage,
+		claim,
+		finish,
+		review,
+		recover,
+	};
 }
 
 const activeRuns = ({ ledger }: State, ticket: number) =>
 	ledger.runs.filter((run) => run.ticket === ticket && !run.settled);
+/** Runs that ended without a result since one last had any, or since a person took over. */
+function failuresInARow(ledger: Ledger, ticket: number) {
+	const settled = ledger.runs.filter(
+		({ ticket: other, role, settled }) =>
+			other === ticket && role === "implementer" && settled,
+	);
+	const lastOther = settled.findLastIndex(
+		({ settled }) =>
+			settled?.outcome !== "infrastructure-failure" || settled.attemptForgiven,
+	);
+	return settled.length - 1 - lastOther;
+}
 const isFinished = (state: State, ticket: number) =>
 	state.document?.record.state === "completed" &&
 	!state.document.pending.length &&

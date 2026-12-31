@@ -78,6 +78,7 @@ function appToken(appId: number, privateKey: Secret, now: Date) {
 const installationSchema = z.object({
 	id: z.number().int().positive(),
 	app_id: z.number().int().positive(),
+	app_slug: z.string().min(1),
 	suspended_at: z.string().nullish(),
 });
 const grantSchema = z.object({
@@ -173,6 +174,8 @@ export async function authenticate(input: {
 	return {
 		repository: `${owner}/${name}`,
 		identity,
+		/** The name under which the App acts on GitHub. */
+		login: `${installation.app_slug}[bot]`,
 		token: new Secret(grant.token),
 		expiresAt: new Date(grant.expires_at),
 	};

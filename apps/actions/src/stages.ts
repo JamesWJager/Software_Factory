@@ -1,0 +1,227 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+	appendFileSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { GitHubClient } from "../../../adapters/github/src/client.js";
+import { readEvent, workStarter } from "../../../adapters/github/src/events.js";
+import { issueTracker } from "../../../adapters/github/src/issues.js";
+import { pullRequests } from "../../../adapters/github/src/pulls.js";
+import { stateStore } from "../../../adapters/github/src/state.js";
+import { ticketOrchestrator } from "../../../packages/claims/src/index.js";
+import { loadProjectConfig } from "../../../packages/config/src/index.js";
+import {
+	defaultTimeouts,
+	entryPointSecrets,
+	readAdjustments,
+	readCompatibility,
+	workflowPath,
+} from "../../../packages/distribution/src/index.js";
+import {
+	type ExecutionProvider,
+	execute,
+} from "../../../packages/execution/src/index.js";
+import { configPath } from "../../../packages/installation/src/index.js";
+import { assembleInstructions } from "../../../packages/instructions/src/index.js";
+import {
+	type Handoff,
+	handoffSchema,
+	runnableTasks,
+	ticketPipeline,
+} from "../../../packages/pipeline/src/index.js";
+import { resolveProjectTeam } from "../../../packages/registry/src/index.js";
+import { validateRun } from "../../../packages/validation/src/index.js";
+
+export type Environment = Record<string, string | undefined>;
+type Connection = { client: GitHubClient; login: string };
+/** Gets access to the project for one purpose, or fails. */
+export type Connect = (
+	purpose: "manage-tickets" | "publish-change",
+) => Promise<Connection>;
+
+/** Variables with a key that no job with an agent in it may hold. */
+export const trustedSecrets = ["FACTORY_ENGINEERING_KEY"];
+export const providerSecret = "FACTORY_PROVIDER_KEY";
+const requestFile = "request.json";
+const minute = 60;
+/** Time an agent's job needs before and after the run itself. */
+const overhead = 15 * minute;
+
+function required(environment: Environment, name: string) {
+	const value = environment[name];
+	if (!value) throw Error(`${name} is not set`);
+	return value;
+}
+const headOf = (directory: string) =>
+	execFileSync("git", ["rev-parse", "HEAD"], {
+		cwd: directory,
+		encoding: "utf8",
+	}).trim();
+const digest = (text: string) =>
+	createHash("sha256").update(text).digest("hex");
+
+/** Everything the trusted stages share, built from the trusted checkout. */
+async function prepare(options: {
+	factoryRoot: string;
+	environment: Environment;
+	connect: Connect;
+}) {
+	const { factoryRoot, environment, connect } = options;
+	const projectRoot = required(environment, "GITHUB_WORKSPACE");
+	const factoryRevision = required(environment, "FACTORY_REVISION");
+	const config = loadProjectConfig(join(projectRoot, configPath));
+	const tickets = await connect("manage-tickets");
+	const changes = await connect("publish-change");
+	const tracker = issueTracker(tickets.client, tickets.login);
+	const pulls = pullRequests(changes.client, {
+		self: changes.login,
+		baseBranch: await changes.client.defaultBranch(),
+	});
+	const base = headOf(projectRoot);
+	const pipeline = ticketPipeline({
+		config,
+		team: resolveProjectTeam(factoryRoot, projectRoot, config).agents,
+		factory: ticketOrchestrator({
+			config,
+			store: stateStore(tickets.client),
+			tracker,
+			pulls,
+			schedule: workStarter(tickets.client, runnableTasks),
+		}),
+		tracker,
+		pulls,
+		assemble: (task) =>
+			assembleInstructions({
+				...task,
+				factoryRoot,
+				projectRoot,
+				projectRevision: base,
+				factoryRevision,
+				config,
+			}),
+		base,
+		runtimeSeconds: runtimeOf(
+			factoryRoot,
+			factoryRevision,
+			readFileSync(join(projectRoot, workflowPath), "utf8"),
+			config,
+		),
+	});
+	return { pipeline, config, base };
+}
+
+/** What the time limit of the agent's job leaves for the agent itself. */
+function runtimeOf(
+	factoryRoot: string,
+	revision: string,
+	workflow: string,
+	config: Parameters<typeof entryPointSecrets>[0],
+) {
+	const entryPoint = {
+		compatibility: readCompatibility(factoryRoot),
+		revision,
+		secrets: entryPointSecrets(config),
+	};
+	const read = readAdjustments(workflow, entryPoint);
+	if ("problem" in read) throw Error(`${workflowPath}: ${read.problem}`);
+	const minutes =
+		read.adjustments.timeouts.agent ?? defaultTimeouts(entryPoint).agent;
+	const seconds = (minutes ?? 0) * minute - overhead;
+	if (seconds < minute)
+		throw Error(
+			`${workflowPath}: the agent's job needs more than ${overhead / minute} minutes`,
+		);
+	return seconds;
+}
+
+/**
+ * Reads the request a trusted job made. A job with an agent in it can replace
+ * files that jobs exchange, but not the outputs of an earlier job, so the
+ * digest from there decides.
+ */
+function readHandoff(environment: Environment): Handoff {
+	const text = readFileSync(
+		join(required(environment, "FACTORY_HANDOFF"), requestFile),
+		"utf8",
+	);
+	if (digest(text) !== required(environment, "FACTORY_REQUEST"))
+		throw Error("The request is not the one the first job made");
+	return handoffSchema.parse(JSON.parse(text));
+}
+
+const runIdOf = (environment: Environment) =>
+	`actions-${required(environment, "GITHUB_RUN_ID")}`;
+
+/** Decides what an event calls for and prepares a run of an agent if needed. */
+export async function decide(options: {
+	factoryRoot: string;
+	environment: Environment;
+	connect: Connect;
+}): Promise<string> {
+	const { environment } = options;
+	const event = readEvent(
+		required(environment, "GITHUB_EVENT_NAME"),
+		JSON.parse(
+			readFileSync(required(environment, "GITHUB_EVENT_PATH"), "utf8"),
+		),
+	);
+	if (event.kind === "ignored") return event.reason;
+	const { pipeline, base } = await prepare(options);
+	const { handoff, note } = await pipeline.handle(event, runIdOf(environment));
+	if (handoff) {
+		const directory = required(environment, "FACTORY_HANDOFF");
+		const text = JSON.stringify(handoff);
+		mkdirSync(directory, { recursive: true });
+		writeFileSync(join(directory, requestFile), text);
+		appendFileSync(
+			required(environment, "GITHUB_OUTPUT"),
+			`trusted=${base}\nbase=${handoff.request.base}\nrequest=${digest(text)}\n`,
+		);
+	}
+	return note;
+}
+
+/** Runs the agent. Nothing here can reach GitHub. */
+export async function runAgent(options: {
+	environment: Environment;
+	provider: ExecutionProvider;
+}): Promise<string> {
+	const { environment, provider } = options;
+	const { request } = readHandoff(environment);
+	const output = required(environment, "FACTORY_RESULT");
+	mkdirSync(output, { recursive: true });
+	const report = await execute({
+		provider,
+		request,
+		source: required(environment, "FACTORY_SOURCE"),
+		output,
+		environment,
+		forbiddenSecrets: trustedSecrets,
+	});
+	return `The run ${report.outcome}${report.reason ? `: ${report.reason}` : ""}`;
+}
+
+/** Checks what the agent's job left, publishes it if it may, and ends the run. */
+export async function publish(options: {
+	factoryRoot: string;
+	environment: Environment;
+	connect: Connect;
+}): Promise<string> {
+	const { environment } = options;
+	const handoff = readHandoff(environment);
+	const { pipeline, config } = await prepare(options);
+	const output = required(environment, "FACTORY_RESULT");
+	// The job before this one may have ended without leaving anything.
+	mkdirSync(output, { recursive: true });
+	const verdict = await validateRun({
+		output,
+		source: required(environment, "FACTORY_SOURCE"),
+		request: handoff.request,
+		config,
+	});
+	return pipeline.publish(handoff, verdict);
+}

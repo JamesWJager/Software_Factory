@@ -1,6 +1,6 @@
 # From request to verified change
 
-This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions, but no workflow uses it yet.
+This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions. The workflow uses it [from a ticket to its pull request](#from-a-ticket-to-a-pull-request). Reviews, rework, approval and verification have no job yet.
 
 ## Planning and eligibility
 
@@ -25,7 +25,7 @@ The orchestrator maps these states to the project's ticket tracker. Only eligibl
 
 ### Tickets on GitHub
 
-The GitHub adapter follows these rules. No job uses it yet.
+The GitHub adapter follows these rules.
 
 Each state is an issue label. A ticket needs exactly one. The factory adds the new label before it removes the old one, so an interrupted change leaves two rather than none, and repeating it finishes the job.
 
@@ -67,6 +67,26 @@ Every decision is saved before its effects, together with the steps still to do.
 A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
 
 Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent.
+
+### From a ticket to a pull request
+
+The workflow in a project has three jobs. A run of it works on one ticket at most.
+
+| Job | What it does | Credential |
+| --- | --- | --- |
+| `decide` | Records what happened, triages by rules, claims a ticket and writes the request for a run | Engineering App |
+| `agent` | Runs the specialist on a copy of the commit in the request | Provider |
+| `publish` | [Checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Engineering App |
+
+It starts when an issue, a comment or a factory pull request changes, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
+
+The factory starts its own work by sending the workflow a message with a ticket number. A repeated or forged message has no effect, since the records decide what the ticket needs. A ticket enters the factory with its first state label, such as `needs-triage`.
+
+- The jobs exchange the request as a file. Its digest travels separately, so a job with an agent in it cannot replace it.
+- A run gets the time its job has, less 15 minutes for the steps around it.
+- When a run comes to nothing, a comment on the ticket says why.
+- After three runs in a row that ended without any result, for example because the provider refused the credential, a human has to look.
+- Each job can be run again. It finds what an earlier attempt did, so a ticket keeps one pull request.
 
 ### Pull requests and checks
 

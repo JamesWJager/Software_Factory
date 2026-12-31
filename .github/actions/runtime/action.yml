@@ -1,5 +1,5 @@
 name: Software Factory runtime
-description: Builds the runtime of the pinned factory revision and checks that it fits the project.
+description: Builds the runtime of the pinned factory revision, checks that it fits the project and does one stage of the factory's work.
 inputs:
   revision:
     description: The factory commit this action was pinned to.
@@ -7,6 +7,27 @@ inputs:
   entry-point:
     description: The version of the interface the workflow was written for.
     required: true
+  stage:
+    description: What to do after building. One of verify, decide, agent and publish.
+    default: verify
+  engineering-key:
+    description: Private key of the engineering App, for decide and publish.
+  provider-key:
+    description: Credential of the execution provider, for agent.
+  base:
+    description: The commit a run starts from, from the decide stage.
+  request:
+    description: The digest of the request, from the decide stage.
+outputs:
+  trusted:
+    description: The commit of the default branch that was trusted.
+    value: ${{ steps.decide.outputs.trusted }}
+  base:
+    description: The commit a run starts from.
+    value: ${{ steps.decide.outputs.base }}
+  request:
+    description: The digest of the request, or nothing when no agent is needed.
+    value: ${{ steps.decide.outputs.request }}
 runs:
   using: composite
   steps:
@@ -23,10 +44,99 @@ runs:
         cd "$GITHUB_ACTION_PATH/../../.."
         npx --yes pnpm@10.28.2 install --frozen-lockfile --ignore-scripts
         node node_modules/typescript/bin/tsc -p tsconfig.json
+    # The agent's job has no trusted checkout. Its request says all it needs.
     - name: Check that the runtime fits the project
+      if: inputs.stage != 'agent'
       shell: bash
       env:
         REVISION: ${{ inputs.revision }}
         ENTRY_POINT: ${{ inputs.entry-point }}
       run: |
         node "$GITHUB_ACTION_PATH/../../../dist/apps/cli/src/main.js" verify-runtime "$GITHUB_WORKSPACE" --revision "$REVISION" --entry-point "$ENTRY_POINT"
+
+    - name: Decide what to do
+      id: decide
+      if: inputs.stage == 'decide'
+      shell: bash
+      env:
+        FACTORY_REVISION: ${{ inputs.revision }}
+        FACTORY_ENGINEERING_KEY: ${{ inputs.engineering-key }}
+        FACTORY_HANDOFF: ${{ runner.temp }}/factory-request
+      run: node "$GITHUB_ACTION_PATH/../../../dist/apps/actions/src/main.js" decide
+    - name: Hand over the request
+      if: steps.decide.outputs.request != ''
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      with:
+        name: factory-request
+        path: ${{ runner.temp }}/factory-request
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 7
+
+    - name: Take over the request
+      if: inputs.stage == 'agent' || inputs.stage == 'publish'
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      with:
+        name: factory-request
+        path: ${{ runner.temp }}/factory-request
+    - name: Get the commit the run starts from
+      if: inputs.stage == 'agent' || inputs.stage == 'publish'
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ inputs.base }}
+        path: .factory-source
+        persist-credentials: false
+
+    # Commands of the agent run in a sandbox, which needs these two programs and
+    # Linux namespaces. The machine is thrown away after the job.
+    - name: Install the execution provider
+      if: inputs.stage == 'agent'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends bubblewrap socat
+        if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+        version="$(node "$GITHUB_ACTION_PATH/../../../dist/apps/actions/src/main.js" provider-version)"
+        npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@$version"
+        bwrap --ro-bind / / --unshare-all true
+    - name: Run the agent
+      if: inputs.stage == 'agent'
+      shell: bash
+      env:
+        FACTORY_PROVIDER_KEY: ${{ inputs.provider-key }}
+        FACTORY_HANDOFF: ${{ runner.temp }}/factory-request
+        FACTORY_REQUEST: ${{ inputs.request }}
+        FACTORY_RESULT: ${{ runner.temp }}/factory-result
+        FACTORY_SOURCE: ${{ github.workspace }}/.factory-source
+      run: node "$GITHUB_ACTION_PATH/../../../dist/apps/actions/src/main.js" agent
+    - name: Hand over the result
+      if: inputs.stage == 'agent'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      with:
+        name: factory-result
+        path: ${{ runner.temp }}/factory-result
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 7
+
+    # A job that broke leaves no result. Publishing then lets the ticket go.
+    - name: Take over the result
+      if: inputs.stage == 'publish'
+      continue-on-error: true
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      with:
+        name: factory-result
+        path: ${{ runner.temp }}/factory-result
+    - name: Publish what the run made
+      if: inputs.stage == 'publish'
+      shell: bash
+      env:
+        FACTORY_REVISION: ${{ inputs.revision }}
+        FACTORY_ENGINEERING_KEY: ${{ inputs.engineering-key }}
+        FACTORY_HANDOFF: ${{ runner.temp }}/factory-request
+        FACTORY_REQUEST: ${{ inputs.request }}
+        FACTORY_RESULT: ${{ runner.temp }}/factory-result
+        FACTORY_SOURCE: ${{ github.workspace }}/.factory-source
+      run: node "$GITHUB_ACTION_PATH/../../../dist/apps/actions/src/main.js" publish

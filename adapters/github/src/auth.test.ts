@@ -30,7 +30,12 @@ function github(over: { installation?: object; grant?: object } = {}) {
 			return {
 				status: 200,
 				headers: {},
-				body: { id: 99, app_id: 11, suspended_at: null },
+				body: {
+					id: 99,
+					app_id: 11,
+					app_slug: "factory-engineering",
+					suspended_at: null,
+				},
 				...over.installation,
 			};
 		if (request.path === "/app/installations/99/access_tokens")
@@ -112,7 +117,12 @@ it.each([
 ] as const)("uses its own App and permissions to %s", async (purpose, app, permissions) => {
 	const { requests, transport } = github({
 		installation: {
-			body: { id: 99, app_id: Number(app), suspended_at: null },
+			body: {
+				id: 99,
+				app_id: Number(app),
+				app_slug: "factory",
+				suspended_at: null,
+			},
 		},
 	});
 	await connect(transport, { purpose });
@@ -150,12 +160,19 @@ it.each([
 	["the App is not installed there", { status: 404 }, "not installed"],
 	[
 		"the installation is suspended",
-		{ body: { id: 99, app_id: 11, suspended_at: "2027-01-01T00:00:00Z" } },
+		{
+			body: {
+				id: 99,
+				app_id: 11,
+				app_slug: "factory-engineering",
+				suspended_at: "2027-01-01T00:00:00Z",
+			},
+		},
 		"suspended",
 	],
 	[
 		"another App answered",
-		{ body: { id: 99, app_id: 12, suspended_at: null } },
+		{ body: { id: 99, app_id: 12, app_slug: "other", suspended_at: null } },
 		"unexpected App",
 	],
 	["the answer is malformed", { body: { id: "x" } }, "Unexpected answer"],

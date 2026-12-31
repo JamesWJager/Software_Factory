@@ -1,7 +1,14 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { parseProjectConfig } from "../../config/src/index.js";
-import { credentialsOf, readAdjustments, renderEntryPoint } from "./index.js";
+import {
+	credentialsOf,
+	entryPointSecrets,
+	readAdjustments,
+	renderEntryPoint,
+	writtenSecrets,
+} from "./index.js";
 
 const revision = "a".repeat(40);
 const entryPoint = {
@@ -160,4 +167,84 @@ it("keeps each credential in one environment", () => {
 		["CLAUDE_KEY", "factory-agents"],
 	]);
 	expect(credentialsOf(parseProjectConfig("{}"))).toEqual([]);
+});
+
+const secrets = { engineering: "APP_KEY", provider: "CLAUDE_KEY" };
+const working = { ...entryPoint, secrets };
+type Definition = {
+	inputs: Record<string, { required?: boolean }>;
+	outputs: Record<string, object>;
+	runs: { steps: { uses?: string; run?: string; shell?: string }[] };
+};
+const action = parse(
+	readFileSync(".github/actions/runtime/action.yml", "utf8"),
+) as Definition;
+
+it("gives each job only the credential and the environment it needs", () => {
+	const text = renderEntryPoint(working);
+	const { jobs, on, permissions } = parse(text) as Workflow;
+	expect(permissions).toEqual({});
+	for (const trigger of ["pull_request", "push", "workflow_run"])
+		expect(Object.keys(on as object)).not.toContain(trigger);
+	const uses = Object.entries(jobs).map(([name, job]) => [
+		name,
+		job.environment,
+		job.permissions,
+		[...JSON.stringify(job).matchAll(/secrets\.(\w+)/g)].map(([, s]) => s),
+	]);
+	const contents = { contents: "read" };
+	expect(uses).toEqual([
+		["decide", "factory-trusted", contents, ["APP_KEY"]],
+		["agent", "factory-agents", contents, ["CLAUDE_KEY"]],
+		["publish", "factory-trusted", contents, ["APP_KEY"]],
+	]);
+	// A trusted job never checks out what a pull request proposes.
+	const checkouts = Object.values(jobs)
+		.flatMap(({ steps }) => steps)
+		.filter(({ uses }) => String(uses).startsWith("actions/checkout@"));
+	expect(checkouts).toHaveLength(2);
+	for (const { with: inputs } of checkouts)
+		expect(inputs).toMatchObject({
+			"persist-credentials": false,
+			ref: expect.stringMatching(/default_branch|outputs\.trusted/),
+		});
+	expect(readAdjustments(text, working)).toEqual({
+		adjustments: { timeouts: { decide: 20, agent: 90, publish: 20 } },
+	});
+	expect(readAdjustments(text, entryPoint)).toHaveProperty("problem");
+	expect(writtenSecrets(text)).toEqual(secrets);
+	expect(writtenSecrets(rendered)).toBeUndefined();
+	expect(writtenSecrets("a: [")).toBeUndefined();
+});
+
+it("fits the action that it calls", () => {
+	const { jobs } = parse(renderEntryPoint(working)) as Workflow;
+	for (const { steps, outputs } of Object.values(jobs)) {
+		for (const { uses, with: inputs } of steps)
+			if (String(uses).startsWith("acme/factory/")) {
+				const names = Object.keys(inputs as object);
+				expect(Object.keys(action.inputs)).toEqual(
+					expect.arrayContaining(names),
+				);
+			}
+		expect(Object.keys(action.outputs)).toEqual(
+			expect.arrayContaining(Object.keys(outputs ?? {})),
+		);
+	}
+	for (const { uses, run } of action.runs.steps) {
+		if (uses) expect(uses).toMatch(/^actions\/[\w-]+@[a-f0-9]{40}$/);
+		// An expression in a script would run whatever its value says.
+		expect(run ?? "").not.toContain("$" + "{{");
+	}
+});
+
+it("needs every secret before it can work", () => {
+	const config = (yaml: string) => entryPointSecrets(parseProjectConfig(yaml));
+	expect(config("{}")).toBeUndefined();
+	expect(config("identities: { engineering: { appId: 1 } }")).toBeUndefined();
+	expect(
+		config(
+			"identities: { engineering: { appId: 1 } }\ncredentials: { providerSecret: CLAUDE_KEY }",
+		),
+	).toEqual({ engineering: "FACTORY_ENGINEERING_KEY", provider: "CLAUDE_KEY" });
 });

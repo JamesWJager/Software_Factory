@@ -1,6 +1,6 @@
 # Security and operating limits
 
-This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; nothing enforces those decisions on GitHub yet. Owners choose a security profile independently of how much work they automate.
+This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; only the path from a ticket to a pull request enforces them on GitHub so far. Owners choose a security profile independently of how much work they automate.
 
 ## Profiles
 
@@ -55,7 +55,7 @@ A run gets one request that holds everything it may know: the task, the commit, 
 
 #### Check what a run left
 
-The job that ran an agent may be under the agent's control, so [a trusted job checks its files](../packages/validation/src/index.ts) before anything is published. No job uses it yet. That job has its own checkout and request, and executes nothing that the run left. It refuses:
+The job that ran an agent may be under the agent's control, so [a trusted job checks its files](../packages/validation/src/index.ts) before anything is published. That job has its own checkout and request, and executes nothing that the run left. It refuses:
 
 - a report that has another form, belongs to another run or contradicts itself, and any file nobody asked for
 - a change that is not exactly one commit directly on the commit the run was given
@@ -81,7 +81,7 @@ The process around an agent is not a sandbox. It relies on the disposable machin
 
 Start with GitHub Actions secrets and environments behind an interchangeable credential interface. Store references in configuration and values outside the repository. Prefer short-lived credentials where supported. Agents never receive App private keys, GitHub write credentials, or production secrets.
 
-The GitHub adapter can get a trusted job a token that covers one purpose on the project's own repository and expires within an hour. It compares what GitHub granted with what it requested and refuses a token that reaches further. No job uses it yet. The App keys and the provider credential belong in [separate environments](installation.md#provision-github). The runtime refuses to work when the project's workflow is not [the one setup wrote](installation.md#diagnose-and-remove). Secrets held by the runtime print as `[redacted]`, and errors from GitHub are searched for common credential formats before they are shown.
+The GitHub adapter can get a trusted job a token that covers one purpose on the project's own repository and expires within an hour. It compares what GitHub granted with what it requested and refuses a token that reaches further. The App keys and the provider credential belong in [separate environments](installation.md#provision-github). The runtime refuses to work when the project's workflow is not [the one setup wrote](installation.md#diagnose-and-remove). Secrets held by the runtime print as `[redacted]`, and errors from GitHub are searched for common credential formats before they are shown.
 
 Owners choose permitted providers and models by task, complexity, and risk. Escalating after an unsuccessful attempt requires remaining budget and an approved destination for the project's data. An unavailable provider cannot authorize sending private code elsewhere.
 

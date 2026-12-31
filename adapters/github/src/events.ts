@@ -1,0 +1,88 @@
+import { z } from "zod";
+import type { ScheduledWork } from "../../../packages/lifecycle/src/index.js";
+import type { FactoryEvent } from "../../../packages/pipeline/src/index.js";
+import type { GitHubClient } from "./client.js";
+import { authorizingLabel, contentDigest } from "./issues.js";
+import { ticketOfBranch } from "./pulls.js";
+
+/** The name of the message by which the factory starts its own work. */
+export const workEvent = "factory-work";
+
+const number = z.number().int().positive();
+const issueEvent = z.object({
+	action: z.string(),
+	issue: z.object({
+		number,
+		title: z.string(),
+		body: z.string().nullish(),
+		pull_request: z.unknown().optional(),
+	}),
+	label: z.object({ name: z.string() }).nullish(),
+});
+const pullRequestEvent = z.object({
+	pull_request: z.object({ head: z.object({ ref: z.string() }) }),
+});
+const dispatchEvent = z.object({
+	action: z.literal(workEvent),
+	client_payload: z.object({ ticket: number }),
+});
+
+/**
+ * Reads what GitHub says started a workflow. An event only tells where to look:
+ * the state of a ticket always comes from GitHub itself. The one exception is
+ * the text of a ticket at the moment somebody authorized it.
+ */
+export function readEvent(name: string, payload: unknown): FactoryEvent {
+	switch (name) {
+		case "issues":
+		case "issue_comment": {
+			const { action, issue, label } = issueEvent.parse(payload);
+			if (issue.pull_request)
+				return { kind: "ignored", reason: "This is about a pull request" };
+			const isAuthorization =
+				name === "issues" &&
+				action === "labeled" &&
+				label?.name.toLowerCase() === authorizingLabel;
+			return {
+				kind: "ticket",
+				ticket: issue.number,
+				...(isAuthorization && {
+					authorizedContent: contentDigest(issue.title, issue.body ?? ""),
+				}),
+			};
+		}
+		case "pull_request_target": {
+			const { pull_request: pull } = pullRequestEvent.parse(payload);
+			const ticket = ticketOfBranch(pull.head.ref);
+			return ticket === undefined
+				? { kind: "ignored", reason: "The factory did not open this" }
+				: { kind: "ticket", ticket };
+		}
+		case "repository_dispatch":
+			return {
+				kind: "work",
+				ticket: dispatchEvent.parse(payload).client_payload.ticket,
+			};
+		case "schedule":
+		case "workflow_dispatch":
+			return { kind: "recover" };
+		default:
+			return { kind: "ignored", reason: `Nothing to do for ${name}` };
+	}
+}
+
+/**
+ * Starts work by sending the project's own workflow a message. The message
+ * names the ticket and no more, since the records say what to do.
+ */
+export function workStarter(client: GitHubClient, tasks: readonly string[]) {
+	return async (ticket: number, { task }: ScheduledWork) => {
+		if (!tasks.includes(task)) return;
+		await client.send(
+			"POST",
+			"/dispatches",
+			{ event_type: workEvent, client_payload: { ticket } },
+			z.unknown(),
+		);
+	};
+}

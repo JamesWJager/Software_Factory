@@ -8,7 +8,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { parseProjectConfig } from "../../config/src/index.js";
+import {
+	loadProjectConfig,
+	parseProjectConfig,
+} from "../../config/src/index.js";
 import { applyInstallation, planInstallation, verifyRuntime } from "./index.js";
 
 const roots: string[] = [];
@@ -92,6 +95,35 @@ it("accepts an edited workflow only while it keeps the boundaries", () => {
 	expect(verify().join("\n")).toContain("permissions is not what setup writes");
 	rmSync(join(projectRoot, workflow));
 	expect(verify().join("\n")).toContain("is missing");
+});
+
+it("gives the workflow its jobs once the project named its credentials", () => {
+	const { projectRoot, edit, verify } = installed();
+	const input = () => ({
+		factoryRoot: process.cwd(),
+		factoryRevision: revision,
+		projectRoot,
+		choices: loadProjectConfig(join(projectRoot, ".factory/config.yml")),
+	});
+	const update = () => {
+		const plan = planInstallation(input());
+		expect(plan.conflicts).toEqual([]);
+		applyInstallation(input(), plan.digest);
+		expect(verify()).toEqual([]);
+		return readFileSync(join(projectRoot, workflow), "utf8");
+	};
+	const credentials = (key: string) => () =>
+		`autonomyLevel: 2\nidentities: { engineering: { appId: 1 } }\ncredentials: { providerSecret: ${key} }\n`;
+	edit(".factory/config.yml", credentials("OLD_KEY"));
+	expect(verify().join("\n")).toContain("not what setup writes");
+	expect(update()).toContain("secrets.OLD_KEY");
+	// Another name for a secret is a change of the project's, not a conflict.
+	edit(workflow, (text) => text.replace(": 90", ": 120"));
+	edit(".factory/config.yml", credentials("NEW_KEY"));
+	const text = update();
+	expect(text).toContain("secrets.NEW_KEY");
+	expect(text).not.toContain("OLD_KEY");
+	expect(text).toContain("timeout-minutes: 120");
 });
 
 it("updates a workflow the project adjusted and keeps its time limits", () => {

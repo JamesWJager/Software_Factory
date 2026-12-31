@@ -37,6 +37,13 @@ function branchOf({ ticket, pastMerges = [] }: Subject) {
 	return `factory/ticket-${ticket}${round > 1 ? `-${round}` : ""}`;
 }
 
+/** The ticket that a branch of the factory belongs to. */
+export function ticketOfBranch(branch: string) {
+	const [, ticket] =
+		/^factory\/ticket-([1-9]\d{0,9})(-\d+)?$/.exec(branch) ?? [];
+	return ticket === undefined ? undefined : Number(ticket);
+}
+
 const trailer = "Factory-Run: ";
 /** The run that made a commit. Its text cannot contain such a line itself. */
 const runOf = ({ message }: Commit) => {
