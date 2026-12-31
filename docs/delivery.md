@@ -2,6 +2,8 @@
 
 This design describes planned behavior. Each project controls its release schedule, approval requirements, and permitted recovery actions.
 
+The [staging](specs/v0.5.0.md), [deployment](specs/v0.6.0.md) and [recovery](specs/v0.7.0.md) Specifications give the acceptance criteria for these stages. Each stage needs its own evidence. A verified development merge alone cannot authorize a deployment.
+
 ## Select a delivery path
 
 | Preset | Default branch sequence |
@@ -16,7 +18,7 @@ A project can freeze a [release candidate](adr/0005-release-candidates.md) while
 
 ## Verify the change
 
-During onboarding, discover existing CI checks, preserve them, agree which are mandatory, and generate missing checks on request. The project can configure the following matrix and use externally managed suites.
+During onboarding, discover existing CI checks, preserve them, agree which are mandatory, and generate missing checks on request. The target matrix below describes coverage. Remote end-to-end runs require explicit opt-in. Projects may supply externally managed results tied to the candidate. A missing required result leaves that stage pending.
 
 | Stage | Default checks |
 | --- | --- |

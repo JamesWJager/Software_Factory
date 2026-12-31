@@ -4,7 +4,7 @@ This document describes the agreed design. The runtime decides how events move a
 
 ## Planning and eligibility
 
-A planning agent uses `/grill-with-docs` for open questions, `/to-spec` for agreed requirements, and `/to-tickets` for independently deliverable work and dependencies. A complete request can proceed unattended within the project's autonomy level. If a decision is missing, the agent asks in the ticket tracker and ends the run. An answer triggers reassessment.
+The [planned prompt intake](specs/v0.3.0.md) describes this path. A planning agent uses `/grill-with-docs` for open questions, `/to-spec` for agreed requirements, and `/to-tickets` for independently deliverable work and dependencies. A complete request can proceed unattended within the project's autonomy level. If a decision is missing, the agent asks in the ticket tracker and ends the run. An answer triggers reassessment.
 
 The orchestrator maps these states to the project's ticket tracker. Only eligible tickets can enter implementation. An explicitly trusted source may bypass manual triage under project policy. Dependency, capacity, risk, and approval rules still apply.
 
@@ -125,7 +125,7 @@ Critical and major findings go back to the lead agent that wrote the change. It 
 
 ### Before a merge
 
-The check `Factory / merge-eligibility` says on each commit whether a human can merge it. The factory never merges.
+The check `Factory / merge-eligibility` says on each commit whether a human can merge it. Through v0.1.0, a human performs every PR merge. [Keeping one PR current](adr/0012-one-update-at-a-time.md) updates its branch only. [Automatic integration](specs/v0.2.0.md) is proposed for level 4.
 
 | Result | What it means |
 | --- | --- |
@@ -161,7 +161,7 @@ The factory closes a ticket only when the project's checks passed on the merged 
 - If no checks run on the development branch, those of the pull request count, but only when the merge left exactly the same files.
 - When checks fail, the ticket stays open and goes to a human. The factory opens one ticket for the repair, which starts with `needs-triage` and needs an approval like any other. Later merges that fail one of the same checks are added to that ticket.
 - The original ticket closes by itself when the checks pass after a second run, or on a later commit. That commit has to contain the merge and what it changed, and every check that failed has to have passed there.
-- When nothing shows whether the merge works, because no checks ran, a required one was skipped there is no result after a day, or the merge is no longer on the development branch, a human decides. The factory does not close the ticket.
+- When nothing shows whether the merge works, because no checks ran, a required one was skipped, there is no result after a day, or the merge is no longer on the development branch, a human decides. The factory does not close the ticket.
 - What the checks said stays in the factory's records, also after a repair.
 
 A ticket that a person closed stays the way they closed it.

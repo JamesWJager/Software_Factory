@@ -73,7 +73,7 @@ The installation manifest does not record these settings yet. Once created they 
 
 Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may change the time limits, comments and formatting of the workflow, and later updates keep your time limits. Any other edit fails the check and stops setup, because small changes can let a credential out. Undo it, or delete the file and run setup again. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
 
-Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write.
+Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write. Check for a retained workflow, even if you edited only a time limit. Disable it if retiring the installation. Review GitHub settings and credentials separately.
 
 ## Resolve skills and teams
 
@@ -93,6 +93,6 @@ Run non-destructive diagnostics for configuration, skill and agent resolution, a
 
 The planned CLI covers setup, diagnostics, upgrades, removal, agent and skill management, team import, configuration validation and explanation, status, pause, resume, execution, retries, audit, usage, and incidents. Provide JSON output for automation where appropriate. Start with GitHub Issues, PRs, Actions summaries, and CLI reports. Preserve structured reporting data for a later dashboard.
 
-Offer updates through pull requests with release notes, compatibility results, migration previews, and rollback instructions. Keep installed behavior pinned until the update is approved and applied.
+The [stable release proposal](specs/v1.0.0.md) describes how consumers can decline an upgrade or recover manually. Offer updates through pull requests with release notes, compatibility results, migration previews, and rollback instructions. Keep installed behavior pinned until the update is approved and applied.
 
 Maintain an installation manifest of owned resources and original settings. Preview removal, restore prior settings where safe, flag conflicting user edits, and preserve historical issues and PRs. Remove only factory-owned resources unless the owner explicitly directs otherwise.

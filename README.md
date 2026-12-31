@@ -2,7 +2,12 @@
 
 An open-source project for turning a request into reviewed code and a verified release in your own repository.
 
-**Pre-alpha.** The local CLI validates and inspects the bundled team, and can [preview, write, diagnose and remove](docs/installation.md#preview-the-plan) a project's factory files. It can also [create the GitHub settings](docs/installation.md#provision-github) a project needs, with your token and after your approval. No other command contacts a network. On GitHub, the workflow it writes can [take an approved ticket to a pull request](docs/ticket-lifecycle.md#from-a-ticket-to-a-pull-request). That path is tested with stand-ins for GitHub and the model, and has not run against the real services yet. From autonomy level 3, [other agents review it](docs/ticket-lifecycle.md#reviews-by-agents) and return it for [corrections](docs/ticket-lifecycle.md#corrections-after-a-review). A check says [when a human can merge](docs/ticket-lifecycle.md#before-a-merge). After the merge it [closes the ticket once the checks pass](docs/ticket-lifecycle.md#after-a-merge). It [records each step](docs/security.md#audit-records) and [pauses](docs/security.md#pauses) work that keeps failing until a person resumes it.
+**Pre-alpha.** [Live certification is in progress](https://github.com/JamesWJager/Software_Factory/issues/32). The local CLI can inspect the bundled team, [preview and manage project files](docs/installation.md#preview-the-plan) and, with your approval and token, [provision GitHub settings](docs/installation.md#provision-github).
+
+The installed workflow can [take an authorized ticket to a pull request](docs/ticket-lifecycle.md#from-a-ticket-to-a-pull-request). At level 3, independent agents [review the change](docs/ticket-lifecycle.md#reviews-by-agents) and return blocking findings for correction. A human merges. The factory [checks the merged revision before closing the ticket](docs/ticket-lifecycle.md#after-a-merge), records [audit evidence](docs/security.md#audit-records) and [pauses affected operations](docs/security.md#pauses) on repeated failures.
+
+Read the [specifications from Foundation through v1.0.0](docs/specs/README.md) for existing work, release goals and acceptance criteria.
+
 
 ## Try the registry
 
@@ -15,14 +20,14 @@ node dist/apps/cli/src/main.js list
 node dist/apps/cli/src/main.js inspect react
 ```
 
-Read the [product specification](docs/spec.md), [roadmap](docs/roadmap.md), [reference audit](docs/extraction-audit.md), and [contributor guide](CONTRIBUTING.md). Report vulnerabilities using the [security policy](SECURITY.md).
+Read the [v0.1.0 specification](docs/spec.md), [roadmap](docs/roadmap.md), [reference audit](docs/extraction-audit.md), and [contributor guide](CONTRIBUTING.md). Report vulnerabilities using the [security policy](SECURITY.md).
 
-The bundled [Matt Pocock skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581) retain their [MIT notice](vendor/mattpocock/LICENSE). Codex reads .agents/skills and Claude Code shares that directory through a symlink. Use a checkout with symlink support. The team lists available guidance. Task-specific permissions are future runtime features.
+The bundled [Matt Pocock skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581) retain their [MIT notice](vendor/mattpocock/LICENSE). Codex reads .agents/skills and Claude Code shares that directory through a symlink. Use a checkout with symlink support. Inspect [role permissions](docs/security.md#permissions-of-a-role) separately from specialist expertise.
 
 
-## How it will work
+## How it works
 
-Each project will run its own factory using GitHub Issues, GitHub Apps, and GitHub Actions. Owners will supply their own credentials and choose how much work to automate. Claude Code will be the first execution provider.
+Each project runs its own factory using GitHub Issues, GitHub Apps and GitHub Actions. Owners supply their own credentials and choose how much work to automate. Claude Code is the first execution provider.
 
 Specialists will combine three sources of guidance:
 
@@ -32,7 +37,7 @@ Specialists will combine three sources of guidance:
 
 ## Autonomy
 
-Human review is the default. Owners explicitly enable further automation. Protected changes always require human approval.
+[Current configuration](docs/configuration.md) supports levels 1–3 and defaults to level 1. Levels 4–6 are planned. Owners explicitly enable further automation. Protected changes always require human approval.
 
 | Level | Additional capability |
 | --- | --- |
@@ -45,6 +50,10 @@ Human review is the default. Owners explicitly enable further automation. Protec
 
 ## Design
 
+- [Specifications and evidence by release](docs/specs/README.md)
+- [Approval through named Apps](docs/adr/0011-approvals-through-named-apps.md)
+- [Keeping one PR up to date at a time](docs/adr/0012-one-update-at-a-time.md)
+- [Proposed self-maintenance decision](docs/adr/0013-trusted-predecessor.md)
 - [Runtime, distribution, and testing](docs/architecture.md)
 - [Shared runtime decision](docs/adr/0008-shared-runtime.md)
 - [Thin workflow entry points decision](docs/adr/0010-thin-entry-points.md)

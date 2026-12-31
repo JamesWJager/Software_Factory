@@ -1,6 +1,6 @@
 # Certify a release
 
-This runbook covers the [certification checklist](roadmap.md#certification-checklist) for v0.1.0. It runs the factory against GitHub and Claude for the first time, in a repository you can throw away. An automated [rehearsal](../apps/actions/src/certification.test.ts) follows the same path with stand-ins. It proves nothing about the real services.
+This runbook covers the [certification checklist](roadmap.md#certification-checklist) for v0.1.0. It exercises GitHub and Claude in a disposable repository. Keep [live results](https://github.com/JamesWJager/Software_Factory/issues/32) grouped by tested revision. An automated [rehearsal](../apps/actions/src/certification.test.ts) follows the same path with stand-ins. It proves nothing about the real services.
 
 ## Authorize the run
 
@@ -61,6 +61,12 @@ Start with the row about a failed run. Nobody knows what a cancelled run used, s
 
 [Audit records](security.md#audit-records) hold the evidence for most rows: who authorized and approved, what each run was given, what it cost, and what came of it.
 
+## Check the installed policy
+
+Record the configured [branch freshness setting](configuration.md#choose-whether-pull-requests-must-be-up-to-date) and actual ruleset. If testing strict updates, advance the base while two finished PRs wait. Confirm only one updates and that the new commit requires fresh reviews and any applicable approval. Record any manual rule change alongside the result. Do not credit a relaxed rule as proof of the strict path.
+
+During removal, inspect retained files for an active workflow. A local edit, including a timeout change, can preserve the workflow. Disable remaining automation and check remote resources before retiring credentials. Record this separately from preservation of user edits.
+
 ## Finish
 
 1. Copy the results into the release's ticket. Say what failed, too. A failed check becomes a ticket of its own, and is repeated on the commit that fixes it.
@@ -70,7 +76,7 @@ Start with the row about a failed run. Nobody knows what a cancelled run used, s
 
 ## Known differences from the rehearsal
 
-These rest on GitHub's documentation or on observation, and need a closer look during the first live run:
+The [live exercise](https://github.com/JamesWJager/Software_Factory/issues/32#issuecomment-8250973995) exposed differences that the rehearsal cannot settle. Record these observations for the candidate under test:
 
 - which events arrive when an App labels a ticket or pushes a branch
 - the user name and system of GitHub's machines, which the agent's sandbox depends on
