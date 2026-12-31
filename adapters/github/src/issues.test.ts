@@ -266,7 +266,7 @@ it("accepts an authorization that a named App passed on", async () => {
 	github.label(7, "ready-for-agent", "owner", "labeled", helper);
 	expect(await trust([99, helper.id]).authorization(7)).toEqual({
 		authorizedBy: "owner",
-		authorizedVia: "helper",
+		authorizedVia: "helper (33)",
 		grant: expect.any(String),
 		at: github.now,
 	});
@@ -303,8 +303,9 @@ it.each<[string, (github: FakeGitHub) => void]>([
 		"GitHub does not say which App it was",
 		(github) =>
 			github.label(7, "ready-for-agent", "owner", "labeled", {
-				slug: helper.slug,
-			} as typeof helper),
+				id: null,
+				slug: null,
+			} as unknown as typeof helper),
 	],
 	[
 		"the App took the label off again",

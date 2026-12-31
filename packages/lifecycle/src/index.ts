@@ -45,7 +45,7 @@ export const ticketRecordSchema = z.strictObject({
 	/** Tickets that must be completed first. */
 	blockedBy: z.array(prerequisite).optional(),
 	authorizedBy: text.optional(),
-	/** The App that passed it on, unless the person did it by hand. */
+	/** The App that passed it on, if GitHub named one. */
 	authorizedVia: text.optional(),
 	/** The human who approved `head`. */
 	approvedBy: text.optional(),
@@ -116,7 +116,7 @@ export const ticketEventSchema = z.union([
 	}),
 	eventSchema("verified", { mergeCommit: commit, passed: z.boolean() }),
 	eventSchema("escalated", { reason: text }),
-	eventSchema("returned", { returnedBy: text, returnedVia: text.optional() }),
+	eventSchema("returned", { returnedBy: text }),
 ]);
 export type TicketEvent = z.infer<typeof ticketEventSchema>;
 

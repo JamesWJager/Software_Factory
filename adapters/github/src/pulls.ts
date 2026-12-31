@@ -170,7 +170,7 @@ export function pullRequests(
 		const approval =
 			authorizedBy !== undefined && authorizedVia !== undefined
 				? inert(
-						` ${authorizedBy} approved the start of this work through the App "${authorizedVia}".`,
+						` ${authorizedBy} approved the start of this work through the App ${authorizedVia}.`,
 					)
 				: "";
 		const body = [

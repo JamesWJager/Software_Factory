@@ -51,9 +51,12 @@ const eventSchema = z.object({
 		.nullish(),
 	/** Set when a commit did it through its message. */
 	commit_id: z.string().nullish(),
-	/** Set when an App acted with a person's token. */
+	/**
+	 * Set when an App acted with a person's token. GitHub does not say so for
+	 * other tokens of that person.
+	 */
 	performed_via_github_app: z
-		.object({ id: z.number().optional(), slug: z.string().optional() })
+		.object({ id: z.number().nullish(), slug: z.string().nullish() })
 		.nullish(),
 });
 
@@ -259,7 +262,7 @@ export function issueTracker(
 			if (
 				last?.event !== "labeled" ||
 				last.actor?.type !== "User" ||
-				(app && !(app.id !== undefined && viaApps.includes(app.id))) ||
+				(app && !viaApps.some((id) => id === app.id)) ||
 				last.id === undefined ||
 				last.created_at === undefined
 			)
@@ -268,7 +271,8 @@ export function issueTracker(
 			return (await canWrite(login))
 				? {
 						authorizedBy: login,
-						...(app && { authorizedVia: app.slug ?? String(app.id) }),
+						// An App can change its name, but not its ID.
+						...(app && { authorizedVia: `${app.slug ?? "App"} (${app.id})` }),
 						grant: String(last.id),
 						at: new Date(last.created_at),
 					}

@@ -95,10 +95,14 @@ it("publishes a change as one commit and one linked pull request", async () => {
 
 it("says when an App passed on the approval", async () => {
 	const { github, publish } = setup();
-	const record = { ticket: 7, authorizedBy: "owner", authorizedVia: "helper" };
+	const record = {
+		ticket: 7,
+		authorizedBy: "owner",
+		authorizedVia: "helper (33)",
+	};
 	const { pullRequest } = await publish({ record });
 	expect(github.pulls.get(pullRequest)?.body).toMatch(
-		/^Written by the \*\*TypeScript Engineer\*\* agent for ticket #7\. owner approved the start of this work through the App "helper"\.\n\nRounds once\./,
+		/^Written by the \*\*TypeScript Engineer\*\* agent for ticket #7\. owner approved the start of this work through the App helper \(33\)\.\n\nRounds once\./,
 	);
 });
 

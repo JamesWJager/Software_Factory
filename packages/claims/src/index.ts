@@ -658,6 +658,7 @@ export function ticketOrchestrator(options: {
 				...(!(authorized?.grant === grant && authorized.reported) && {
 					document: {
 						...current,
+						record: authorizedNow(current.record, authorization),
 						authorized: { grant, content: contentDigest, reported: true },
 					},
 				}),
@@ -746,7 +747,15 @@ export function ticketOrchestrator(options: {
 						authorizedVia: authorization?.authorizedVia,
 					}),
 				} as TicketEvent;
-				const next = advance(document, event);
+				const next = advance(
+					isReady
+						? {
+								...document,
+								record: authorizedNow(document.record, authorization),
+							}
+						: document,
+					event,
+				);
 				return {
 					message,
 					result: next.result,
@@ -803,11 +812,10 @@ export function ticketOrchestrator(options: {
 			const mine = state.ledger.runs.find((run) => run.runId === runId);
 			if (mine && (mine.settled || current.record.runId !== runId))
 				return refuse("not-available");
-			const next = advance(current, {
-				id: `claim:${runId}`,
-				type: "claimed",
-				runId,
-			});
+			const next = advance(
+				{ ...current, record: authorizedNow(current.record, authorization) },
+				{ id: `claim:${runId}`, type: "claimed", runId },
+			);
 			if (!mine && next.result.kind !== "applied")
 				return refuse(
 					next.result.kind === "rejected" &&
@@ -1584,14 +1592,11 @@ export function ticketOrchestrator(options: {
 			// The label may also be an old one that somebody restored.
 			if (!authorization || authorization.grant === assessedGrant)
 				return undefined;
-			return state === "needs-info"
-				? { id, type: "clarified" }
-				: {
-						id,
-						type: "returned",
-						returnedBy: authorization.authorizedBy,
-						returnedVia: authorization.authorizedVia,
-					};
+			if (state === "needs-info") return { id, type: "clarified" };
+			// What waits for a human is not for an App to hand back.
+			return authorization.authorizedVia === undefined
+				? { id, type: "returned", returnedBy: authorization.authorizedBy }
+				: undefined;
 		}
 		return undefined;
 	}
@@ -1775,6 +1780,20 @@ const isFinished = (state: State, ticket: number) =>
 	state.document?.record.state === "completed" &&
 	!state.document.pending.length &&
 	!activeRuns(state, ticket).length;
+
+/** Names whoever stands behind the work from now on. */
+function authorizedNow(
+	{ authorizedVia: _, ...record }: TicketRecord,
+	authorization: Authorization | undefined,
+): TicketRecord {
+	if (!authorization) return record;
+	const { authorizedBy, authorizedVia } = authorization;
+	return {
+		...record,
+		authorizedBy,
+		...(authorizedVia !== undefined && { authorizedVia }),
+	};
+}
 
 /**
  * An authorization covers the words the ticket had when it was first seen. It

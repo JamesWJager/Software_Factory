@@ -83,7 +83,7 @@ generate a new one, update it in every project, and then delete the old one.
 
 ### Let an App approve work for you
 
-By default, only a person who adds the `ready-for-agent` label by hand can approve work on a ticket. If you want an assistant to do it for you, name the GitHub App it uses:
+By default, a `ready-for-agent` label that a GitHub App adds for you approves nothing. If you want an assistant to start tickets for you, name the App it uses:
 
 ```yaml
 authorization:
@@ -92,7 +92,7 @@ authorization:
 
 `viaApps` holds App IDs. The number above belongs to the GitHub App of Claude. To find another one, open the timeline of an issue that the App labeled (`GET /repos/{owner}/{repo}/issues/{number}/timeline`) and read `performed_via_github_app.id`.
 
-The App has to act for a person who has write access. A label that it adds in its own name does not count. The factory's own two Apps cannot be listed. Read [what this gives away](security.md#approvals-through-an-app) first.
+The App has to act for a person who has write access. A label that it adds in its own name does not count. The factory's own two Apps cannot be listed. A ticket that waits for a human, in `ready-for-human`, still takes a label of your own. Read [what this gives away](security.md#approvals-through-an-app) first.
 
 ## Connect Claude Code
 

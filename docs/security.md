@@ -33,12 +33,14 @@ A label that an App adds for a person looks like that person's own, but nobody m
 
 - Every tool that can act for you through a named App can start work and spend your budget. Set `maxCostPerTicket` and `maxMonthlyAiCost` first.
 - A tool that reads tickets can be talked into approving one by the words of the ticket. In a public repository, anyone can write those words.
-- It covers only the start of work on a ticket, and handing one back. Ending a pause still takes a person's own hand.
+- It covers only the start of work on a ticket. An App cannot hand back a ticket that waits for a human, or end a pause.
 - The setting has no effect on the approval of a protected change, in either direction. GitHub does not say whether a review was sent through an App. A tool that may write to pull requests for you could therefore approve one in your name, with or without this setting. Do not let it.
 - The person behind the App needs write access at that moment, and again when a run claims the ticket. The factory recognizes the App by the ID that GitHub reports, never by a name or a text.
-- The factory's own two Apps are refused, so no agent of the factory can approve work through them.
+- The factory's own two Apps are refused, so no agent of the factory can approve work through them. Give agents a provider credential that cannot act on GitHub.
+- The factory sees only what GitHub reports. GitHub names Apps, but not a personal access token or a tool such as `gh`. A label that somebody adds with one of those counts as theirs, with or without this setting.
 - The setting comes from the default branch. It is part of the factory's definition, so a change that an agent proposes to it needs a human's approval.
-- The audit record names the person and the App, and so does the pull request.
+- The audit record names the person and the App for every run, and so does the pull request for the approval it began with.
+- An older version of the factory cannot read the records of a ticket that an App approved. Finish such tickets before you go back to one.
 
 ### Permissions of a role
 

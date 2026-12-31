@@ -92,17 +92,21 @@ it("works on what a named App passed on, and says so", async () => {
 	await world.settle("needs-rework");
 	const [pull] = [...github.pulls.values()];
 	expect(pull?.body).toContain(
-		'owner approved the start of this work through the App "helper"',
+		"owner approved the start of this work through the App helper (33)",
 	);
 	const { entries } = github.recorded("audit/7.json");
 	expect(entries).toContainEqual(
-		expect.objectContaining({ event: "triaged", by: "owner", via: "helper" }),
+		expect.objectContaining({
+			event: "triaged",
+			by: "owner",
+			via: "helper (33)",
+		}),
 	);
 	expect(entries).toContainEqual(
 		expect.objectContaining({
 			type: "run-started",
 			initiator: "owner",
-			initiatedVia: "helper",
+			initiatedVia: "helper (33)",
 		}),
 	);
 });

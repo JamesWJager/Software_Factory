@@ -16,7 +16,7 @@ const runStartedSchema = z.strictObject({
 	agent: text,
 	/** Who authorized the work. */
 	initiator: text.optional(),
-	/** The App that passed that on, unless the person did it by hand. */
+	/** The App that passed that on, if GitHub named one. */
 	initiatedVia: text.optional(),
 	/** What the agent's role may do. */
 	permissions: z.array(text),
@@ -108,7 +108,6 @@ function personBehind(event: TicketEvent) {
 
 /** The App through which that person authorized the work. */
 function appBehind(event: TicketEvent) {
-	if (event.type === "returned") return event.returnedVia;
 	return event.type === "triaged" && event.outcome === "ready"
 		? event.authorizedVia
 		: undefined;

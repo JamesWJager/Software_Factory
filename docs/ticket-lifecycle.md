@@ -66,7 +66,7 @@ Every decision is saved before its effects, together with the steps still to do.
 
 A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
 
-Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent. If the ticket has a pull request, it goes back to review, which decides whether the change needs rework.
+Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again yourself, because an App cannot do this for you. That also starts the count of attempts again, but not what was spent. If the ticket has a pull request, it goes back to review, which decides whether the change needs rework.
 
 ### From a ticket to a pull request
 
