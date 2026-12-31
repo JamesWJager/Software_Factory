@@ -1,16 +1,23 @@
 import { type Purpose, purposes } from "../../adapters/github/src/auth.js";
-import type { Transport } from "../../adapters/github/src/http.js";
+import type {
+	GitHubRequest,
+	Transport,
+} from "../../adapters/github/src/http.js";
 import type { FakeGitHub } from "./fake-github.js";
 
 const levels: Record<string, number> = { read: 1, write: 2 };
 
-/** What GitHub wants for a request, as its answers and documentation say. */
-function neededFor(github: FakeGitHub, method: string, path: string) {
+/**
+ * What GitHub wants for a request, as its documentation says. For a pull request
+ * under `/issues` it answered that way for comments, and the rest is assumed.
+ */
+function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 	const level = method === "GET" ? "read" : "write";
 	const [, area = "", subject = "", detail = ""] = path
 		.replace(`/repos/${github.repository}`, "")
 		.split(/[/?]/);
-	if (path === "/graphql") return ["contents", "write"];
+	if (path === "/graphql" && JSON.stringify(body).includes("updateRefs("))
+		return ["contents", "write"];
 	if (area === "issues")
 		// A pull request is an issue as well, but not for permissions.
 		return [
@@ -32,8 +39,7 @@ function neededFor(github: FakeGitHub, method: string, path: string) {
 export function permitted(github: FakeGitHub, purpose: Purpose): Transport {
 	const given: Record<string, string> = purposes[purpose].permissions;
 	return async (request) => {
-		const { method, path } = request;
-		const [permission, level] = neededFor(github, method, path);
+		const [permission, level] = neededFor(github, request);
 		const has = levels[given[permission ?? ""] ?? ""] ?? 0;
 		if (permission && level && has < (levels[level] ?? 0))
 			return {

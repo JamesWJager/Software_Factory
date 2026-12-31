@@ -10,6 +10,7 @@ import type {
 import { parseProjectConfig } from "../../packages/config/src/index.js";
 import type { ScheduledWork } from "../../packages/lifecycle/src/index.js";
 import { app, FakeGitHub } from "./fake-github.js";
+import { permitted } from "./permitted.js";
 
 export const a = "a".repeat(40);
 export const b = "b".repeat(40);
@@ -33,7 +34,7 @@ export function setup(settings = "autonomyLevel: 3") {
 	const published = new Map<string, { pullRequest: number; head: string }>();
 	const client = () =>
 		createClient({
-			transport: github.transport,
+			transport: permitted(github, "manage-tickets"),
 			repository: "acme/shop",
 			wait: async () => {},
 		});

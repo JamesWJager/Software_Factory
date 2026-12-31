@@ -137,9 +137,12 @@ export function issueTracker(
 	const fullName = (found: Issue) =>
 		nameOf(found.repository_url.split("/").slice(-2).join("/"), found.number);
 	const canWrite = writeAccess(client);
-	const ignoring = (kind: GitHubError["kind"]) => (error: unknown) => {
-		if (!(error instanceof GitHubError) || error.kind !== kind) throw error;
-	};
+	const ignoring =
+		(...kinds: GitHubError["kind"][]) =>
+		(error: unknown) => {
+			if (!(error instanceof GitHubError) || !kinds.includes(error.kind))
+				throw error;
+		};
 
 	return {
 		async read(number: number) {
@@ -211,7 +214,8 @@ export function issueTracker(
 					repository === client.repository.toLowerCase()
 						? await client
 								.get(`/issues/${reference}`, issueSchema)
-								.catch(ignoring("not-found"))
+								// The token for tickets cannot read a pull request.
+								.catch(ignoring("not-found", "forbidden"))
 						: undefined;
 				known.set(name, found ? isCompleted(found) : false);
 			}

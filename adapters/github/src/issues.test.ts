@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { app, FakeGitHub } from "../../../tests/support/fake-github.js";
+import { permitted } from "../../../tests/support/permitted.js";
 import { createClient } from "./client.js";
 import { issueTracker } from "./issues.js";
 
@@ -470,6 +471,19 @@ it("tells one authorization from the next", async () => {
 	github.label(7, "ready-for-agent", "owner", "unlabeled");
 	github.label(7, "ready-for-agent", "owner");
 	expect((await tracker.authorization(7))?.grant).not.toBe(first?.grant);
+});
+
+it("holds a ticket back for a pull request that its token cannot read", async () => {
+	const github = new FakeGitHub();
+	const client = createClient({
+		transport: permitted(github, "manage-tickets"),
+		repository: "acme/shop",
+		wait: async () => {},
+	});
+	github.addIssue(7, { body: "Blocked by #9" });
+	github.pulls.set(9, {} as never);
+	const tracker = issueTracker(client, app.login);
+	expect(await tracker.openBlockers(7)).toEqual([9]);
 });
 
 it("checks further prerequisites that are not on the ticket", async () => {
