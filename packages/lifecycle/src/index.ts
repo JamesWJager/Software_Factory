@@ -106,6 +106,7 @@ export const ticketEventSchema = z.union([
 		pullRequest: number,
 		head: commit,
 		mergeCommit: commit,
+		mergedBy: text.optional(),
 	}),
 	eventSchema("verified", { mergeCommit: commit, passed: z.boolean() }),
 	eventSchema("escalated", { reason: text }),

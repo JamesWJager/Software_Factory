@@ -97,12 +97,45 @@ Runtime is a limit the runtime can enforce. Tokens, requests and costs depend on
 
 `maxDisagreementRounds` limits how often an author can dispute what reviewers keep finding. A cap that is not configured is not enforced.
 
-Pause the affected operation when configured thresholds are crossed for repeated implementation failures, CI failures, provider outages, review disputes, excessive ticket creation or spending, repeated rollbacks, or recurring incidents with the same cause. Preserve diagnostics and notify the owner. Critical failures require manual intervention before resumption.
+### Pauses
 
-Follow the [emergency controls](delivery.md#emergency-controls) before each consequential operation. Forward deployment and recovery have separate authorization.
+The factory counts problems across all tickets. When there are too many of one kind, it pauses what they affect and leaves the rest running. The project [sets the numbers](configuration.md#set-the-circuit-breakers).
+
+| Breaker | Counts | Pauses |
+| --- | --- | --- |
+| `failedImplementations` | Runs in a row that delivered no usable change | Implementation |
+| `failedChecks` | Changes in a row that failed the project's checks | Implementation |
+| `outages` | Runs in a row that ended without a result | Implementation and reviews |
+| `unresolvedDisputes` | Disputes that ended at `maxDisagreementRounds` | Implementation |
+| `failedVerifications` | Merges in a row that failed on the development branch | Merges |
+| `createdTickets` | Tickets that the factory opened | Tickets of its own |
+| `dailyAiCost` | What runs cost that ended in the last 24 hours | Implementation and reviews |
+
+A problem counts for a week. A pause takes effect with the result that caused it, in the same save. Runs that already started end normally.
+
+- **Implementation and reviews:** no new run gets a ticket. Triage and verification continue.
+- **Merges:** the `merge-eligibility` check of every commit that was ready changes to "Merges are paused". The pull request that repairs the development branch is exempt. GitHub stops a merge only where a branch rule requires this check.
+- **Tickets:** a failed merge is still recorded and reported on its own ticket.
+
+The factory opens an issue that lists what happened. A person ends the pause by closing that issue. The factory checks on GitHub that they have write access. It opens the issue again when somebody else closed it, or a commit or a merged pull request did. Every pause needs such a decision, and counting starts again after it.
+
+Counting repeated rollbacks and incidents follows with later releases. So do the switches among the [emergency controls](delivery.md#emergency-controls). Until then, disable the workflow in GitHub Actions to stop the factory at once.
 
 ## Audit records
 
 Record the initiator, task, agent, provider, model, skill versions, permissions, revision, supporting evidence, approvers, cost or estimate, and outcome for consequential operations. Exclude secrets, unnecessary private information, and raw reasoning transcripts.
 
-Start with structured records on GitHub, subject to the project's retention policy. These records can be changed or deleted. Support external append-only storage later for stronger retention guarantees.
+The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git reference](adr/0009-state-on-a-git-reference.md). A decision is saved together with its entry. What a run was given follows before its agent starts. There are three kinds of entries:
+
+- `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided.
+- `run-started`: the agent, task, provider, model, permissions, limits, who authorized the work, and the commits and digests of everything the agent was given. Without `model`, the provider chose.
+- `run-ended`: the outcome, a short reason, and what the run used. `estimated` marks costs that nobody billed. A run that reported after it was given up has a second one.
+
+`operations.json` beside them holds each pause with its cause and who ended it. Prompts, answers and transcripts are left out. Reasons are cut short, and common credential formats are removed from them. No filter knows every secret, so agents get none [but their own](#credentials-and-provider-selection). Read the records with:
+
+```sh
+git fetch origin refs/factory/state
+git show FETCH_HEAD:audit/7.json
+```
+
+These records can be changed or deleted by anyone who can push to the repository. The factory never deletes them. Support external append-only storage later for stronger retention guarantees.

@@ -58,6 +58,18 @@ export const projectConfigSchema = z
 				maxMonthlyInfrastructureCost: z.number().positive().optional(),
 			})
 			.prefault({}),
+		/** How many problems of a kind pause the operation that causes them. */
+		breakers: z
+			.strictObject({
+				failedImplementations: positiveInteger.default(5),
+				failedChecks: positiveInteger.default(5),
+				outages: positiveInteger.default(5),
+				unresolvedDisputes: positiveInteger.default(3),
+				failedVerifications: positiveInteger.default(1),
+				createdTickets: positiveInteger.default(5),
+				dailyAiCost: z.number().positive().optional(),
+			})
+			.prefault({}),
 		/** The project's own checks on GitHub. Every check that runs has to pass. */
 		checks: z
 			.strictObject({

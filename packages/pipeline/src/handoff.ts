@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RunLimits } from "../../budget/src/index.js";
+import type { RunDescription } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import {
 	type ExecutionRequest,
@@ -9,6 +10,7 @@ import {
 	type assembleInstructions,
 	provenanceSchema,
 } from "../../instructions/src/index.js";
+import { effectivePermissions } from "../../policy/src/index.js";
 
 const runSchema = z.strictObject({
 	request: executionRequestSchema,
@@ -74,6 +76,28 @@ export function handRun(input: {
 	});
 }
 
+/** What the audit records say about a run. The texts stay out of them. */
+export function describeRun(
+	config: ProjectConfig,
+	{ request, provenance }: HandedRun,
+): RunDescription {
+	const { runId, base, model, limits } = request;
+	const { agent, task, ticket, ...instructions } = provenance;
+	const role = task === "review" ? "reviewer" : "implementer";
+	return {
+		runId,
+		agent,
+		task,
+		permissions: effectivePermissions(config)[role],
+		provider: config.execution.provider,
+		...(model !== undefined && { model }),
+		limits,
+		revision: base,
+		contentDigest: ticket.contentDigest,
+		...instructions,
+	};
+}
+
 /** For a run that ended before an agent started. */
 export const nothingUsed = {
 	tokens: 0,
@@ -82,6 +106,9 @@ export const nothingUsed = {
 	infrastructureCost: 0,
 	generatedTickets: 0,
 };
+
+export const messageOf = (error: unknown) =>
+	error instanceof Error ? error.message : String(error);
 
 /** A review is a part of the workflow attempt that started it. */
 export const reviewRunId = (runId: string, agent: string) =>

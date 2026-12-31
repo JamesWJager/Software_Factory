@@ -37,6 +37,20 @@ const eventSchema = z.object({
 	created_at: z.iso.datetime().optional(),
 	actor: user.nullish(),
 	label: z.object({ name: z.string() }).optional(),
+	/** Where another issue or a pull request mentions this one. */
+	source: z
+		.object({
+			issue: z
+				.object({
+					pull_request: z
+						.object({ merged_at: z.iso.datetime().nullish() })
+						.nullish(),
+				})
+				.nullish(),
+		})
+		.nullish(),
+	/** Set when a commit did it through its message. */
+	commit_id: z.string().nullish(),
 	/** Set when an App acted with a person's token. */
 	performed_via_github_app: z.unknown().optional(),
 });
@@ -306,13 +320,59 @@ export function issueTracker(client: GitHubClient, self: string) {
 			);
 		},
 
+		/**
+		 * Who closed an issue, if it is closed. A change can close issues through
+		 * its words, so only a person who did it by hand counts.
+		 */
+		async closing(number: number) {
+			const found = await issue(number).catch(ignoring("not-found"));
+			if (!found) return "missing" as const;
+			if (found.state === "open") return undefined;
+			const events = await client.list(
+				`/issues/${number}/timeline`,
+				eventSchema,
+			);
+			const last = events.findLast(({ event }) => event === "closed");
+			const closedAt = new Date(last?.created_at ?? 0).getTime();
+			// GitHub does not say when a merge did it, only that they coincide.
+			const isByMerge = events.some(({ source }) => {
+				const mergedAt = source?.issue?.pull_request?.merged_at;
+				return (
+					mergedAt && Math.abs(closedAt - new Date(mergedAt).getTime()) < 60_000
+				);
+			});
+			const isByHand =
+				!isByMerge &&
+				last?.actor?.type === "User" &&
+				!last.performed_via_github_app &&
+				!last.commit_id;
+			const login = last?.actor?.login;
+			return {
+				id: String(last?.id ?? "unknown"),
+				by:
+					isByHand && login !== undefined && (await canWrite(login))
+						? login
+						: undefined,
+			};
+		},
+
+		async reopen(number: number) {
+			await client.send(
+				"PATCH",
+				`/issues/${number}`,
+				{ state: "open" },
+				z.unknown(),
+			);
+		},
+
 		async openOnce(input: {
 			kind: string;
 			keys: string[];
 			title: string;
 			body: string;
+			isNotice?: true;
 		}): Promise<{ number: number; isNew: boolean }> {
-			const { kind, keys, title, body } = input;
+			const { kind, keys, title, body, isNotice } = input;
 			if (![kind, ...keys].every((word) => /^\w+$/.test(word)))
 				throw Error("Invalid ticket key");
 			const marker = `<!-- factory:${kind} ${keys.join(" ")} -->`;
@@ -339,7 +399,8 @@ export function issueTracker(client: GitHubClient, self: string) {
 				{
 					title: inert(title).slice(0, 200),
 					body: `${marker}\n${inert(body)}`.slice(0, 60_000),
-					labels: [initial],
+					// Only issues with a state are tickets.
+					labels: isNotice ? [] : [initial],
 				},
 				z.object({ number: z.number() }),
 			);

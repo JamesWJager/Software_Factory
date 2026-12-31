@@ -291,6 +291,54 @@ export class FakeGitHub {
 		]);
 	}
 
+	/** Closes an issue the way a person would, or a commit of theirs. */
+	close(number: number, by: string, commit: string | null = null) {
+		const issue = this.issues.get(number);
+		if (!issue) throw Error(`No issue ${number}`);
+		Object.assign(issue, { state: "closed", state_reason: "completed" });
+		this.timeline.set(number, [
+			...(this.timeline.get(number) ?? []),
+			{
+				id: this.id(),
+				event: "closed",
+				created_at: this.now.toISOString(),
+				actor: { login: by, type: "User" },
+				commit_id: commit,
+				performed_via_github_app: null,
+			},
+		]);
+	}
+	/** A pull request names an issue, and was merged at that moment. */
+	mention(number: number, mergedAt: string) {
+		this.timeline.set(number, [
+			{
+				event: "cross-referenced",
+				source: { issue: { pull_request: { merged_at: mergedAt } } },
+			},
+			...(this.timeline.get(number) ?? []),
+		]);
+	}
+	/** What the factory wrote down in one of its files. */
+	recorded(path: string) {
+		const commit = this.commits.get(this.refs.get("refs/factory/state") ?? "");
+		const blob = this.trees.get(commit?.tree ?? "")?.get(path);
+		return JSON.parse(this.blobs.get(blob?.sha ?? "")?.toString() ?? "null");
+	}
+
+	/** Puts something into one of the factory's files. */
+	record(path: string, content: object) {
+		const last = this.refs.get("refs/factory/state") ?? "";
+		const files = new Map(
+			this.trees.get(this.commits.get(last)?.tree ?? "") ?? [],
+		);
+		files.set(path, {
+			mode: "100644",
+			sha: this.addBlob(JSON.stringify(content)),
+		});
+		const { sha } = this.addCommit(this.addTree(files), [last], "Record");
+		this.refs.set("refs/factory/state", sha);
+	}
+
 	#routeIssues() {
 		const issue = (number: string | undefined) =>
 			this.issues.get(Number(number));

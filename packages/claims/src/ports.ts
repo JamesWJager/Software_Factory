@@ -58,14 +58,25 @@ export type TicketTracker = {
 	close(ticket: number): Promise<void>;
 	/**
 	 * Opens a ticket of the factory's own, unless one of the same kind is still
-	 * open that shares a key with it. Also when several processes ask at once, one remains.
+	 * open that shares a key with it. Also when several processes ask at once,
+	 * one remains.
 	 */
 	openOnce(input: {
 		kind: string;
 		keys: string[];
 		title: string;
 		body: string;
+		/** Whether it is there to inform people, and no work for the factory. */
+		isNotice?: true;
 	}): Promise<{ number: number; isNew: boolean }>;
+	/** Who closed a notice. Nothing while it is open. */
+	closing(notice: number): Promise<Closing | "missing" | undefined>;
+	reopen(notice: number): Promise<void>;
+};
+export type Closing = {
+	id: string;
+	/** Set only for a person who may decide for the project. */
+	by?: string | undefined;
 };
 
 export type PullRequests = {
@@ -74,6 +85,7 @@ export type PullRequests = {
 		open: boolean;
 		/** Set once the pull request was merged. */
 		mergeCommit?: string | undefined;
+		mergedBy?: string | undefined;
 	}>;
 	/**
 	 * Finds what this run published for the ticket, even if it never said so. If
@@ -93,6 +105,8 @@ export type MergeGate = {
 	/** Identifies the decision, so that showing it again adds nothing. */
 	evidence: string;
 	decidedAt: string;
+	/** Nobody should merge now, whatever was decided about this commit. */
+	isPaused?: boolean;
 };
 /** What stands between a pull request and its merge. */
 export type Gate = {

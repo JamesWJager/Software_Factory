@@ -193,4 +193,4 @@ Send failed checks or blocking findings to the original lead in a fresh run on t
 
 Escalate after three unsuccessful attempts by default. Account for infrastructure failures and provider outages separately from implementation failures.
 
-Keep the ticket open after merge. Close it only after development verification succeeds. On failure, stop further merges, return the ticket to investigation, revert when safe, record an incident, and assess how to prevent recurrence.
+Keep the ticket open after merge. Close it only after development verification succeeds. On failure, [pause further merges](security.md#pauses), return the ticket to investigation, revert when safe, record an incident, and assess how to prevent recurrence.

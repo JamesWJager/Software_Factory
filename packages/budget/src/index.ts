@@ -64,6 +64,10 @@ export const ledgerSchema = z.strictObject({
 					.extend({
 						/** Review rejected this implementation after it completed. */
 						reviewRejected: z.literal(true).optional(),
+						/** When its result was recorded. */
+						at: z.iso.datetime().optional(),
+						/** It was given up, and reported what it used afterwards. */
+						reportedLate: z.literal(true).optional(),
 						/** A human took over since, so this attempt no longer counts. */
 						attemptForgiven: z.literal(true).optional(),
 					})
@@ -122,6 +126,14 @@ const used = (run: LedgerRun, meter: Meter) => {
 /** An active run may still use all it was given, so it counts in full. */
 const reserved = (run: LedgerRun, meter: Meter) =>
 	run.settled ? 0 : (run.limits[meter] ?? 0);
+
+/** What runs cost that ended since then, however early they started. */
+export const aiCostSince = ({ runs }: Ledger, start: Date): number =>
+	total(
+		runs
+			.filter(({ at, settled }) => new Date(settled?.at ?? at) > start)
+			.map((run) => used(run, "aiCost")),
+	);
 
 export function ticketUsage(input: Ledger, ticket: number) {
 	const { runs } = parseInput(ledgerSchema, input, "ledger");
@@ -264,7 +276,11 @@ const replaceRun = (ledger: Ledger, next: LedgerRun): Ledger => ({
 });
 
 /** Records what a run used. Delivering the same result again changes nothing. */
-export function settleRun(stored: Ledger, input: Settlement): Ledger {
+export function settleRun(
+	stored: Ledger,
+	input: Settlement,
+	at?: string,
+): Ledger {
 	const ledger = parseInput(ledgerSchema, stored, "ledger");
 	const { runId, ...settled } = parseInput(
 		settlementSchema,
@@ -273,12 +289,41 @@ export function settleRun(stored: Ledger, input: Settlement): Ledger {
 	);
 	const run = ledger.runs.find((r) => r.runId === runId);
 	if (!run) throw Error(`Unknown run: ${runId}`);
-	if (!run.settled) return replaceRun(ledger, { ...run, settled });
-	const { reviewRejected: _, attemptForgiven: __, ...first } = run.settled;
+	if (!run.settled)
+		return replaceRun(ledger, {
+			...run,
+			settled: { ...settled, ...(at !== undefined && { at }) },
+		});
+	const {
+		reviewRejected: _,
+		attemptForgiven: __,
+		reportedLate: ___,
+		at: ____,
+		...first
+	} = run.settled;
 	// Both sides were parsed, so their keys are in the same order.
 	if (JSON.stringify(first) !== JSON.stringify(settled))
 		throw Error(`Run already settled differently: ${runId}`);
 	return ledger;
+}
+
+/**
+ * Notes that a run reported after it was given up, once. It stays charged with
+ * everything it was given.
+ */
+export function noteLateReport(
+	stored: Ledger,
+	{ runId, usage }: Pick<Settlement, "runId" | "usage">,
+): Ledger | undefined {
+	const run = stored.runs.find((other) => other.runId === runId);
+	return run?.settled?.usage === "unknown" &&
+		!run.settled.reportedLate &&
+		usage !== "unknown"
+		? replaceRun(stored, {
+				...run,
+				settled: { ...run.settled, reportedLate: true },
+			})
+		: undefined;
 }
 
 /** Counts a completed implementation as unsuccessful once review rejects it. */

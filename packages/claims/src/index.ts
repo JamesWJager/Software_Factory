@@ -1,8 +1,19 @@
 import {
+	count,
+	forget,
+	type Operations,
+	type PausableOperation,
+	pauseOf,
+	unshownPauses,
+	watchSpending,
+} from "../../breakers/src/index.js";
+import {
 	type Admission,
 	admitRun,
+	aiCostSince,
 	type DenialReason,
 	type Ledger,
+	noteLateReport,
 	type RunLimits,
 	rejectAttempt,
 	renewAttempts,
@@ -16,6 +27,7 @@ import {
 	newTicket,
 	nextWork,
 	type Prerequisite,
+	type ScheduledWork,
 	type TicketEvent,
 	type TicketRecord,
 	type Transition,
@@ -23,9 +35,16 @@ import {
 } from "../../lifecycle/src/index.js";
 import type { TriageDecision } from "../../routing/src/index.js";
 import {
+	type AuditEntry,
+	auditText,
+	eventEntry,
+	type RunDescription,
+} from "./audit.js";
+import {
 	type Answer,
 	change,
 	load,
+	loadOperations,
 	type Pending,
 	type Review,
 	type State,
@@ -33,6 +52,7 @@ import {
 	type TicketDocument,
 	ticketsIn,
 } from "./documents.js";
+import { pauseKeeper } from "./pauses.js";
 import type {
 	Authorization,
 	Gate,
@@ -42,6 +62,7 @@ import type {
 	TicketTracker,
 } from "./ports.js";
 
+export type { RunDescription } from "./audit.js";
 export type { Answer, Review } from "./documents.js";
 export type * from "./ports.js";
 
@@ -58,7 +79,12 @@ export type PlainEvent = Of<
 	| "escalated"
 	| "returned"
 >;
-type Refusal = "not-available" | "not-permitted" | "blocked" | "escalated";
+type Refusal =
+	| "not-available"
+	| "not-permitted"
+	| "blocked"
+	| "escalated"
+	| "paused";
 /** The words that were authorized. Work from these alone. */
 type Words = {
 	title: string;
@@ -122,6 +148,28 @@ const usedUp: DenialReason[] = [
 	"ticket-requests",
 	"ticket-cost",
 ];
+
+/** What has to be running for a kind of work to start. */
+const operationOf: Partial<Record<ScheduledWork["task"], PausableOperation>> = {
+	implement: "implementation",
+	rework: "implementation",
+	review: "review",
+};
+const isHeld = (operations: Operations, { task }: ScheduledWork) => {
+	const operation = operationOf[task];
+	return (
+		operation !== undefined && pauseOf(operations, operation) !== undefined
+	);
+};
+
+/** Adds to the audit records of a ticket, as soon as the document is saved. */
+const logged = (
+	document: TicketDocument,
+	...entries: AuditEntry[]
+): TicketDocument => ({
+	...document,
+	trail: [...(document.trail ?? []), ...entries],
+});
 
 /** Remembers whose work is under review, and what it answered to its reviewers. */
 function withDelivery(
@@ -267,6 +315,7 @@ export function ticketOrchestrator(options: {
 		wait = (milliseconds) =>
 			new Promise((resolve) => setTimeout(resolve, milliseconds)),
 	} = options;
+	const pauses = pauseKeeper({ store, tracker, gate, now, wait });
 	const update = <T>(ticket: number, decide: Parameters<typeof change<T>>[3]) =>
 		change(store, wait, ticket, decide);
 
@@ -290,11 +339,14 @@ export function ticketOrchestrator(options: {
 		}));
 		return {
 			result,
-			document: {
-				...document,
-				record: result.record,
-				pending: [...document.pending, ...steps],
-			},
+			document: logged(
+				{
+					...document,
+					record: result.record,
+					pending: [...document.pending, ...steps],
+				},
+				eventEntry(event, document.record, result.record, now()),
+			),
 		};
 	}
 
@@ -328,8 +380,9 @@ export function ticketOrchestrator(options: {
 
 	/** Performs one step, unless the ticket has moved past it. */
 	async function perform(
-		{ record, verifications = [] }: TicketDocument,
+		{ record, verifications = [], isRepair }: TicketDocument,
 		{ id, operation, at }: Pending,
+		operations: Operations,
 	) {
 		const { ticket } = record;
 		switch (operation.type) {
@@ -338,6 +391,7 @@ export function ticketOrchestrator(options: {
 				return;
 			case "schedule":
 				if (
+					!isHeld(operations, operation) &&
 					JSON.stringify(nextWork(config, record)) === JSON.stringify(operation)
 				)
 					await options.schedule(ticket, operation);
@@ -357,15 +411,21 @@ export function ticketOrchestrator(options: {
 					`approval-${id}`,
 					`Commit ${operation.head} needs the approval of a human. Somebody with write access can approve the pull request in a review on GitHub. A comment on the pull request afterwards lets the factory notice it at once.`,
 				);
-			case "set-gate":
+			case "set-gate": {
+				const isPaused =
+					!isRepair &&
+					operation.state === "ready-to-merge" &&
+					pauseOf(operations, "merge") !== undefined;
 				// A newer decision replaces this one, whichever is shown first.
 				return gate?.show({
 					head: operation.head,
 					state: operation.state,
 					approvedBy: operation.approvedBy,
-					evidence: `gate-${id}`,
+					evidence: `gate-${id}${isPaused ? "-paused" : ""}`,
 					decidedAt: at,
+					isPaused,
 				});
+			}
 			case "notify-owner":
 				return tracker.commentOnce(
 					ticket,
@@ -380,13 +440,21 @@ export function ticketOrchestrator(options: {
 						mergeCommit === operation.mergeCommit && !passed,
 				);
 				if (!evidence) return;
+				const failure = `Checks failed on the merged commit ${evidence.mergeCommit}: ${namesOfFailed(evidence).join(", ")}.`;
+				if (pauseOf(operations, "ticket-creation"))
+					return tracker.commentOnce(
+						ticket,
+						`corrective-${id}`,
+						`${failure} The factory opens no tickets at the moment, so nothing tracks the repair. This ticket closes by itself once the checks pass on the development branch.`,
+					);
 				const { number, isNew } = await tracker.openOnce(
 					correctiveTicket(ticket, evidence),
 				);
 				// A repair can break the same checks again. It tracks itself.
 				if (number === ticket) return;
-				if (isNew) await open(number);
-				else
+				// Also when somebody else opened it, or this was interrupted.
+				await open(number, { repairs: ticket });
+				if (!isNew)
 					await tracker.commentOnce(
 						number,
 						`also-${ticket}-${evidence.mergeCommit}`,
@@ -395,7 +463,7 @@ export function ticketOrchestrator(options: {
 				return tracker.commentOnce(
 					ticket,
 					`corrective-${id}`,
-					`Checks failed on the merged commit ${evidence.mergeCommit}: ${namesOfFailed(evidence).join(", ")}. Ticket ${number} tracks the repair. This ticket closes by itself once the checks pass on the development branch.`,
+					`${failure} Ticket ${number} tracks the repair. This ticket closes by itself once the checks pass on the development branch.`,
 				);
 			}
 			case "close-ticket": {
@@ -414,14 +482,23 @@ export function ticketOrchestrator(options: {
 	/** Does what is still to do, in order, and then takes it off the list. */
 	async function carryOut(ticket: number) {
 		for (;;) {
-			const { document } = await load(await store.snapshot(), ticket);
-			if (!document?.pending.length) return;
-			const { pending } = document;
-			for (const step of pending) await perform(document, step);
-			const done = new Set(pending.map((step) => step.id));
-			const started = pending.findLast(
-				({ operation }) => operation.type === "schedule",
+			const { document, operations } = await load(
+				await store.snapshot(),
+				ticket,
 			);
+			if (!document?.pending.length) {
+				// The pause holds already. Recovery reports what could not be shown.
+				if (unshownPauses(operations).length)
+					await pauses.show().catch(() => {});
+				return;
+			}
+			const { pending } = document;
+			for (const step of pending) await perform(document, step, operations);
+			const done = new Set(pending.map((step) => step.id));
+			const next = pending.findLast(
+				({ operation }) => operation.type === "schedule",
+			)?.operation;
+			const isStarted = next?.type === "schedule" && !isHeld(operations, next);
 			await update(ticket, (state) => {
 				const current = known(state, ticket);
 				const left = current.pending.filter((step) => !done.has(step.id));
@@ -432,7 +509,9 @@ export function ticketOrchestrator(options: {
 						document: {
 							...current,
 							pending: left,
-							...(started && { scheduled: startedNow(started.operation) }),
+							...(next && {
+								scheduled: isStarted ? startedNow(next) : undefined,
+							}),
 						},
 					}),
 				};
@@ -450,21 +529,36 @@ export function ticketOrchestrator(options: {
 	});
 
 	/** Starts to look after a ticket. Doing so again changes nothing. */
-	async function open(ticket: number) {
-		await update(ticket, ({ document }) => {
+	async function open(
+		ticket: number,
+		/** The ticket whose merge it repairs, if the factory opened it. */
+		{ repairs }: { repairs?: number } = {},
+	) {
+		await update(ticket, ({ document, operations }) => {
 			const record = newTicket(ticket);
 			const work = nextWork(config, record);
+			const isNews = repairs !== undefined && !document?.isRepair;
+			const at = now().toISOString();
 			return {
 				result: undefined,
 				message: `Open #${ticket}`,
-				...(!document && {
+				...((!document || isNews) && {
 					document: {
-						version: 1,
-						record,
-						pending: work
-							? [{ id: "opened", operation: work, at: now().toISOString() }]
-							: [],
+						...(document ?? {
+							version: 1,
+							record,
+							pending: work ? [{ id: "opened", operation: work, at }] : [],
+						}),
+						...(isNews && { isRepair: true }),
 					},
+				}),
+				...(isNews && {
+					operations: count(config, operations, {
+						breaker: "createdTickets",
+						at,
+						ticket: repairs,
+						detail: `It led to ticket ${ticket}`,
+					}),
 				}),
 			};
 		});
@@ -674,6 +768,8 @@ export function ticketOrchestrator(options: {
 			if (content.contentDigest !== current.authorized?.content)
 				return escalate("The ticket changed after it was authorized");
 			if (mine) return grant(mine.limits, current.record);
+			if (pauseOf(state.operations, "implementation"))
+				return held(current, message);
 			if (blockers.length)
 				return refuse("blocked", {
 					id: `claim-refused:${runId}`,
@@ -712,6 +808,80 @@ export function ticketOrchestrator(options: {
 		return result;
 	}
 
+	/** Refuses work that is paused. It starts again when the pause ends. */
+	function held({ scheduled, ...waiting }: TicketDocument, message: string) {
+		return {
+			message,
+			result: { claimed: false, reason: "paused" } as const,
+			...(scheduled && { document: waiting }),
+		};
+	}
+
+	/** Records everything about runs that are about to begin. */
+	async function describe(ticket: number, runs: RunDescription[]) {
+		await update(ticket, (state) => {
+			const current = known(state, ticket);
+			const { authorizedBy: initiator } = current.record;
+			const entries = runs.map((run) => ({
+				type: "run-started" as const,
+				at: now().toISOString(),
+				...(initiator !== undefined && { initiator }),
+				...run,
+			}));
+			return {
+				message: `Describe runs for #${ticket}`,
+				result: undefined,
+				document: logged(current, ...entries),
+			};
+		});
+	}
+
+	/** Records the end of a run, and what it says about how the factory works. */
+	function concluded(
+		state: State,
+		{ document, ledger }: { document: TicketDocument; ledger: Ledger },
+		{ detail, ...settlement }: Settlement & { detail?: string | undefined },
+	) {
+		const { ticket } = document.record;
+		const { runId, outcome } = settlement;
+		const at = now().toISOString();
+		const role = ledger.runs.find((run) => run.runId === runId)?.role;
+		const judge = (
+			operations: Operations,
+			breaker: "outages" | "failedImplementations",
+			isProblem: boolean,
+		) =>
+			isProblem
+				? count(config, operations, {
+						breaker,
+						at,
+						ticket,
+						detail: auditText(detail ?? `Run ${runId}: ${outcome}`),
+					})
+				: forget(operations, breaker);
+		const isOutage = outcome === "infrastructure-failure";
+		let operations = judge(state.operations, "outages", isOutage);
+		// An outage says nothing about the work itself.
+		if (role === "implementer" && !isOutage)
+			operations = judge(
+				operations,
+				"failedImplementations",
+				outcome === "rejected",
+			);
+		return {
+			ledger,
+			document: logged(document, {
+				type: "run-ended",
+				at,
+				...settlement,
+				...(detail && { detail: auditText(detail) }),
+			}),
+			operations: watchSpending(config, operations, { ticket, at }, (start) =>
+				aiCostSince(ledger, start),
+			),
+		};
+	}
+
 	/**
 	 * Saves what a run answers to its reviewers before anything of it becomes
 	 * visible, so that a crash cannot separate a commit from its reasons.
@@ -739,8 +909,41 @@ export function ticketOrchestrator(options: {
 		});
 	}
 
+	/** Keeps what a run reports after it was given up. It changes no budget. */
+	function reportedLate(
+		state: State,
+		{ document = state.document }: { document?: TicketDocument | undefined },
+		run: Omit<Settlement, "outcome">,
+	) {
+		const ledger = noteLateReport(state.ledger, run);
+		return (
+			ledger &&
+			document && {
+				ledger,
+				document: logged(document, {
+					type: "run-ended",
+					at: now().toISOString(),
+					...run,
+					outcome: "infrastructure-failure",
+					detail: "It reported after it was given up",
+				}),
+			}
+		);
+	}
+
 	/** Ends a run and moves its ticket, in one step that can be repeated. */
 	function settle(
+		state: State,
+		ticket: number,
+		{ detail, ...run }: Omit<Settlement, "outcome"> & { detail?: string },
+		result: RunResult,
+	) {
+		const next = settled(state, ticket, run, result);
+		if (!next.ledger) return { ...next, ...reportedLate(state, next, run) };
+		const outcome = outcomes[result.type];
+		return { ...next, ...concluded(state, next, { ...run, outcome, detail }) };
+	}
+	function settled(
 		state: State,
 		ticket: number,
 		run: Omit<Settlement, "outcome">,
@@ -762,10 +965,11 @@ export function ticketOrchestrator(options: {
 				result: { kind: "stale", reason: "other-run" } as Transition,
 				document: withPullRequest(current, result),
 			};
-		const ledger = settleRun(state.ledger, {
-			...run,
-			outcome: outcomes[result.type],
-		});
+		const ledger = settleRun(
+			state.ledger,
+			{ ...run, outcome: outcomes[result.type] },
+			now().toISOString(),
+		);
 		const attemptsLeft =
 			ticketUsage(ledger, ticket).attempts < config.budgets.maxAttempts;
 		const event =
@@ -821,6 +1025,8 @@ export function ticketOrchestrator(options: {
 		runId: string;
 		usage: Settlement["usage"];
 		estimated?: true;
+		/** Why nothing came of it. */
+		detail?: string;
 		result: RunResult;
 	}) {
 		const { ticket, result, ...run } = input;
@@ -847,6 +1053,7 @@ export function ticketOrchestrator(options: {
 		const result = await update<ReviewClaim>(ticket, (state) => {
 			const current = known(state, ticket);
 			const message = `Review #${ticket}`;
+			if (pauseOf(state.operations, "review")) return held(current, message);
 			const refuse = (reason: Refusal, document?: TicketDocument) => ({
 				message,
 				result: { claimed: false, reason } as const,
@@ -932,18 +1139,30 @@ export function ticketOrchestrator(options: {
 					record: current.record,
 					...wordsOf(content),
 				},
-				document: {
-					...current,
-					reviews: [
-						...done,
-						...admitted.map(({ runId, agent }) => ({
-							runId,
-							agent,
-							head,
-							content: content.contentDigest,
-						})),
-					],
-				},
+				document: logged(
+					{
+						...current,
+						reviews: [
+							...done,
+							...admitted.map(({ runId, agent }) => ({
+								runId,
+								agent,
+								head,
+								content: content.contentDigest,
+							})),
+						],
+					},
+					...admitted.map(({ runId }) => ({
+						type: "event" as const,
+						at: request.at,
+						event: "review-claimed",
+						id: `claim:${runId}`,
+						runId,
+						from: current.record.state,
+						to: current.record.state,
+						revision: head,
+					})),
+				),
 			};
 		});
 		await carryOut(ticket);
@@ -960,9 +1179,11 @@ export function ticketOrchestrator(options: {
 		usage: Settlement["usage"];
 		estimated?: true;
 		outcome: Settlement["outcome"];
+		/** Why nothing came of it. */
+		detail?: string;
 		result?: Omit<NonNullable<Review["result"]>, "at">;
 	}) {
-		const { ticket, result, ...settlement } = input;
+		const { ticket, result, detail, ...settlement } = input;
 		const { runId } = settlement;
 		await update(ticket, (state) => {
 			const current = known(state, ticket);
@@ -971,8 +1192,21 @@ export function ticketOrchestrator(options: {
 			if (entry?.role !== "reviewer" || entry.ticket !== ticket)
 				throw Error(`Run ${runId} never reviewed #${ticket}`);
 			// It was given up, or this is a repetition.
-			if (entry.settled) return { message, result: undefined };
-			const ledger = settleRun(state.ledger, settlement);
+			if (entry.settled)
+				return {
+					message,
+					result: undefined,
+					...reportedLate(
+						state,
+						{},
+						{
+							runId,
+							usage: settlement.usage,
+							...(settlement.estimated && { estimated: true }),
+						},
+					),
+				};
+			const ledger = settleRun(state.ledger, settlement, now().toISOString());
 			const reviews = (current.reviews ?? []).flatMap((review) =>
 				review.runId !== runId
 					? [review]
@@ -985,9 +1219,7 @@ export function ticketOrchestrator(options: {
 				!result &&
 				failuresInARow(ledger, ticket, "reviewer", entry.agent) >=
 					patienceWithFailures;
-			return {
-				message,
-				result: undefined,
+			const next = {
 				ledger,
 				document: isHopeless
 					? advance(document, {
@@ -996,6 +1228,11 @@ export function ticketOrchestrator(options: {
 							reason: `${patienceWithFailures} reviews in a row${entry.agent === undefined ? "" : ` by ${entry.agent}`} ended without a result. Their logs say why`,
 						}).document
 					: document,
+			};
+			return {
+				message,
+				result: undefined,
+				...concluded(state, next, { ...settlement, detail }),
 			};
 		});
 		await carryOut(ticket);
@@ -1035,6 +1272,16 @@ export function ticketOrchestrator(options: {
 			return {
 				message,
 				result: next.result,
+				operations: passed
+					? forget(state.operations, "failedVerifications")
+					: count(config, state.operations, {
+							breaker: "failedVerifications",
+							at: now().toISOString(),
+							ticket,
+							detail: auditText(
+								`${namesOfFailed(verification).join(", ")} failed on ${commit}`,
+							),
+						}),
 				document: {
 					...document,
 					verifications: [...(current.verifications ?? []), verification],
@@ -1082,9 +1329,11 @@ export function ticketOrchestrator(options: {
 		id: string;
 		head: string;
 		verdict: Of<"reviewed">["verdict"];
+		/** Set when the project's checks decided it, and no reviewer. */
+		failedChecks?: string[];
 		humanApprovalRequired: boolean;
 	}) {
-		const { ticket, ...verdict } = input;
+		const { ticket, failedChecks, ...verdict } = input;
 		const answer = await update(ticket, (state) => {
 			const current = known(state, ticket);
 			// The delivery that is returned used up an attempt after all.
@@ -1115,9 +1364,28 @@ export function ticketOrchestrator(options: {
 				document.record.state === "needs-rework" &&
 				most !== undefined &&
 				length >= most;
+			const at = now().toISOString();
+			let operations = failedChecks
+				? count(config, state.operations, {
+						breaker: "failedChecks",
+						at,
+						ticket,
+						detail: auditText(
+							`${failedChecks.join(", ")} failed on ${verdict.head}`,
+						),
+					})
+				: forget(state.operations, "failedChecks");
+			if (isUnresolved)
+				operations = count(config, operations, {
+					breaker: "unresolvedDisputes",
+					at,
+					ticket,
+					detail: `The lead agent and the reviewers disagree about ${verdict.head}`,
+				});
 			return {
 				message,
 				ledger,
+				operations,
 				result: next.result,
 				document: isUnresolved
 					? advance(document, {
@@ -1145,12 +1413,14 @@ export function ticketOrchestrator(options: {
 		);
 		for (const { runId, role } of expired) {
 			const usage = "unknown";
+			const detail = "The run did not report in time";
 			if (role !== "implementer") {
 				await finishReview({
 					ticket,
 					runId,
 					outcome: "infrastructure-failure",
 					usage,
+					detail,
 				});
 				continue;
 			}
@@ -1164,7 +1434,7 @@ export function ticketOrchestrator(options: {
 				return settle(
 					state,
 					ticket,
-					{ runId, usage },
+					published ? { runId, usage } : { runId, usage, detail },
 					published
 						? { type: "published", ...published, previous }
 						: { type: "released" },
@@ -1186,9 +1456,17 @@ export function ticketOrchestrator(options: {
 		const id = `recovered:${current.handled.length}`;
 		const settled = state === "verifying" || state === "completed";
 		if (pullRequest !== undefined && !settled && !current.mergeCommit) {
-			const { head, open, mergeCommit } = await pulls.read(pullRequest);
+			const { head, open, mergeCommit, mergedBy } =
+				await pulls.read(pullRequest);
 			if (mergeCommit)
-				return { id, type: "merged", pullRequest, head, mergeCommit };
+				return {
+					id,
+					type: "merged",
+					pullRequest,
+					head,
+					mergeCommit,
+					...(mergedBy !== undefined && { mergedBy }),
+				};
 			if (!open && state !== "ready-for-human")
 				return {
 					id,
@@ -1278,7 +1556,12 @@ export function ticketOrchestrator(options: {
 		if (states.length !== 1 || states[0] !== current.state)
 			await showState(ticket);
 		const work = nextWork(config, current);
-		if (!work || activeRuns(state, ticket).length) return;
+		if (
+			!work ||
+			activeRuns(state, ticket).length ||
+			isHeld(state.operations, work)
+		)
+			return;
 		const isUnderway =
 			JSON.stringify(scheduled?.operation) === JSON.stringify(work) &&
 			now().getTime() - new Date(scheduled?.at ?? 0).getTime() < patience;
@@ -1300,7 +1583,12 @@ export function ticketOrchestrator(options: {
 	async function resume(ticket: number) {
 		const state = await load(await store.snapshot(), ticket);
 		const work = state.document && nextWork(config, state.document.record);
-		if (!work || activeRuns(state, ticket).length) return;
+		if (
+			!work ||
+			activeRuns(state, ticket).length ||
+			isHeld(state.operations, work)
+		)
+			return;
 		await options.schedule(ticket, work);
 		await update(ticket, (state) => ({
 			result: undefined,
@@ -1315,8 +1603,19 @@ export function ticketOrchestrator(options: {
 	 * time and more than once. A problem with one ticket does not stop the rest.
 	 */
 	async function recover() {
-		const failures: { ticket: number; message: string }[] = [];
-		const snapshot = await store.snapshot();
+		const failures: { ticket?: number; message: string }[] = [];
+		const failed = (ticket?: number) => (error: unknown) => {
+			const message = error instanceof Error ? error.message : String(error);
+			failures.push({ message, ...(ticket !== undefined && { ticket }) });
+		};
+		let snapshot = await store.snapshot();
+		const known = await loadOperations(snapshot);
+		if (known.pauses.length) {
+			for (const pause of known.pauses)
+				await pauses.check(pause).catch(failed());
+			await pauses.show().catch(failed());
+			snapshot = await store.snapshot();
+		}
 		const existing = ticketsIn(snapshot);
 		const tickets = new Set([...existing, ...(await tracker.open())]);
 		for (const ticket of tickets)
@@ -1325,8 +1624,7 @@ export function ticketOrchestrator(options: {
 				else if (!isFinished(await load(snapshot, ticket), ticket))
 					await recoverTicket(ticket);
 			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				failures.push({ ticket, message });
+				failed(ticket)(error);
 			}
 		return { failures };
 	}
@@ -1336,7 +1634,9 @@ export function ticketOrchestrator(options: {
 		sync,
 		authorize,
 		read,
+		readNotice: pauses.readNotice,
 		record,
+		describe,
 		resume,
 		triage,
 		claim,

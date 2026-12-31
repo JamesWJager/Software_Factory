@@ -20,6 +20,15 @@ const defaultComplexity = {
 	medium: { files: 20, lines: 800 },
 };
 
+const defaultBreakers = {
+	failedImplementations: 5,
+	failedChecks: 5,
+	outages: 5,
+	unresolvedDisputes: 3,
+	failedVerifications: 1,
+	createdTickets: 5,
+};
+
 it("loads minimal YAML with conservative documented defaults", () => {
 	expect(parseProjectConfig("{}")).toEqual({
 		version: 1,
@@ -28,6 +37,7 @@ it("loads minimal YAML with conservative documented defaults", () => {
 		autonomyLevel: 1,
 		execution: { provider: "claude-code" },
 		budgets: { maxAttempts: 3 },
+		breakers: defaultBreakers,
 		complexity: defaultComplexity,
 		identities: {},
 		credentials: {},
@@ -71,6 +81,7 @@ identities:
 			maxTokensPerTicket: 10000,
 			maxCostPerTicket: 5.5,
 		},
+		breakers: defaultBreakers,
 		complexity: defaultComplexity,
 		credentials: {
 			providerSecret: "CLAUDE_API_KEY",

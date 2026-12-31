@@ -142,13 +142,20 @@ it("lets the author dispute a finding, and the reviewer look again", async () =>
 it("takes a dispute that nobody can settle to a human", async () => {
 	const world = await published(
 		[reviewed(finding), reviewed(), disputed(1), reviewed(finding)],
-		{ ...reviewing, budgets: { maxDisagreementRounds: 1 } },
+		{
+			...reviewing,
+			budgets: { maxDisagreementRounds: 1 },
+			breakers: { unresolvedDisputes: 1 },
+		},
 	);
 	await world.settle();
 	expect(world.labels()).toEqual(["ready-for-human"]);
 	expect(world.github.comments.get(7)?.at(-1)?.body).toContain(
 		"still disagree after 1 round",
 	);
+	expect(world.github.recorded("operations.json").pauses).toMatchObject([
+		{ breaker: "unresolvedDisputes", operations: ["implementation"] },
+	]);
 });
 
 it("does not take another finding for the same dispute", async () => {

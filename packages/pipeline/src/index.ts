@@ -19,9 +19,11 @@ import type { Verdict } from "../../validation/src/index.js";
 import {
 	type Assemble,
 	attemptOf,
+	describeRun,
 	type HandedRun,
 	type Handoff,
 	handRun,
+	messageOf,
 	nothingUsed,
 	type Times,
 } from "./handoff.js";
@@ -267,6 +269,7 @@ export function ticketPipeline(options: {
 				},
 				run: { runId, base, canEdit: true },
 			});
+			await factory.describe(ticket, [describeRun(config, run)]);
 			return {
 				handoff: { version: 1, runs: [run] },
 				note: `#${ticket} goes to ${agent}`,
@@ -277,6 +280,7 @@ export function ticketPipeline(options: {
 				ticket,
 				runId,
 				usage: nothingUsed,
+				detail: messageOf(error),
 				result: { type: "released" },
 			});
 			throw error;
@@ -299,7 +303,12 @@ export function ticketPipeline(options: {
 				other.number >= own.number
 			)
 				continue;
-			const ended = { ticket, runId: run.runId, usage: "unknown" as const };
+			const ended = {
+				ticket,
+				runId: run.runId,
+				usage: "unknown" as const,
+				detail: "The workflow was started again",
+			};
 			if (run.role === "reviewer")
 				await factory.finishReview({
 					...ended,
@@ -327,14 +336,31 @@ export function ticketPipeline(options: {
 	/** Reports on several tickets. A problem with one has not stopped the rest. */
 	function summary(
 		quiet: string,
-		{ notes, failures }: Awaited<ReturnType<typeof verifyAll>>,
+		{
+			notes,
+			failures,
+		}: {
+			notes: string[];
+			failures: { ticket?: number; message: string }[];
+		},
 	) {
 		if (!failures.length) return { note: notes.join("\n") || quiet };
 		throw Error(
-			`Some tickets could not be brought up to date:\n${failures
-				.map(({ ticket, message }) => `#${ticket}: ${message}`)
+			`Some things could not be brought up to date:\n${failures
+				.map(({ ticket, message }) =>
+					ticket === undefined ? message : `#${ticket}: ${message}`,
+				)
 				.join("\n")}`,
 		);
+	}
+
+	async function recover(runId: string) {
+		const { failures } = await factory.recover();
+		const verified = await verifyAll(runId);
+		return summary("All tickets are up to date", {
+			notes: verified.notes,
+			failures: [...failures, ...verified.failures],
+		});
 	}
 
 	/** Reacts to an event. A handoff in the answer calls for a run of an agent. */
@@ -347,6 +373,10 @@ export function ticketPipeline(options: {
 				return { note: event.reason };
 			case "ticket": {
 				const { ticket, authorized } = event;
+				const notice = await factory.readNotice(ticket);
+				if (notice === "resumed")
+					return { note: `A pause ended. ${(await recover(runId)).note}` };
+				if (notice) return { note: "The factory stays as it is" };
 				if (authorized) await factory.authorize({ ticket, ...authorized });
 				await factory.sync(ticket);
 				return { note: `#${ticket} is up to date` };
@@ -369,14 +399,8 @@ export function ticketPipeline(options: {
 				);
 			case "work":
 				return work(event.ticket, runId);
-			case "recover": {
-				const { failures } = await factory.recover();
-				const verified = await verifyAll(runId);
-				return summary("All tickets are up to date", {
-					notes: verified.notes,
-					failures: [...failures, ...verified.failures],
-				});
-			}
+			case "recover":
+				return recover(runId);
 		}
 	}
 
@@ -419,6 +443,7 @@ export function ticketPipeline(options: {
 				runId,
 				usage,
 				...(estimated && { estimated }),
+				...("reason" in verdict && { detail: verdict.reason }),
 				result,
 			});
 		const explain = (reason: string) =>

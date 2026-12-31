@@ -25,8 +25,10 @@ import type { Verdict } from "../../validation/src/index.js";
 import { type ChecksVerdict, canStillWait, judgeChecks } from "./gate.js";
 import {
 	type Assemble,
+	describeRun,
 	type Handoff,
 	handRun,
+	messageOf,
 	nothingUsed,
 	reviewRunId,
 	type Times,
@@ -337,6 +339,7 @@ export function reviewSteps(options: {
 					head,
 					verdict: "changes-requested",
 					humanApprovalRequired: false,
+					failedChecks: checks.failed.map(({ name }) => name),
 				});
 				return `Checks of #${ticket} failed: ${checks.failed.map(({ name }) => name).join(", ")} (${kind})`;
 			}
@@ -472,6 +475,10 @@ export function reviewSteps(options: {
 					run: { runId, base: head, canEdit: false },
 				}),
 			);
+			await factory.describe(
+				ticket,
+				handed.map((run) => describeRun(config, run)),
+			);
 			return {
 				handoff: { version: 1, runs: handed },
 				note: `#${ticket} is reviewed by ${runs.map((r) => r.agent).join(", ")}`,
@@ -483,6 +490,7 @@ export function reviewSteps(options: {
 					ticket,
 					runId,
 					usage: nothingUsed,
+					detail: messageOf(error),
 					outcome: "infrastructure-failure",
 				});
 			throw error;
@@ -503,6 +511,7 @@ export function reviewSteps(options: {
 				runId: request.runId,
 				usage: settlement.usage,
 				...(settlement.estimated && { estimated: true }),
+				...("reason" in verdict && { detail: verdict.reason }),
 				outcome:
 					verdict.status === "reviewed" ||
 					verdict.status === "infrastructure-failure"

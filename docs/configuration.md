@@ -81,6 +81,22 @@ checks:
 - `required` names checks, usually jobs, that must have run. If one of them stays away, the ticket goes to a human.
 - `workflows` names the workflows, by their `name`, whose end the factory waits for, on pull requests and on the development branch. Without this list, or with checks of other services, it looks once an hour. Run setup again after you change it.
 
+## Set the circuit breakers
+
+`breakers` sets how many problems of a kind [pause the factory's work](security.md#pauses) until a person resumes it. These are the defaults:
+
+```yaml
+breakers:
+  failedImplementations: 5
+  failedChecks: 5
+  outages: 5
+  unresolvedDisputes: 3
+  failedVerifications: 1
+  createdTickets: 5
+```
+
+`dailyAiCost` has no default. Set it to pause all agents once their runs of the last 24 hours cost that much. `unresolvedDisputes` counts only with `maxDisagreementRounds`.
+
 ## Size the work
 
 `complexity` sets the most files and lines a trivial, small or medium change may
