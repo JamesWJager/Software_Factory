@@ -36,7 +36,22 @@ The registry resolves two optional fields in `AGENT.md`:
 
 For example, the Next.js specialist declares `extends: [react]` and adds its own capability. Inherited entries come first, then the specialist's bundles, then its individual `skills`. Each entry appears once, and skill dependencies load before the skills that need them. Tasks are never inherited, so each specialist declares its own. An agent must resolve to at least one skill.
 
-Validation rejects missing references and cycles, including in unused bundles. Run `inspect <agent-id>` from the CLI to see the resolved result. Combining specialist guidance text into run instructions is planned separately.
+Validation rejects missing references and cycles, including in unused bundles. Run `inspect <agent-id>` from the CLI to see the resolved result.
+
+## Give an agent its instructions
+
+[Each run](../packages/instructions/src/index.ts) gets one text, in this order. No workflow starts a run yet.
+
+1. The factory's own rules for the run and the task. Nothing after them can change them.
+2. The guidance of the specialist, after that of the agents it extends.
+3. The project's `AGENTS.md` and `CLAUDE.md` from its top folder, read from the trusted commit. Each can hold up to 100,000 characters.
+4. The specialist's skills with their Markdown documents. A shipped specialist gets the ones that fit the task. A project's own specialist gets every skill the project gave it.
+
+Where they disagree, the project decides over the specialist, and both decide over skills.
+
+The ticket is not part of the instructions. It goes into the prompt as a quotation that its own words cannot end. Hidden comments and invisible characters are taken out, because nobody who approved the ticket could see them. Other ways to hide text exist, so the ticket stays untrusted.
+
+Every text comes with a record: the ticket and the digest of the words that were approved, the commits of the project, the factory and the pinned skills, and each source with its origin, version and digest.
 
 ## Preserve useful knowledge
 
