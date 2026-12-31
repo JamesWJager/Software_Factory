@@ -61,6 +61,43 @@ export async function copyCommit(
 	return { root, inCopy };
 }
 
+/**
+ * Merges another commit into one and stores the result in this checkout, with
+ * the marks of Git where both changed the same lines. The same two commits
+ * always give the same commit, so several machines can work from it. It has only
+ * the first as its parent, because no agent's work is finished yet, and its
+ * message names the conflicts.
+ */
+export async function mergeCommits(
+	source: string,
+	base: string,
+	other: string,
+): Promise<string> {
+	const merged = await git(source, [
+		"merge-tree",
+		"--write-tree",
+		"--messages",
+		base,
+		other,
+	]).catch((error) => {
+		// It ends like this when there are conflicts.
+		if (error.code === 1) return String(error.stdout);
+		throw error;
+	});
+	const [tree = ""] = merged.split("\n", 1);
+	const messages = merged
+		.slice(tree.length)
+		.split("\n\n")
+		.slice(1)
+		.join("\n\n")
+		.trim();
+	const author = "Software Factory <factory@localhost> 0 +0000";
+	const commit = `tree ${tree}\nparent ${base}\nauthor ${author}\ncommitter ${author}\n\nMerge ${other}\n\n${messages}\n`;
+	return (
+		await git(source, ["hash-object", "-w", "-t", "commit", "--stdin"], commit)
+	).trim();
+}
+
 /** Deletes a folder whatever permissions an agent left behind. */
 export function remove(root: string) {
 	const options = { recursive: true, force: true, maxRetries: 5 } as const;

@@ -24,6 +24,8 @@ export const executionRequestSchema = z.strictObject({
 	base: commit,
 	/** The commit a change under review starts from. The agent can compare. */
 	against: commit.optional(),
+	/** A commit to merge into the base first. The run resolves the conflicts. */
+	merge: commit.optional(),
 	/** Without this, nothing the agent changes is handed over. */
 	canEdit: z.boolean(),
 	/** Written or approved by people with authority. */

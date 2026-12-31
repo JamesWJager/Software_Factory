@@ -20,12 +20,17 @@ type Setting = {
 	/** Turns the text of an answer into a value. Validation comes afterwards. */
 	parse?: (answer: string) => unknown;
 	optional?: true;
+	/** What holds while nobody chose, if that is more than nothing. */
+	unset?: string;
 };
 const list = (answer: string) =>
 	answer
 		.split(",")
 		.map((item) => item.trim())
 		.filter(Boolean);
+
+const yesOrNo = (answer: string) =>
+	({ yes: true, no: false })[answer.toLowerCase()] ?? answer;
 
 /** Every choice setup offers. Prompts and command-line flags both use these. */
 export const settings = {
@@ -83,6 +88,13 @@ export const settings = {
 		parse: Number,
 		optional: true,
 	},
+	"require-up-to-date": {
+		question:
+			"Must a pull request contain the latest default branch before a merge? Yes finds changes that only break together before they are merged, but each merge makes the next pull request go through its checks, paid reviews and approval again. With no, the factory finds them after the merge (yes or no)",
+		path: ["pullRequests", "requireUpToDate"],
+		parse: yesOrNo,
+		unset: "no",
+	},
 } satisfies Record<string, Setting>;
 export type SettingName = keyof typeof settings;
 const entries = Object.entries(settings) as [SettingName, Setting][];
@@ -136,12 +148,18 @@ export async function askChoices(
 	check: (config: ProjectConfig) => void = () => {},
 ): Promise<ProjectConfig> {
 	let config = base;
-	for (const [name, { question, path, optional }] of entries) {
+	for (const [name, { question, path, optional, unset }] of entries) {
 		for (;;) {
 			const current = lookUp(config, path);
-			const shown = Array.isArray(current) ? current.join(", ") : current;
+			const shown = Array.isArray(current)
+				? current.join(", ")
+				: typeof current === "boolean"
+					? { true: "yes", false: "no" }[`${current}`]
+					: current;
 			const hint = optional ? ", or none" : "";
-			const answer = await ask(`${question}${hint} [${shown ?? "none"}]: `);
+			const answer = await ask(
+				`${question}${hint} [${shown ?? unset ?? "none"}]: `,
+			);
 			try {
 				const next = configure(config, { [name]: answer });
 				check(next);

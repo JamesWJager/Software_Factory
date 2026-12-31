@@ -34,6 +34,8 @@ export type CurrentResources = {
 				isActive: boolean;
 				/** What it requires on the default branch, and from which App. */
 				requiredChecks: { name: string; appId: number | undefined }[];
+				/** Whether a branch must contain the latest commit first. */
+				requiresUpToDate: boolean;
 		  };
 	actionsEnabled: boolean;
 	workflows: { path: string; state: string }[];
@@ -78,7 +80,11 @@ export type ResourceChange =
 	/** `step` is what a person has to do. */
 	| (Subject & { kind: Kind; action: "manual"; step: string });
 
-function rulesetSettings(check: string, appId: number) {
+function rulesetSettings(
+	check: string,
+	appId: number,
+	requireUpToDate: boolean,
+) {
 	return {
 		target: "branch",
 		// Turning it on is the owner's decision, once the factory works.
@@ -98,7 +104,7 @@ function rulesetSettings(check: string, appId: number) {
 			{
 				type: "required_status_checks",
 				parameters: {
-					strict_required_status_checks_policy: true,
+					strict_required_status_checks_policy: requireUpToDate,
 					required_status_checks: [{ context: check, integration_id: appId }],
 				},
 			},
@@ -127,7 +133,7 @@ export function planResources(
 			current,
 		),
 		planEnvironment(agentEnvironment, "What agents need to run", current),
-		planRuleset(review?.appId, current),
+		planRuleset(config, current),
 		planWorkflow(current),
 		...credentialsOf(config).map(({ name, description, environment }) =>
 			planSecret(name, description, environment, current),
@@ -225,10 +231,14 @@ function planEnvironment(
 		: { ...change, action: "manual", step: limit };
 }
 
+const upToDateRule = "Require branches to be up to date before merging";
+
 function planRuleset(
-	appId: number | undefined,
+	{ identities, pullRequests }: ProjectConfig,
 	current: CurrentResources | undefined,
 ): ResourceChange {
+	const appId = identities.review?.appId;
+	const requireUpToDate = pullRequests?.requireUpToDate ?? false;
 	const change = {
 		kind: "ruleset" as const,
 		name: rulesetName,
@@ -250,8 +260,12 @@ function planRuleset(
 			...change,
 			owner: "factory",
 			action: "create",
-			description: `${change.description} ${appId}. It starts turned off`,
-			settings: rulesetSettings(mergeCheck, appId),
+			description: `${change.description} ${appId}. ${
+				requireUpToDate
+					? "They must be up to date first: safer when changes affect each other, but a merge makes the next one go through its checks, paid reviews and approval again"
+					: "They can be merged while they are behind: no repeated reviews, but changes that only break together show after the merge"
+			}. It starts turned off`,
+			settings: rulesetSettings(mergeCheck, appId, requireUpToDate),
 		};
 	if (
 		!ruleset.requiredChecks.some(
@@ -260,6 +274,12 @@ function planRuleset(
 	)
 		return manual(
 			`Make this ruleset require "${mergeCheck}" from the App ${appId} on ${current.defaultBranch}, or rename it and run this again`,
+		);
+	if (ruleset.requiresUpToDate !== requireUpToDate)
+		return manual(
+			requireUpToDate
+				? `Turn on "${upToDateRule}" in this ruleset, because pullRequests.requireUpToDate is on. Without it, GitHub also lets people merge a pull request that is behind`
+				: `Turn off "${upToDateRule}" in this ruleset, or set pullRequests.requireUpToDate to true. Now GitHub blocks every pull request that is behind, and nobody brings it up to date`,
 		);
 	return ruleset.isActive
 		? { ...change, action: "unchanged" }

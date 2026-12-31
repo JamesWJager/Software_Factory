@@ -31,6 +31,7 @@ import {
 	type ScheduledWork,
 	type TicketEvent,
 	type TicketRecord,
+	type TicketState,
 	type Transition,
 	transition,
 } from "../../lifecycle/src/index.js";
@@ -212,8 +213,9 @@ function forgiven(document: TicketDocument): TicketDocument {
 	// A fix of merged work starts a pull request with a story of its own.
 	const isNewStart = document.record.pullRequest === undefined;
 	const answers = isNewStart ? [] : (document.answers ?? []);
+	const { updates: _, ...rest } = document;
 	return {
-		...document,
+		...rest,
 		answers: answers.map((answer) => ({ ...answer, outcome: "forgiven" })),
 	};
 }
@@ -626,6 +628,7 @@ export function ticketOrchestrator(options: {
 			reviews: document?.reviews ?? [],
 			verifications: document?.verifications ?? [],
 			answers: (document?.answers ?? []).filter(({ head }) => head),
+			updates: document?.updates ?? [],
 			/** Who wrote the change that is in the pull request. */
 			lead: document?.delivered?.agent,
 			ledger,
@@ -1379,6 +1382,97 @@ export function ticketOrchestrator(options: {
 		return found;
 	}
 
+	/** Every open change, to see which one gets the latest default branch next. */
+	async function changesInLine() {
+		const snapshot = await store.snapshot();
+		const operations = await loadOperations(snapshot);
+		const tickets: InLine[] = [];
+		for (const ticket of ticketsIn(snapshot)) {
+			const { document } = await load(snapshot, ticket);
+			const { state, head, pullRequest } = document?.record ?? {};
+			if (!document || !state || !head || pullRequest === undefined) continue;
+			if (state === "completed") continue;
+			const { updates = [], isRepair = false } = document;
+			tickets.push({ ticket, state, head, pullRequest, updates, isRepair });
+		}
+		return { isPaused: pauseOf(operations, "merge") !== undefined, tickets };
+	}
+
+	/**
+	 * Notes that a finished commit is about to get the latest default branch, and
+	 * answers false when the ticket has moved on. Repeating it changes nothing.
+	 */
+	async function beginUpdate(input: {
+		ticket: number;
+		head: string;
+		onto: string;
+	}): Promise<boolean> {
+		const { ticket, head, onto } = input;
+		return update(ticket, (state) => {
+			const current = known(state, ticket);
+			const { updates = [], record } = current;
+			const message = `Bring #${ticket} up to date`;
+			if (
+				record.head !== head ||
+				!["ready-to-merge", "needs-approval"].includes(record.state)
+			)
+				return { message, result: false };
+			const last = updates.at(-1);
+			if (last?.head === head && last.onto === onto)
+				return { message, result: true };
+			const entry = { at: now().toISOString(), head, onto };
+			// The default branch moved on before an interrupted one got anywhere.
+			const earlier = last?.head === head ? updates.slice(0, -1) : updates;
+			return {
+				message,
+				result: true,
+				document: { ...current, updates: [...earlier, entry] },
+			};
+		});
+	}
+
+	/** Remembers that only a person can bring this commit up to date. */
+	async function refuseUpdate(ticket: number, head: string) {
+		await update(ticket, (state) => {
+			const current = known(state, ticket);
+			return {
+				message: `Leave the update of #${ticket} to a person`,
+				result: undefined,
+				document: {
+					...current,
+					updates: (current.updates ?? []).map((entry) =>
+						entry.head === head ? { ...entry, refused: true as const } : entry,
+					),
+				},
+			};
+		});
+	}
+
+	/** Gives a commit that conflicts with the default branch to its author. */
+	async function returnConflict(input: {
+		ticket: number;
+		id: string;
+		head: string;
+	}) {
+		const { ticket, id, head } = input;
+		const result = await update(ticket, (state) => {
+			const current = known(state, ticket);
+			const next = advance(current, { id, type: "conflicted", head });
+			const message = `Return the conflict of #${ticket}`;
+			if (next.result.kind !== "applied") return { message, ...next };
+			const updates = (current.updates ?? []).map((entry) =>
+				entry.head === head ? { ...entry, conflict: true as const } : entry,
+			);
+			return {
+				message,
+				result: next.result,
+				document: { ...next.document, updates },
+			};
+		});
+		await carryOut(ticket);
+		return result;
+	}
+
 	/** Says since when somebody waits for the checks of a commit. */
 	async function waitForChecks(ticket: number, head: string): Promise<Date> {
 		return update(ticket, (state) => {
@@ -1721,9 +1815,23 @@ export function ticketOrchestrator(options: {
 		waitForChecks,
 		verify,
 		unverified,
+		changesInLine,
+		beginUpdate,
+		refuseUpdate,
+		returnConflict,
 		recover,
 	};
 }
+
+/** A change that is not merged yet. */
+export type InLine = {
+	ticket: number;
+	state: TicketState;
+	head: string;
+	pullRequest: number;
+	updates: NonNullable<TicketDocument["updates"]>;
+	isRepair: boolean;
+};
 
 const activeRuns = ({ ledger }: State, ticket: number) =>
 	ledger.runs.filter((run) => run.ticket === ticket && !run.settled);

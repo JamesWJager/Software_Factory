@@ -5,6 +5,8 @@
 export type Change = {
 	/** The commit the change starts from, and the parent of the new one. */
 	base: string;
+	/** A commit that this one merges into the branch. The files differ from it. */
+	merge?: string;
 	tree: string;
 	files: {
 		path: string;

@@ -133,7 +133,7 @@ export async function validateRun(options: {
 			throw new Refusal("The change is far larger than its files may be");
 		const { change, size } = await readChange(
 			source,
-			request.base,
+			request,
 			join(output, changeFile),
 			config.complexity.medium,
 		);

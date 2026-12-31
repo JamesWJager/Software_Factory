@@ -88,7 +88,8 @@ export function gateCheck({ state, approvedBy, isPaused }: MergeGate) {
 			return {
 				conclusion: "failure" as const,
 				title: "Something has to be corrected",
-				summary: "A check of the project failed, or a review found a problem.",
+				summary:
+					"A check of the project failed, a review found a problem, or it conflicts with the default branch.",
 			};
 		default:
 			return {

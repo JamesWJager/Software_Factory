@@ -6,6 +6,7 @@ import {
 	git,
 	gitBytes,
 	megabyte,
+	mergeCommits,
 	remove,
 } from "../../git/src/index.js";
 
@@ -38,13 +39,21 @@ type Git = (...args: string[]) => Promise<string>;
  * Fails unless it sits directly on the base, is no larger than `most` and holds
  * only ordinary files. A forged change can be made to exhaust whoever reads
  * it, so every step stays small until the one before has passed.
+ *
+ * With `merge`, the run started from that commit merged into the base. What it
+ * did there is judged like any change, and no conflict may be left.
  */
 export async function readChange(
 	source: string,
-	base: string,
+	start: { base: string; merge?: string | undefined },
 	bundle: string,
 	most: Size,
 ): Promise<{ change: Change; size: Size }> {
+	const { merge } = start;
+	const base =
+		merge === undefined
+			? start.base
+			: await mergeCommits(source, start.base, merge);
 	const copy = await copyCommit(source, base);
 	const { root, inCopy } = copy;
 	const read: Git = (...args) => inCopy(...args).catch(blame);
@@ -62,7 +71,8 @@ export async function readChange(
 		const tree = (await read("rev-parse", `${proposed}^{tree}`)).trim();
 
 		const edits = await compare(read, `${base}^{tree}`, tree, most.files);
-		if (!edits.length) throw new Refusal("It changes nothing");
+		if (!edits.length && merge === undefined)
+			throw new Refusal("It changes nothing");
 		requireOrdinary(edits);
 		await requireSameTree(copy, base, tree, edits);
 		await requireDistinct(read, base, proposed);
@@ -72,8 +82,16 @@ export async function readChange(
 				`It changes ${lines} lines, and the project allows ${most.lines}`,
 			);
 
+		let published = edits;
+		if (merge !== undefined) {
+			await requireResolved(copy, tree, start.base, merge);
+			// What the default branch brought is there already.
+			await inCopy("fetch", "-q", "--no-tags", "--depth=1", source, merge);
+			published = await compare(read, `${merge}^{tree}`, tree, Infinity);
+			requireOrdinary(published);
+		}
 		const files: Change["files"] = [];
-		for (const { path, mode, blob } of edits)
+		for (const { path, mode, blob } of published)
 			files.push({
 				path,
 				mode: mode === "100755" ? "100755" : "100644",
@@ -88,12 +106,45 @@ export async function readChange(
 							]).catch(blame),
 			});
 		return {
-			change: { base, tree, files },
-			size: { files: files.length, lines },
+			change: {
+				base: start.base,
+				...(merge !== undefined && { merge }),
+				tree,
+				files,
+			},
+			size: { files: edits.length, lines },
 		};
 	} finally {
 		remove(root);
 	}
+}
+
+/** Git marks each side of a conflict with the commit it comes from. */
+async function requireResolved(
+	{ inCopy }: Awaited<ReturnType<typeof copyCommit>>,
+	tree: string,
+	base: string,
+	merge: string,
+) {
+	const marks = [`<<<<<<< ${base}`, `>>>>>>> ${merge}`];
+	const found = await inCopy(
+		"grep",
+		"--name-only",
+		"-z",
+		"--text",
+		"--fixed-strings",
+		...marks.flatMap((mark) => ["-e", mark]),
+		tree,
+	).catch((error) => {
+		// It ends like this when there is nothing to find.
+		if (error.code === 1) return "";
+		return blame(error);
+	});
+	const [first] = found.split("\0");
+	if (first)
+		throw new Refusal(
+			`It left a conflict in ${printable(first.slice(tree.length + 1))}`,
+		);
 }
 
 /**

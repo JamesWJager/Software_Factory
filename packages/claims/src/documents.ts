@@ -118,6 +118,21 @@ export const ticketDocumentSchema = z.strictObject({
 			}),
 		)
 		.optional(),
+	/** Each time the factory brought the change up to date, or tried to. */
+	updates: z
+		.array(
+			z.strictObject({
+				at: z.iso.datetime(),
+				/** The finished commit, and the one of the default branch. */
+				head: z.string().regex(/^[a-f0-9]{40}$/),
+				onto: z.string().regex(/^[a-f0-9]{40}$/),
+				/** GitHub did not let the factory do it, so a person has to. */
+				refused: z.literal(true).optional(),
+				/** Both change the same lines, so the author has to look at it. */
+				conflict: z.literal(true).optional(),
+			}),
+		)
+		.optional(),
 	/** It repairs the development branch, so its merge must stay possible. */
 	isRepair: z.literal(true).optional(),
 	/** Digest of the settings and the team that the last decision went by. */

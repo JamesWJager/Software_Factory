@@ -737,3 +737,149 @@ it("accepts what an author answers to its reviewers", async () => {
 		disputes,
 	});
 });
+
+describe("a change that is merged with the default branch", () => {
+	/** Both sides change a file, and only one of them removes another. */
+	function diverged() {
+		const world = setup();
+		const { source } = world;
+		const side = (name: string, edit: () => void) => {
+			git(source, "checkout", "-q", "-b", name, world.base);
+			edit();
+			git(source, "add", "-A");
+			git(source, "commit", "-qm", name);
+			return git(source, "rev-parse", "HEAD");
+		};
+		const base = side("ticket", () => write(source, "src/a.ts", "ours\n"));
+		const change = (more: () => void) =>
+			side("later", () => {
+				write(source, "theirs.md", "theirs\n");
+				write(source, ".github/workflows/ci.yml", "on: [push]\n");
+				more();
+			});
+		/** Runs an agent that makes this of what it finds. */
+		const resolve = async (
+			merge: string,
+			edit: (root: string) => void,
+			start = base,
+		) => {
+			const request: ExecutionRequest = {
+				...world.request,
+				task: "rework",
+				base: start,
+				against: merge,
+				merge,
+			};
+			const output = temporary();
+			const { hasChange } = await execute({
+				provider: {
+					id: "fake",
+					run: async (_, { directory }) => {
+						edit(directory);
+						return {
+							status: "completed",
+							output: { ...answer, disputes: [] },
+							usage,
+						};
+					},
+				},
+				request,
+				source,
+				output,
+				environment: { PATH: process.env.PATH },
+				forbiddenSecrets: [],
+			});
+			expect(hasChange).toBe(true);
+			const config = projectConfigSchema.parse({});
+			return validateRun({ output, source, request, config });
+		};
+		return { ...world, base, change, resolve, side };
+	}
+
+	it("starts from the conflicts and publishes only what differs from there", async () => {
+		const { source, base, change, resolve } = diverged();
+		const merge = change(() => write(source, "src/a.ts", "theirs\n"));
+		const verdict = await resolve(merge, (root) => {
+			const found = readFileSync(join(root, "src/a.ts"), "utf8");
+			expect(found).toBe(
+				`<<<<<<< ${base}\nours\n=======\ntheirs\n>>>>>>> ${merge}\n`,
+			);
+			expect(readFileSync(join(root, "theirs.md"), "utf8")).toBe("theirs\n");
+			expect(git(root, "log", "-1", "--format=%B")).toContain(
+				"Merge conflict in src/a.ts",
+			);
+			write(root, "src/a.ts", "both\n");
+		});
+		expect(verdict).toMatchObject({
+			status: "accepted",
+			// What the default branch brought along is not the agent's work.
+			size: { files: 1, lines: 6 },
+			change: {
+				base,
+				merge,
+				files: [
+					{
+						path: "src/a.ts",
+						mode: "100644",
+						content: Buffer.from("both\n"),
+					},
+				],
+			},
+		});
+	});
+
+	it("refuses a conflict that is still there", async () => {
+		const { source, base, change, resolve } = diverged();
+		const merge = change(() => write(source, "src/a.ts", "theirs\n"));
+		for (const left of [
+			undefined,
+			`both\n>>>>>>> ${merge}\n`,
+			`<<<<<<< ${base}\nboth\n`,
+		])
+			expect(
+				await resolve(merge, (root) => {
+					if (left !== undefined) write(root, "src/a.ts", left);
+				}),
+			).toMatchObject({
+				status: "rejected",
+				reason: "It left a conflict in src/a.ts",
+			});
+	});
+
+	it("accepts files that are right as Git left them", async () => {
+		const { source, change, resolve } = diverged();
+		const merge = change(() => rmSync(join(source, "src/a.ts")));
+		expect(await resolve(merge, () => {})).toMatchObject({
+			status: "accepted",
+			size: { files: 0, lines: 0 },
+			change: { merge, files: [{ path: "src/a.ts" }] },
+		});
+	});
+
+	it("takes no other change for the merge", async () => {
+		const { source, change, propose, validate } = diverged();
+		const merge = change(() => write(source, "src/a.ts", "theirs\n"));
+		propose((root) => write(root, "src/a.ts", "both\n"));
+		expect(
+			await validate({ request: { task: "implement", merge } }),
+		).toMatchObject({
+			status: "rejected",
+			reason: "The change cannot be read",
+		});
+	});
+
+	it("leaves workflow files to a person, whoever changed them", async () => {
+		const { source, change, resolve, side } = diverged();
+		const merge = change(() => write(source, "src/a.ts", "theirs\n"));
+		const own = side("person", () => {
+			write(source, "src/a.ts", "ours\n");
+			write(source, ".github/workflows/other.yml", "on: push\n");
+		});
+		expect(
+			await resolve(merge, (root) => write(root, "src/a.ts", "both\n"), own),
+		).toMatchObject({
+			status: "rejected",
+			reason: expect.stringContaining("which only a person can change"),
+		});
+	});
+});

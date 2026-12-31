@@ -694,6 +694,22 @@ it("reviews a commit again when its author stands by it", () => {
 	});
 });
 
+it("returns a finished change that conflicts with the default branch", () => {
+	const conflict = { type: "conflicted", head: A } as const;
+	const open = after(ready, claimed, published(), reviewed("approved"));
+	expect(apply(open, conflict)).toMatchObject({
+		record: { state: "needs-rework", head: A },
+		plan: expect.arrayContaining([
+			{ type: "schedule", task: "rework", head: A },
+		]),
+	});
+	expect(apply(open, { ...conflict, head: B })).toMatchObject({
+		kind: "stale",
+	});
+	const early = after(ready, claimed, published());
+	expect(apply(early, conflict)).toMatchObject({ kind: "rejected" });
+});
+
 it("says on a commit whether it can be merged, and takes it back", () => {
 	const gate = (state: string) => ({ type: "set-gate", head: A, state });
 	const review = after(ready, claimed, published());

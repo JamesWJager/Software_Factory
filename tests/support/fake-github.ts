@@ -639,12 +639,43 @@ export class FakeGitHub {
 			]);
 			return { body: review };
 		});
+		const ancestors = (sha: string): string[] => [
+			sha,
+			...(this.commits.get(sha)?.parents ?? []).flatMap(ancestors),
+		];
+		/** Merges file by file. Two changes of one file are a conflict here. */
+		this.route("POST", "/merges", (_, { body }) => {
+			const input = body as Record<string, string>;
+			const [ours, theirs] = [this.branch(input.base ?? ""), input.head ?? ""];
+			if (!ours || !this.commits.has(theirs)) return notFound;
+			const mine = ancestors(ours);
+			if (mine.includes(theirs)) return { status: 204 };
+			const common = ancestors(theirs).find((sha) => mine.includes(sha));
+			const files = (sha = "") =>
+				this.trees.get(this.commits.get(sha)?.tree ?? "") ?? new Map();
+			const [old, our, their] = [files(common), files(ours), files(theirs)];
+			const merged = new Map(our);
+			for (const path of new Set([...old.keys(), ...their.keys()])) {
+				const [before, here, there] = [old, our, their].map(
+					(tree) => tree.get(path)?.sha,
+				);
+				if (there === before || there === here) continue;
+				if (here !== before)
+					return { status: 409, body: { message: "Merge conflict" } };
+				const file = their.get(path);
+				if (file) merged.set(path, file);
+				else merged.delete(path);
+			}
+			const made = this.addCommit(
+				this.addTree(merged),
+				[ours, theirs],
+				input.commit_message ?? "Merge",
+			);
+			this.refs.set(`refs/heads/${input.base}`, made.sha);
+			return { status: 201, body: made };
+		});
 		this.route("GET", "/compare/:range", ([range = ""]) => {
 			const [base = "", head = ""] = range.split("...");
-			const ancestors = (sha: string): string[] => [
-				sha,
-				...(this.commits.get(sha)?.parents ?? []).flatMap(ancestors),
-			];
 			const mine = ancestors(head);
 			const from = ancestors(this.branch(base) ?? base).find((sha) =>
 				mine.includes(sha),
