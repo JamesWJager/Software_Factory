@@ -161,7 +161,12 @@ export async function execute(options: {
 	}
 }
 
-const limitNames = { tokens: "tokens", requests: "requests", aiCost: "money" };
+/** How to name a limit to a person. */
+export const limitNames = {
+	tokens: "tokens",
+	requests: "requests",
+	aiCost: "money",
+};
 type Failure = Extract<ProviderResult, { status: "failed" }>;
 type Reported = ExecutionReport["usage"];
 

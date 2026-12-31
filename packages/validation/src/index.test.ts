@@ -1,0 +1,523 @@
+import { execFileSync } from "node:child_process";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createClient } from "../../../adapters/github/src/client.js";
+import { pullRequests } from "../../../adapters/github/src/pulls.js";
+import { app, FakeGitHub } from "../../../tests/support/fake-github.js";
+import { projectConfigSchema } from "../../config/src/index.js";
+import {
+	type ExecutionRequest,
+	execute,
+	fakeProvider,
+} from "../../execution/src/index.js";
+import { validateRun } from "./index.js";
+
+// Each test starts many Git processes, which take longer on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
+
+const roots: string[] = [];
+afterAll(() => {
+	for (const root of roots.splice(0))
+		rmSync(root, { recursive: true, force: true });
+});
+function temporary() {
+	const root = mkdtempSync(join(tmpdir(), "factory-validation-test-"));
+	roots.push(root);
+	return root;
+}
+const git = (cwd: string, ...args: string[]) =>
+	execFileSync(
+		"git",
+		["-c", "user.name=x", "-c", "user.email=x@localhost", ...args],
+		{ cwd, encoding: "utf8" },
+	).trim();
+function write(root: string, path: string, content: string | Buffer) {
+	mkdirSync(dirname(join(root, path)), { recursive: true });
+	writeFileSync(join(root, path), content);
+}
+
+const usage = {
+	tokens: 10,
+	requests: 1,
+	aiCost: 0.1,
+	infrastructureCost: 0,
+	generatedTickets: 0,
+};
+const answer = {
+	status: "completed",
+	title: "Fix rounding",
+	description: "Rounds once.",
+} as const;
+const report = {
+	version: 1,
+	runId: "run-1",
+	outcome: "succeeded",
+	usage,
+	answer,
+	hasChange: true,
+};
+
+/** A project, and a place where a job that nobody trusts left its results. */
+function setup() {
+	const source = temporary();
+	git(source, "init", "-q", "-b", "main");
+	write(source, "src/a.ts", "a\n");
+	write(source, "src/old.ts", "old\n");
+	write(source, "run.sh", "true\n");
+	symlinkSync("src/a.ts", join(source, "link"));
+	git(source, "add", "-A");
+	git(source, "commit", "-qm", "Start");
+	const base = git(source, "rev-parse", "HEAD");
+	const output = temporary();
+	const agent = temporary();
+	git(agent, "clone", "-q", source, ".");
+	const request: ExecutionRequest = {
+		version: 1,
+		runId: "run-1",
+		ticket: 7,
+		task: "implement",
+		agent: "typescript",
+		base,
+		canEdit: true,
+		instructions: "Be careful.",
+		prompt: "Fix it.",
+		limits: { runtimeSeconds: 60, tokens: 100 },
+	};
+	const leave = (value: unknown = report) =>
+		write(
+			output,
+			"report.json",
+			typeof value === "string" ? value : JSON.stringify(value),
+		);
+	const bundle = (...args: string[]) =>
+		git(
+			agent,
+			"bundle",
+			"create",
+			"-q",
+			join(output, "change.bundle"),
+			...args,
+		);
+	/** Commits what the agent's folder holds and hands it over. */
+	const propose = (edit: (root: string) => void) => {
+		edit(agent);
+		git(agent, "add", "-A");
+		git(agent, "commit", "-qm", "Work");
+		bundle("HEAD", `^${base}`);
+		leave();
+	};
+	const validate = (
+		over: { request?: Partial<ExecutionRequest>; config?: object } = {},
+	) =>
+		validateRun({
+			output,
+			source,
+			request: { ...request, ...over.request },
+			config: projectConfigSchema.parse(over.config ?? {}),
+		});
+	return {
+		source,
+		base,
+		output,
+		agent,
+		request,
+		leave,
+		bundle,
+		propose,
+		validate,
+	};
+}
+
+it("accepts a change and says exactly what it contains", async () => {
+	const { base, agent, propose, validate } = setup();
+	const picture = Buffer.from([0, 255, 1, 254]);
+	propose((root) => {
+		write(root, "src/a.ts", "a\nb\n");
+		write(root, "new/b.png", picture);
+		rmSync(join(root, "src/old.ts"));
+		rmSync(join(root, "link"));
+		chmodSync(join(root, "run.sh"), 0o755);
+	});
+	const verdict = await validate();
+	expect(verdict).toEqual({
+		status: "accepted",
+		settlement: { runId: "run-1", outcome: "succeeded", usage },
+		title: "Fix rounding",
+		description: "Rounds once.",
+		size: { files: 5, lines: 3 },
+		approval: { approvalRequired: false, reasons: [] },
+		change: {
+			base,
+			tree: git(agent, "rev-parse", "HEAD^{tree}"),
+			files: [
+				{ path: "link", mode: "100644", content: null },
+				{ path: "new/b.png", mode: "100644", content: picture },
+				{ path: "run.sh", mode: "100755", content: Buffer.from("true\n") },
+				{ path: "src/a.ts", mode: "100644", content: Buffer.from("a\nb\n") },
+				{ path: "src/old.ts", mode: "100644", content: null },
+			],
+		},
+	});
+});
+
+it("publishes what a run made, and nothing it refused", async () => {
+	const { source, base, request, validate, output } = setup();
+	const github = new FakeGitHub();
+	const files = new Map(
+		git(source, "ls-tree", "-r", "HEAD")
+			.split("\n")
+			.map((line) => {
+				const [mode = "", , sha = "", path = ""] = line.split(/\s/);
+				const content = execFileSync("git", ["cat-file", "blob", sha], {
+					cwd: source,
+				});
+				github.addBlob(content.toString());
+				return [path, { mode, sha }] as const;
+			}),
+	);
+	const start = github.addCommit(github.addTree(files), [], "Start").sha;
+	github.refs.set("refs/heads/main", start);
+	const pulls = pullRequests(
+		createClient({ transport: github.transport, repository: "acme/shop" }),
+		{ self: app.login, baseBranch: "main" },
+	);
+	await execute({
+		provider: fakeProvider([
+			{
+				edit: { "src/a.ts": "b\n" },
+				output: answer,
+				usage,
+			},
+		]),
+		request,
+		source,
+		output,
+		environment: { PATH: process.env.PATH },
+		forbiddenSecrets: [],
+	});
+	const verdict = await validate();
+	if (verdict.status !== "accepted") throw Error(JSON.stringify(verdict));
+	expect(verdict.change.base).toBe(base);
+	const { head } = await pulls.publish({
+		record: { ticket: 7 },
+		runId: "run-1",
+		title: verdict.title,
+		description: verdict.description,
+		// The stand-in for GitHub names its commits in its own way.
+		change: { ...verdict.change, base: start },
+	});
+	expect(github.commits.get(head)?.tree).toBe(verdict.change.tree);
+});
+
+describe("refuses", () => {
+	const refused = async (
+		validate: ReturnType<typeof setup>["validate"],
+		reason: string | RegExp,
+		over = {},
+	) =>
+		expect(await validate(over)).toEqual({
+			status: "rejected",
+			settlement: expect.objectContaining({
+				runId: "run-1",
+				outcome: "rejected",
+			}),
+			reason: expect.stringMatching(reason),
+		});
+
+	it.each<[string, unknown, string]>([
+		["no JSON", "{", "form"],
+		["other fields", { ...report, approved: true }, "form"],
+		["another run", { ...report, runId: "run-2" }, "another run"],
+		["no answer", { ...report, answer: undefined }, "without an answer"],
+		[
+			"a change that is not there",
+			{ ...report, hasChange: false },
+			"without a change",
+		],
+		[
+			"more use than was allowed",
+			{ ...report, usage: { ...usage, tokens: 101 } },
+			"used up the tokens",
+		],
+		["a huge report", `"${"x".repeat(1_100_000)}"`, "form"],
+		[
+			"a ticket that waits for itself",
+			{
+				...report,
+				hasChange: false,
+				answer: { status: "blocked", by: [7], reason: "x" },
+			},
+			"itself",
+		],
+	])("a report with %s", async (_case, value, reason) => {
+		const { propose, leave, validate } = setup();
+		propose((root) => write(root, "src/a.ts", "b\n"));
+		leave(value);
+		await refused(validate, reason);
+	});
+
+	it("files nobody asked for", async () => {
+		const { propose, output, validate } = setup();
+		propose((root) => write(root, "src/a.ts", "b\n"));
+		write(output, "extra.sh", "true");
+		await refused(validate, "extra.sh");
+	});
+
+	it("links in place of its files", async () => {
+		const { propose, output, validate } = setup();
+		propose((root) => write(root, "src/a.ts", "b\n"));
+		const elsewhere = temporary();
+		for (const name of ["report.json", "change.bundle"]) {
+			renameSync(join(output, name), join(elsewhere, name));
+			symlinkSync(join(elsewhere, name), join(output, name));
+			await refused(validate, name);
+			rmSync(join(output, name));
+			renameSync(join(elsewhere, name), join(output, name));
+		}
+	});
+
+	it.each<[string, (project: ReturnType<typeof setup>) => void, string]>([
+		[
+			"another base",
+			({ agent, base, bundle }) => {
+				git(agent, "commit", "--allow-empty", "-qm", "Mine");
+				write(agent, "src/a.ts", "b\n");
+				git(agent, "commit", "-qam", "Work");
+				bundle("HEAD", `^${base}`);
+			},
+			"directly on",
+		],
+		[
+			"no base at all",
+			({ agent, bundle }) => {
+				git(agent, "checkout", "-q", "--orphan", "other");
+				git(agent, "commit", "-qm", "Mine");
+				bundle("HEAD");
+			},
+			"directly on",
+		],
+		[
+			"several heads",
+			({ agent, base, bundle }) => {
+				git(agent, "commit", "--allow-empty", "-qm", "Mine");
+				bundle("HEAD", "refs/heads/main", `^${base}`);
+			},
+			"one commit",
+		],
+		[
+			"nothing in it",
+			({ agent, base, bundle }) => {
+				git(agent, "commit", "--allow-empty", "-qm", "Mine");
+				bundle("HEAD", `^${base}`);
+			},
+			"changes nothing",
+		],
+		[
+			"a history nobody has",
+			({ agent, bundle }) => {
+				git(agent, "commit", "--allow-empty", "-qm", "Hidden");
+				write(agent, "src/a.ts", "b\n");
+				git(agent, "commit", "-qam", "Work");
+				bundle("HEAD", "^HEAD~1");
+			},
+			"cannot be read",
+		],
+		[
+			"a pointer to another repository",
+			({ output, source }) =>
+				write(output, "change.bundle", `gitdir: ${source}/.git\n`),
+			"cannot be read",
+		],
+		[
+			"damage",
+			({ output }) => {
+				const path = join(output, "change.bundle");
+				writeFileSync(path, readFileSync(path).subarray(0, -30));
+			},
+			"cannot be read",
+		],
+		[
+			"no file",
+			({ output }) => rmSync(join(output, "change.bundle")),
+			"change.bundle",
+		],
+	])("a change with %s", async (_case, spoil, reason) => {
+		const project = setup();
+		const { agent, base, bundle, leave } = project;
+		// Something valid, for the cases that spoil it.
+		git(agent, "checkout", "-q", "-b", "valid");
+		write(agent, "src/a.ts", "b\n");
+		git(agent, "commit", "-qam", "Work");
+		bundle("HEAD", `^${base}`);
+		leave();
+		git(agent, "checkout", "-q", "main");
+		spoil(project);
+		await refused(project.validate, reason);
+	});
+
+	it.each<[string, (root: string) => void, string]>([
+		[
+			"a link",
+			(root) => symlinkSync("/etc/passwd", join(root, "src/b.ts")),
+			"src/b.ts is a link",
+		],
+		[
+			"another repository",
+			(root) => {
+				const other = join(root, "vendor");
+				mkdirSync(other);
+				git(other, "init", "-q");
+				git(other, "commit", "--allow-empty", "-qm", "x");
+			},
+			"vendor is another repository",
+		],
+		[
+			"a workflow",
+			(root) => write(root, ".github/workflows/x.yml", "on: push"),
+			"only a person can change",
+		],
+		[
+			"a removed workflow",
+			(root) => write(root, ".GitHub/Workflows/x.yml", "on: push"),
+			"only a person can change",
+		],
+		[
+			"a name that hides something",
+			(root) => write(root, "src/a\u202e.ts", ""),
+			"cannot be shown",
+		],
+		[
+			"a line break in a name",
+			(root) => write(root, "src/a\nb.ts", ""),
+			"cannot be shown",
+		],
+		[
+			"a name that differs only in case",
+			(root) => write(root, "SRC/A.ts", ""),
+			"SRC/A.ts and src/a.ts",
+		],
+	])("a change that contains %s", async (_case, edit, reason) => {
+		const { propose, validate } = setup();
+		propose(edit);
+		await refused(validate, reason);
+	});
+
+	it("a change that is larger than the project allows", async () => {
+		const { propose, validate } = setup();
+		propose((root) => {
+			write(root, "src/a.ts", "1\n2\n3\n");
+			write(root, "src/b.ts", "1\n");
+		});
+		// One line goes and four come.
+		const medium = (files: number, lines: number) => ({
+			config: {
+				complexity: {
+					trivial: { files: 1, lines: 1 },
+					small: { files: 1, lines: 1 },
+					medium: { files, lines },
+				},
+			},
+		});
+		expect((await validate(medium(2, 5))).status).toBe("accepted");
+		await refused(validate, "2 files", medium(1, 5));
+		await refused(validate, "5 lines", medium(2, 4));
+	});
+
+	it("a change from a run that had no right to make one", async () => {
+		const { propose, validate } = setup();
+		propose((root) => write(root, "src/a.ts", "b\n"));
+		await refused(validate, "not allowed to change", {
+			request: { canEdit: false },
+		});
+	});
+});
+
+it("says what a person has to approve", async () => {
+	const { propose, validate } = setup();
+	propose((root) => write(root, "package.json", "{}\n"));
+	expect(await validate()).toMatchObject({
+		status: "accepted",
+		approval: {
+			approvalRequired: true,
+			reasons: [{ path: "package.json", category: "dependency" }],
+		},
+	});
+});
+
+it("passes on that the work has to wait or did not succeed", async () => {
+	const { leave, validate, output } = setup();
+	const settlement = { runId: "run-1", outcome: "succeeded", usage };
+	leave({
+		...report,
+		hasChange: false,
+		answer: { status: "blocked", by: [3], reason: "Needs the schema" },
+	});
+	expect(await validate()).toEqual({
+		status: "blocked",
+		settlement,
+		by: [3],
+		reason: "Needs the schema",
+	});
+	leave({
+		...report,
+		outcome: "rejected",
+		reason: "It ran out of time",
+		usage: "unknown",
+		answer: undefined,
+		hasChange: false,
+	});
+	expect(await validate()).toEqual({
+		status: "rejected",
+		settlement: { ...settlement, outcome: "rejected", usage: "unknown" },
+		reason: "It ran out of time",
+	});
+	leave({
+		...report,
+		outcome: "infrastructure-failure",
+		reason: "An outage",
+		answer: undefined,
+		hasChange: false,
+	});
+	expect(await validate()).toMatchObject({
+		status: "infrastructure-failure",
+		reason: "An outage",
+	});
+	// The job ended before it could write anything.
+	rmSync(join(output, "report.json"));
+	expect(await validate()).toEqual({
+		status: "infrastructure-failure",
+		settlement: {
+			runId: "run-1",
+			outcome: "infrastructure-failure",
+			usage: "unknown",
+		},
+		reason: "The run left no report",
+	});
+});
+
+it("runs nothing that a change brings along", async () => {
+	const { source, propose, validate } = setup();
+	const proof = join(temporary(), "ran");
+	propose((root) => {
+		write(root, ".gitattributes", "* diff=x filter=x\n");
+		write(root, "src/a.ts", "b\n");
+	});
+	// Even settings of the trusted checkout cannot start a program.
+	git(source, "config", "diff.x.textconv", `touch ${proof};`);
+	git(source, "config", "diff.external", `touch ${proof};`);
+	git(source, "config", "filter.x.smudge", `touch ${proof};`);
+	expect((await validate()).status).toBe("accepted");
+	expect(existsSync(proof)).toBe(false);
+});

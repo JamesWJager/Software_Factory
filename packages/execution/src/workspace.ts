@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-	chmodSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -11,9 +9,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
-
-const run = promisify(execFile);
+import {
+	git,
+	gitSettings,
+	megabyte,
+	openRepository,
+	remove,
+} from "../../git/src/index.js";
+import { largestChange } from "./contract.js";
 
 /** Credentials of a workflow job that could reach GitHub or act as the job. */
 const jobCredentials = [
@@ -29,73 +32,20 @@ const jobCredentials = [
 const credentialSettings =
 	/^(http\..*extraheader|credential\.|url\.|include(if\..*)?\.path=)|:\/\/[^/\s]*@/im;
 
-/** Keeps the settings of the machine out of Git. */
-const gitSettings = {
-	GIT_CONFIG_GLOBAL: "/dev/null",
-	GIT_CONFIG_NOSYSTEM: "1",
-	GIT_TERMINAL_PROMPT: "0",
-};
 const author = [
 	"-c",
 	"user.name=Software Factory",
 	"-c",
 	"user.email=factory@localhost",
 ];
-const megabyte = 1024 * 1024;
-const largestChange = 50 * megabyte;
 
 /** Work that cannot be handed over. The message is for a person. */
 export class UnusableChange extends Error {}
-
-async function git(cwd: string, args: string[]) {
-	const { stdout } = await run("git", args, {
-		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: cwd, ...gitSettings },
-		maxBuffer: 64 * megabyte,
-		timeout: 120_000,
-	});
-	return stdout;
-}
-
-/** A copy of the project's history up to one commit, with a work tree elsewhere. */
-async function openRecord(source: string, base: string, directory: string) {
-	const root = mkdtempSync(join(tmpdir(), "factory-record-"));
-	const inRecord = (...args: string[]) =>
-		git(root, [`--git-dir=${root}`, `--work-tree=${directory}`, ...args]);
-	try {
-		await git(root, ["init", "-q", "--bare", root]);
-		await inRecord("fetch", "-q", "--no-tags", "--depth=1", source, base);
-	} catch (error) {
-		remove(root);
-		throw error;
-	}
-	return { root, inRecord };
-}
 
 function contentOf(directory: string, path: string) {
 	const place = join(directory, path);
 	if (!lstatSync(place, { throwIfNoEntry: false })?.isFile()) return undefined;
 	return createHash("sha256").update(readFileSync(place)).digest("hex");
-}
-
-/** Deletes a folder whatever permissions an agent left behind. */
-function remove(root: string) {
-	const options = { recursive: true, force: true, maxRetries: 5 } as const;
-	try {
-		rmSync(root, options);
-	} catch {
-		const unlock = (path: string) => {
-			chmodSync(path, 0o700);
-			for (const entry of readdirSync(path, { withFileTypes: true }))
-				if (entry.isDirectory()) unlock(join(path, entry.name));
-		};
-		try {
-			unlock(root);
-			rmSync(root, options);
-		} catch {
-			// The machine is thrown away too. The report matters more.
-		}
-	}
 }
 
 /**
@@ -139,12 +89,12 @@ export async function prepareWorkspace(options: {
 		const settings = await git(source, ["config", "--includes", "--list"]);
 		if (credentialSettings.test(settings))
 			throw Error("The checkout holds credentials for GitHub");
-		const record = await openRecord(source, base, directory);
+		const record = await openRepository(source, base, directory);
 		try {
-			await record.inRecord("checkout", "-q", "--detach", base);
-			await record.inRecord("read-tree", base);
-			await record.inRecord("add", "--all");
-			const changed = await record.inRecord(
+			await record.inRepository("checkout", "-q", "--detach", base);
+			await record.inRepository("read-tree", base);
+			await record.inRepository("add", "--all");
+			const changed = await record.inRepository(
 				"diff",
 				"--cached",
 				"--name-only",
@@ -177,8 +127,8 @@ export async function prepareWorkspace(options: {
 		 * ignores are left out, as in any commit.
 		 */
 		async collect(bundle: string): Promise<boolean> {
-			const record = await openRecord(source, base, directory);
-			const { inRecord } = record;
+			const record = await openRepository(source, base, directory);
+			const { inRepository: inRecord } = record;
 			try {
 				// Without file times, so that Git reads every file. An edit within
 				// the same second would look like none otherwise.
