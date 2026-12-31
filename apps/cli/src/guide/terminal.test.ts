@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
-import { opener } from "./machine.js";
+import { machine, opener } from "./machine.js";
 import { cleanPath } from "./paths.js";
 import { repositoryOf } from "./project.js";
 import { createTerminal, Stopped, secretReader, wrap } from "./terminal.js";
@@ -83,7 +83,20 @@ it.each([
 ] as const)("on %s, reads a dragged file %s", (platform, typed, path) => {
 	const clean = cleanPath(typed, { platform, home: "/home/ada" });
 	// The home folder is joined the way of the computer that runs the test.
-	expect(clean.replace(/^\\home\\ada\\/, "/home/ada/")).toBe(path);
+	expect(clean.startsWith("\\home") ? clean.replaceAll("\\", "/") : clean).toBe(
+		path,
+	);
+});
+
+it("runs a program and hands it a secret outside of its arguments", async () => {
+	const hash = await machine.run("git", ["hash-object", "--stdin"], {
+		input: "a secret\n",
+	});
+	expect(hash).toMatchObject({ code: 0, stderr: "" });
+	expect(hash.stdout.trim()).toMatch(/^[a-f0-9]{40}$/);
+	const failed = await machine.run("git", ["no-such-command"]);
+	expect(failed.code).toBe(1);
+	expect(failed.stderr).toContain("no-such-command");
 });
 
 it("opens a page without a shell on every system", () => {
