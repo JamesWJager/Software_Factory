@@ -547,3 +547,43 @@ it.concurrent("deletes the copy even when an agent made it hard to delete", asyn
 	);
 	expect(existsSync(copy)).toBe(false);
 });
+
+it.concurrent("does not count time spent waiting for an outage as an attempt", async () => {
+	const { run } = setup();
+	const waiting: ExecutionProvider = {
+		id: "waiting",
+		run: (_request, { signal }) =>
+			new Promise((resolve) =>
+				signal.addEventListener("abort", () =>
+					resolve({ status: "failed", kind: "outage", usage: "unknown" }),
+				),
+			),
+	};
+	expect(
+		await run(waiting, { request: { limits: { runtimeSeconds: 1 } } }),
+	).toMatchObject({ outcome: "infrastructure-failure" });
+});
+
+it.concurrent("takes credentials out of an answer and passes on a known problem", async () => {
+	const { run } = setup();
+	const environment = {
+		PATH: process.env.PATH ?? "",
+		CLAUDE_KEY: "swordfish-1234",
+	};
+	const secrets = ["CLAUDE_KEY"];
+	const leaky = acting((directory) => write(directory, "b.ts", "b"), {
+		output: { ...done, description: "Uses swordfish-1234" },
+	});
+	const report = await run({ ...leaky, secrets }, { environment });
+	expect(report.outcome).toBe("succeeded");
+	expect(JSON.stringify(report)).not.toContain("swordfish");
+	expect(
+		await run(
+			acting(() => {}, {
+				output: undefined,
+				problem: "The answer was cut off",
+			}),
+			{ output: temporary() },
+		),
+	).toMatchObject({ outcome: "rejected", reason: "The answer was cut off" });
+});

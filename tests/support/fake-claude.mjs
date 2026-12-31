@@ -31,7 +31,8 @@ for (const step of scenario) {
 	if (step.child) {
 		// A server the agent started and forgot.
 		const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
-			stdio: "ignore",
+			stdio: ["ignore", step.holdsOutput ? "inherit" : "ignore", "ignore"],
+			detached: step.detached === true,
 		});
 		writeFileSync(step.child, String(child.pid));
 	}

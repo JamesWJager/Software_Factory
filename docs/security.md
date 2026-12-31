@@ -51,16 +51,17 @@ A run gets one request that holds everything it may know: the task, the commit, 
 - It ends when its time is up, whether or not the provider stops by itself.
 - It leaves a report and at most one commit on top of the base. The factory reads the changes with Git data that it makes after the agent has stopped, so nothing the agent does to its own copy of that data counts. Files the project ignores are left out, as in any commit. Work that a commit would lose, such as another repository inside the project, is refused with a reason.
 - The provider has to stop every process it started.
-- An answer of another form, more use than it was given, or completed work without a change is a rejected attempt. An outage, a rate limit or a crash is not an attempt.
+- An answer of another form, more use than it was given, or completed work without a change is a rejected attempt. An outage, a rate limit, a refused credential or a crash is not an attempt.
 
 #### Claude Code
 
 [The Claude Code provider](../adapters/claude-code/src/index.ts) runs the `claude` command without a terminal. It loads nothing from the project: no settings, hooks, skills, MCP servers or `CLAUDE.md`, because the change under work could have added them. The factory passes trusted guidance itself.
 
 - The credential is an API key or a subscription token. It reaches Claude Code only, not the commands an agent runs.
-- Claude Code runs those commands in its own sandbox, which needs `bubblewrap` and `socat` on Linux. They cannot write to package manifests and lockfiles, `.npmrc`, `.env` or `.gitmodules`. A ticket that needs a new dependency is work for a human for now.
-- The factory counts tokens and requests as they are reported and ends the run at its limit. Claude Code itself enforces the cost limit, with its own estimate.
-- A refused credential, account or model ends the run at once.
+- Claude Code runs those commands in its own sandbox, which needs `bubblewrap` and `socat` on Linux. They cannot write to lockfiles, package manifests, `.npmrc`, `.env` or `.gitmodules`, so a command cannot install a new dependency. A ticket that needs one is work for a human for now.
+- The agent's editing tools can change any file in its own copy of the project, manifests included, and none outside it. What may be published is checked later, from the change itself.
+- The factory counts tokens and requests while the model works and ends the run once it goes over a limit. Claude Code itself enforces the cost limit, with its own estimate. A run that is stopped counts as having spent all the money it was given.
+- Claude Code repeats a failed request by itself. The factory ends the run when a second try also finds the credential, account or model refused.
 
 The process around an agent is not a sandbox. It relies on the disposable machine of the job around it, and it can reach the network. Nothing it leaves is trusted until another job has checked it.
 

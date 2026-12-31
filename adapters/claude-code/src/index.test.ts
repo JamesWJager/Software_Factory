@@ -36,6 +36,26 @@ const assistant = (id: string, tokens: number, error?: string) => ({
 		...(error && { error }),
 	},
 });
+/** What Claude Code prints while a request to the model runs. */
+const streaming = (id: string, input: number, output: number) => [
+	{
+		print: {
+			type: "stream_event",
+			parent_tool_use_id: null,
+			event: {
+				type: "message_start",
+				message: { id, usage: { input_tokens: input, output_tokens: 1 } },
+			},
+		},
+	},
+	{
+		print: {
+			type: "stream_event",
+			parent_tool_use_id: null,
+			event: { type: "message_delta", usage: { output_tokens: output } },
+		},
+	},
+];
 const result = (over: object = {}) => ({
 	print: {
 		type: "result",
@@ -134,7 +154,7 @@ it("loads nothing the project brings along and asks nobody", async () => {
 	expect(after("--setting-sources")).toBe("user");
 	expect(after("--permission-prompts")).toBe("none");
 	expect(after("--tools")).toBe("Read,Glob,Grep,Bash,Edit,Write");
-	expect(after("--allowedTools")).toBe("Read,Glob,Grep,Bash,Edit,Write");
+	expect(after("--allowedTools")).toBe("Read,Glob,Grep,Bash,Edit(./**)");
 	// The API accepts only an object at the top.
 	const schema = JSON.parse(after("--json-schema"));
 	// Claude Code refuses a schema that names its own version.
@@ -155,6 +175,7 @@ it("passes the credential to Claude Code only, by the name it expects", async ()
 	expect(environment).toMatchObject({
 		ANTHROPIC_API_KEY: "sk-ant-api03-key",
 		CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+		CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
 	});
 	expect(environment).not.toHaveProperty("CLAUDE_KEY");
 	expect(JSON.stringify(called().args)).not.toContain("sk-ant");
@@ -195,7 +216,7 @@ it("stops a run at its token or request limit", async () => {
 				assistant("m3", 5),
 				{ hang: true },
 			],
-			{ limits: { runtimeSeconds: 60, ...limits } },
+			{ limits: { runtimeSeconds: 60, aiCost: 2, ...limits } },
 		);
 		expect(await run()).toMatchObject({
 			status: "completed",
@@ -204,6 +225,31 @@ it("stops a run at its token or request limit", async () => {
 			usage: { tokens: 15, requests: 3 },
 		});
 	}
+});
+
+it("counts what the model writes while it writes it", async () => {
+	const { run } = setup(
+		[
+			...streaming("m1", 10, 500),
+			// The finished message repeats only a first guess at its length.
+			assistant("m1", 12),
+			...streaming("m2", 10, 600),
+			{ hang: true },
+		],
+		{ limits: { runtimeSeconds: 60, tokens: 1_000, aiCost: 2 } },
+	);
+	expect(await run()).toMatchObject({
+		stoppedAt: "tokens",
+		// Nobody has said what it cost, so it may have cost everything.
+		usage: { tokens: 1_120, requests: 2, aiCost: 2 },
+	});
+	const uncapped = setup([...streaming("m1", 10, 500), { hang: true }], {
+		limits: { runtimeSeconds: 60, tokens: 100 },
+	});
+	expect(await uncapped.run()).toMatchObject({
+		stoppedAt: "tokens",
+		usage: "unknown",
+	});
 });
 
 it("reports the cost limit Claude Code stopped at", async () => {
@@ -237,13 +283,67 @@ it.each([
 		result({ is_error: true, structured_output: undefined }),
 		{ exit: 1 },
 	]);
-	expect(await run()).toMatchObject({ status: "failed", kind });
+	expect(await run()).toMatchObject({
+		status: "failed",
+		kind,
+		estimated: true,
+	});
 	const direct = setup([
 		assistant("m1", 5, error),
 		result({ is_error: true, structured_output: undefined }),
 		{ exit: 1 },
 	]);
 	expect(await direct.run()).toMatchObject({ status: "failed", kind });
+});
+
+it("tells a model's own failures from those of the service", async () => {
+	const failed = (error: string) => [
+		assistant("m1", 5, error),
+		result({ is_error: true, structured_output: undefined }),
+		{ exit: 1 },
+	];
+	expect(await setup(failed("max_output_tokens")).run()).toMatchObject({
+		status: "completed",
+		output: undefined,
+		problem: expect.stringContaining("longer"),
+	});
+	expect(await setup(failed("invalid_request")).run()).toMatchObject({
+		status: "completed",
+		output: undefined,
+		problem: expect.stringContaining("refused the request"),
+	});
+	expect(
+		await setup([
+			result({ subtype: "error_during_execution", is_error: true }),
+		]).run(),
+	).toMatchObject({ status: "failed", kind: "crashed", estimated: true });
+});
+
+it("says that it was waiting for the service when time is up", async () => {
+	const { run, controller, called } = setup([
+		{
+			print: {
+				type: "system",
+				subtype: "api_retry",
+				error: "overloaded",
+				attempt: 5,
+			},
+		},
+		{ hang: true },
+	]);
+	const running = run();
+	for (;;) {
+		await wait(100);
+		try {
+			called();
+			break;
+		} catch {
+			// It has not started yet.
+		}
+	}
+	await wait(200);
+	controller.abort();
+	expect(await running).toMatchObject({ status: "failed", kind: "outage" });
 });
 
 it("does not wait for a refused credential to be accepted", async () => {
@@ -342,11 +442,15 @@ const isAlive = (pid: number) => {
 	}
 };
 
-it("leaves no process behind, whether it ends or is stopped", async () => {
+it.each([
+	["a child", {}],
+	["a child in a group of its own", { detached: true }],
+	["a child that holds the output open", { detached: true, holdsOutput: true }],
+])("leaves %s behind neither when it ends nor when it is stopped", async (_case, options) => {
 	const { root } = setup([]);
 	for (const last of [result(), { hang: true }]) {
 		const file = join(root, `child-${roots.length}`);
-		const { run, controller } = setup([{ child: file }, last]);
+		const { run, controller } = setup([{ child: file, ...options }, last]);
 		const running = run().catch(() => "stopped");
 		while (!existsSync(file)) await wait(20);
 		if ("hang" in last) controller.abort(Error("time is up"));

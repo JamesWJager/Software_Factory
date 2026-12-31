@@ -11,6 +11,7 @@ import {
 	type ExecutionRequest,
 	executionReportSchema,
 	executionRequestSchema,
+	type LimitName,
 	type ProviderResult,
 	reportFile,
 } from "./contract.js";
@@ -60,13 +61,24 @@ export async function execute(options: {
 		allowed: provider.secrets ?? [],
 		forbiddenSecrets,
 	});
-	/** What went wrong, without the credentials the run was given. */
-	const explain = ({ kind, detail }: Failure) => {
-		if (!detail) return failures[kind];
-		const secrets = (provider.secrets ?? []).flatMap((name) =>
-			environment[name] ? [new Secret(environment[name])] : [],
+	const secrets = (provider.secrets ?? []).flatMap((name) =>
+		environment[name] ? [new Secret(environment[name])] : [],
+	);
+	const explain = ({ kind, detail }: Failure) =>
+		detail
+			? `${failures[kind]}: ${redact(detail, secrets)}`.slice(0, 500)
+			: failures[kind];
+	/** The same value, with the credentials the run was given taken out. */
+	const withoutCredentials = (value: unknown): unknown => {
+		if (typeof value === "string") return redact(value, secrets);
+		if (Array.isArray(value)) return value.map(withoutCredentials);
+		if (typeof value !== "object" || value === null) return value;
+		return Object.fromEntries(
+			Object.entries(value).map(([key, part]) => [
+				key,
+				withoutCredentials(part),
+			]),
 		);
-		return `${failures[kind]}: ${redact(detail, secrets)}`.slice(0, 500);
 	};
 	const finish = (report: Omit<ExecutionReport, "version" | "runId">) => {
 		const complete = executionReportSchema.parse({
@@ -105,6 +117,7 @@ export async function execute(options: {
 				outcome: "infrastructure-failure",
 				reason: explain(answer),
 				usage: plausible(answer.usage),
+				...(answer.estimated && { estimated: true }),
 				hasChange: false,
 			});
 		const usage = plausible(answer.usage);
@@ -115,9 +128,13 @@ export async function execute(options: {
 		const exceeded = answer.stoppedAt ?? exceededLimit(usage, limits);
 		if (exceeded)
 			return reject(`It used up the ${limitNames[exceeded]} it was given`);
-		const parsed = answerSchemas[request.task].safeParse(answer.output);
+		const parsed = answerSchemas[request.task].safeParse(
+			withoutCredentials(answer.output),
+		);
 		if (!parsed.success)
-			return reject("Its output does not have the agreed form");
+			return reject(
+				answer.problem ?? "Its output does not have the agreed form",
+			);
 		const result = parsed.data;
 		if (!request.canEdit || result.status !== "completed")
 			return finish({
@@ -152,19 +169,23 @@ type Reported = ExecutionReport["usage"];
 const plausible = (usage: Reported): Reported =>
 	settlementSchema.shape.usage.safeParse(usage).data ?? "unknown";
 
-/** Answers nothing when time ran out, whether or not the work stops by itself. */
-async function withinTime<T>(
+/**
+ * Answers nothing when time ran out, whether or not the work stops by itself. A
+ * provider that was only waiting for an outage to end can still say so.
+ */
+async function withinTime(
 	seconds: number,
-	work: (signal: AbortSignal) => Promise<T>,
-): Promise<T | undefined> {
+	work: (signal: AbortSignal) => Promise<ProviderResult>,
+): Promise<ProviderResult | undefined> {
 	const controller = new AbortController();
 	const { signal } = controller;
 	const timer = setTimeout(() => controller.abort(), seconds * 1000);
 	const timeUp = new Promise<undefined>((done) =>
-		signal.addEventListener("abort", () => done(undefined)),
+		signal.addEventListener("abort", () => setTimeout(done, 1_000)),
 	);
 	try {
-		return await Promise.race([work(signal), timeUp]);
+		const answer = await Promise.race([work(signal), timeUp]);
+		return signal.aborted && answer?.status !== "failed" ? undefined : answer;
 	} catch (error) {
 		// Stopping can end the work with an error of its own.
 		if (signal.aborted) return undefined;
@@ -174,7 +195,11 @@ async function withinTime<T>(
 	}
 }
 
-function exceededLimit(usage: Reported, limits: ExecutionRequest["limits"]) {
+/** The first limit that a run went over, if any. */
+export function exceededLimit(
+	usage: Reported,
+	limits: ExecutionRequest["limits"],
+): LimitName | undefined {
 	if (usage === "unknown") return undefined;
 	for (const name of ["tokens", "requests", "aiCost"] as const) {
 		const limit = limits[name];
