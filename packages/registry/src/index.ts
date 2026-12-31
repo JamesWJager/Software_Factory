@@ -11,8 +11,10 @@ const ids = z
 	.min(1)
 	.refine((values) => new Set(values).size === values.length, "Duplicate ID");
 const nonblank = z.string().trim().min(1);
+const taskSchema = z.enum(["plan", "implement", "review", "diagnose"]);
+export type AgentTask = z.infer<typeof taskSchema>;
 const tasks = z
-	.array(z.enum(["plan", "implement", "review", "diagnose"]))
+	.array(taskSchema)
 	.min(1)
 	.refine((values) => new Set(values).size === values.length, "Duplicate ID");
 const agent = z.strictObject({
@@ -291,6 +293,20 @@ function resolveAgents(
 			skills: memberSkills,
 		};
 	});
+}
+
+/** The shipped bundles that help with each task. */
+const taskBundles: Record<AgentTask, string[]> = {
+	plan: ["planning", "tickets"],
+	implement: ["implementation", "review"],
+	review: ["review"],
+	diagnose: ["implementation"],
+};
+
+/** The pinned skills that fit a task, whoever does it. */
+export function skillsForTask(root: string, task: AgentTask) {
+	const { skills, bundleSkills } = loadFactory(root);
+	return new Set(resolve(bundleSkills(taskBundles[task]), skills));
 }
 
 export function registry(root: string) {
