@@ -803,6 +803,7 @@ export class FakeGitHub {
 					? [
 							// An App can add its own long after the push.
 							{ created_at: "2099-01-01T00:00:00Z" },
+							{ created_at: null },
 							{ created_at: pushed },
 						]
 					: [],
