@@ -21,7 +21,7 @@ const pullSchema = z.object({
 	state: z.enum(["open", "closed"]),
 	merged: z.boolean(),
 	merge_commit_sha: sha.nullish(),
-	head: z.object({ sha }),
+	head: z.object({ sha, ref: z.string() }),
 });
 const listedSchema = z.object({
 	number: z.number(),
@@ -255,6 +255,12 @@ export function pullRequests(
 						? pull.merge_commit_sha
 						: undefined,
 			};
+		},
+
+		/** The ticket of a pull request, if the factory opened it. */
+		async ticketOf(pullRequest: number) {
+			const { head } = await client.get(`/pulls/${pullRequest}`, pullSchema);
+			return ticketOfBranch(head.ref);
 		},
 
 		/** What a commit changes, compared with where its branch started. */

@@ -1,0 +1,93 @@
+import { createHash } from "node:crypto";
+import type { MergeGate } from "../../claims/src/index.js";
+import type { ProjectConfig } from "../../config/src/index.js";
+import type { ProjectCheck } from "../../contracts/src/index.js";
+
+/** What the project's checks mean together. */
+export type ChecksVerdict = {
+	state: "passed" | "failed" | "pending" | "incomplete" | "none";
+	/** Whether they stand in the way of a merge. Without any, a human decides. */
+	allowMerge: boolean;
+	failed: ProjectCheck[];
+	/** Checks without a result that the change needs. */
+	incomplete: string[];
+	/** Checks the project requires that were skipped. */
+	skipped: string[];
+	/** Names exactly these results. */
+	evidence: string;
+};
+
+/**
+ * Judges a commit by the checks that ran on it. All of them count, whether the
+ * project requires them or not, because a failure is a reason to look.
+ */
+export function judgeChecks(
+	{ checks }: ProjectConfig,
+	found: ProjectCheck[],
+): ChecksVerdict {
+	const named = (state: ProjectCheck["state"]) =>
+		found.filter((check) => check.state === state).map(({ name }) => name);
+	const passed = named("passed");
+	const required = checks?.required ?? [];
+	const failed = found.filter(({ state }) => state === "failed");
+	const incomplete = [
+		// The same check can run twice, for a push and for a pull request.
+		...named("stopped").filter((name) => !passed.includes(name)),
+		...required.filter((name) => !found.some((check) => check.name === name)),
+	];
+	const state = failed.length
+		? "failed"
+		: named("pending").length
+			? "pending"
+			: incomplete.length
+				? "incomplete"
+				: passed.length
+					? "passed"
+					: "none";
+	return {
+		state,
+		allowMerge: state === "passed" || state === "none",
+		failed,
+		incomplete: [...new Set(incomplete)],
+		skipped: required.filter(
+			(name) => named("skipped").includes(name) && !passed.includes(name),
+		),
+		evidence: createHash("sha256")
+			.update(
+				JSON.stringify(found.map(({ name, state }) => [name, state]).sort()),
+			)
+			.digest("hex")
+			.slice(0, 16),
+	};
+}
+
+/** The check that a branch rule requires, for what was decided about a commit. */
+export function gateCheck({ state, approvedBy }: MergeGate) {
+	switch (state) {
+		case "ready-to-merge":
+			return {
+				conclusion: "success" as const,
+				title: "A human can merge this",
+				summary: `The project's checks passed, every required review is in, and nothing blocking is open.${approvedBy === undefined ? "" : ` ${approvedBy} approved this commit.`}`,
+			};
+		case "needs-approval":
+			return {
+				conclusion: "action_required" as const,
+				title: "A human has to approve",
+				summary:
+					"The reviews found nothing blocking. Somebody with write access has to approve exactly this commit in a review on GitHub.",
+			};
+		case "needs-rework":
+			return {
+				conclusion: "failure" as const,
+				title: "Something has to be corrected",
+				summary: "A check of the project failed, or a review found a problem.",
+			};
+		default:
+			return {
+				conclusion: "failure" as const,
+				title: "No longer ready to merge",
+				summary: "Something changed since this commit was ready.",
+			};
+	}
+}

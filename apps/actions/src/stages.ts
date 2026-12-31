@@ -12,11 +12,15 @@ import { z } from "zod";
 import { checkPublisher } from "../../../adapters/github/src/checks.js";
 import type { GitHubClient } from "../../../adapters/github/src/client.js";
 import { readEvent, workStarter } from "../../../adapters/github/src/events.js";
+import { gateReader } from "../../../adapters/github/src/gate.js";
 import { issueTracker } from "../../../adapters/github/src/issues.js";
 import { pullRequests } from "../../../adapters/github/src/pulls.js";
 import { reviewPublisher } from "../../../adapters/github/src/reviews.js";
 import { stateStore } from "../../../adapters/github/src/state.js";
-import { ticketOrchestrator } from "../../../packages/claims/src/index.js";
+import {
+	type Gate,
+	ticketOrchestrator,
+} from "../../../packages/claims/src/index.js";
 import {
 	loadProjectConfig,
 	type ProjectConfig,
@@ -36,8 +40,10 @@ import { configPath } from "../../../packages/installation/src/index.js";
 import { assembleInstructions } from "../../../packages/instructions/src/index.js";
 import {
 	attemptOf,
+	gateCheck,
 	type Handoff,
 	handoffSchema,
+	judgeChecks,
 	runnableTasks,
 	ticketPipeline,
 } from "../../../packages/pipeline/src/index.js";
@@ -94,18 +100,21 @@ async function prepare(options: {
 		self: changes.login,
 		baseBranch: await changes.client.defaultBranch(),
 	});
+	const reviews = await reviewsBy(connect, config);
 	const base = headOf(projectRoot);
 	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	const pipeline = ticketPipeline({
 		config,
 		team: team.agents,
 		required: team.required,
-		reviews: await reviewsBy(connect, config),
+		reviews,
 		factory: ticketOrchestrator({
 			config,
 			store: stateStore(tickets.client),
 			tracker,
 			pulls,
+			gate: reviews?.gate,
+			policy: digest(JSON.stringify([config, team])),
 			schedule: workStarter(tickets.client, runnableTasks),
 		}),
 		tracker,
@@ -127,12 +136,38 @@ async function prepare(options: {
 
 /** What the review App does, if the project has one. */
 async function reviewsBy(connect: Connect, config: ProjectConfig) {
-	const { review } = config.identities;
+	const { engineering, review } = config.identities;
 	if (!review) return undefined;
 	const { client, login } = await connect("publish-review");
+	const check = checkPublisher(client, { appId: review.appId }).publish;
+	const { checks, people } = gateReader(client, {
+		apps: [review.appId, ...(engineering ? [engineering.appId] : [])],
+	});
+	const gate: Gate = {
+		show: ({ head, evidence, decidedAt, ...decision }) =>
+			check({
+				head,
+				name: "merge-eligibility",
+				evidence,
+				decidedAt,
+				...gateCheck({ head, evidence, decidedAt, ...decision }),
+			}),
+		async read(pullRequest, head) {
+			const { allowMerge } = judgeChecks(config, await checks(head));
+			const { approvedBy, objections } = await people(pullRequest, head);
+			return {
+				checksHold: allowMerge,
+				approvedBy,
+				isDisputed: objections.length > 0,
+			};
+		},
+	};
 	return {
 		publish: reviewPublisher(client, { self: login }).publish,
-		check: checkPublisher(client, { appId: review.appId }).publish,
+		check,
+		checks,
+		people,
+		gate,
 	};
 }
 

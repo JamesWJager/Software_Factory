@@ -1,6 +1,6 @@
 # Security and operating limits
 
-This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, the factory so far enforces them from a ticket to a reviewed pull request, for its own work only. A human still has to judge and merge every change. Owners choose a security profile independently of how much work they automate.
+This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, the factory so far enforces them from a ticket to a pull request that a human can merge, for its own work only. A human still has to judge and merge every change. Owners choose a security profile independently of how much work they automate.
 
 ## Profiles
 

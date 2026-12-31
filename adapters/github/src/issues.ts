@@ -6,6 +6,7 @@ import {
 	type TicketState,
 	ticketStates,
 } from "../../../packages/lifecycle/src/index.js";
+import { writeAccess } from "./access.js";
 import type { GitHubClient } from "./client.js";
 import { GitHubError } from "./http.js";
 import { inert } from "./text.js";
@@ -38,13 +39,6 @@ const eventSchema = z.object({
 	label: z.object({ name: z.string() }).optional(),
 	/** Set when an App acted with a person's token. */
 	performed_via_github_app: z.unknown().optional(),
-});
-/**
- * GitHub reduces every role to one of these, including those an organization
- * defines: `maintain` counts as `write` and `triage` as `read`.
- */
-const permissionSchema = z.object({
-	permission: z.enum(["admin", "write", "read", "none"]),
 });
 
 /** The label by which someone with authority starts work on a ticket. */
@@ -122,13 +116,7 @@ export function issueTracker(client: GitHubClient, self: string) {
 	const own = (number: number) => nameOf(client.repository, number);
 	const fullName = (found: Issue) =>
 		nameOf(found.repository_url.split("/").slice(-2).join("/"), found.number);
-	async function canWrite(login: string) {
-		const { permission } = await client.get(
-			`/collaborators/${encodeURIComponent(login)}/permission`,
-			permissionSchema,
-		);
-		return permission === "admin" || permission === "write";
-	}
+	const canWrite = writeAccess(client);
 	const ignoring = (kind: GitHubError["kind"]) => (error: unknown) => {
 		if (!(error instanceof GitHubError) || error.kind !== kind) throw error;
 	};

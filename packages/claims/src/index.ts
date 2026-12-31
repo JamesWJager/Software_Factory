@@ -35,6 +35,7 @@ import {
 } from "./documents.js";
 import type {
 	Authorization,
+	Gate,
 	PullRequests,
 	Schedule,
 	StateStore,
@@ -50,7 +51,7 @@ export type PlainEvent = Of<
 	| "clarified"
 	| "unblocked"
 	| "head-changed"
-	| "review-outdated"
+	| "decision-outdated"
 	| "approved"
 	| "merged"
 	| "verified"
@@ -101,7 +102,7 @@ const longestRun = 6 * hour;
 const grace = hour / 4;
 
 /** How long started work may take to show up before it is started again. */
-const patience = hour;
+const patience = hour * 0.75;
 
 const outcomes = {
 	published: "succeeded",
@@ -218,6 +219,10 @@ export function ticketOrchestrator(options: {
 	tracker: TicketTracker;
 	pulls: PullRequests;
 	schedule: Schedule;
+	/** Nothing when the project lets nobody but people review. */
+	gate?: Gate | undefined;
+	/** Digest of the settings and the team that decisions rest on. */
+	policy?: string | undefined;
 	now?: () => Date;
 	wait?: (milliseconds: number) => Promise<void>;
 }) {
@@ -226,6 +231,8 @@ export function ticketOrchestrator(options: {
 		store,
 		tracker,
 		pulls,
+		gate,
+		policy,
 		now = () => new Date(),
 		wait = (milliseconds) =>
 			new Promise((resolve) => setTimeout(resolve, milliseconds)),
@@ -249,6 +256,7 @@ export function ticketOrchestrator(options: {
 		const steps = result.plan.map((operation, index) => ({
 			id: `${id}-${index}`,
 			operation,
+			at: now().toISOString(),
 		}));
 		return {
 			result,
@@ -289,7 +297,7 @@ export function ticketOrchestrator(options: {
 	}
 
 	/** Performs one step, unless the ticket has moved past it. */
-	async function perform(record: TicketRecord, { id, operation }: Pending) {
+	async function perform(record: TicketRecord, { id, operation, at }: Pending) {
 		const { ticket } = record;
 		switch (operation.type) {
 			case "set-state":
@@ -314,8 +322,17 @@ export function ticketOrchestrator(options: {
 				return tracker.commentOnce(
 					ticket,
 					`approval-${id}`,
-					`Commit ${operation.head} needs the approval of a human.`,
+					`Commit ${operation.head} needs the approval of a human. Somebody with write access can approve the pull request in a review on GitHub. A comment on the pull request afterwards lets the factory notice it at once.`,
 				);
+			case "set-gate":
+				// A newer decision replaces this one, whichever is shown first.
+				return gate?.show({
+					head: operation.head,
+					state: operation.state,
+					approvedBy: operation.approvedBy,
+					evidence: `gate-${id}`,
+					decidedAt: at,
+				});
 			case "notify-owner":
 				return tracker.commentOnce(
 					ticket,
@@ -379,7 +396,9 @@ export function ticketOrchestrator(options: {
 					document: {
 						version: 1,
 						record,
-						pending: work ? [{ id: "opened", operation: work }] : [],
+						pending: work
+							? [{ id: "opened", operation: work, at: now().toISOString() }]
+							: [],
 					},
 				}),
 			};
@@ -505,7 +524,7 @@ export function ticketOrchestrator(options: {
 							awaitingAuthorization: contentDigest,
 							pending: [
 								...document.pending.filter((step) => step.id !== id),
-								{ id, operation },
+								{ id, operation, at: now().toISOString() },
 							],
 						},
 					};
@@ -916,6 +935,22 @@ export function ticketOrchestrator(options: {
 		await carryOut(ticket);
 	}
 
+	/** Says since when somebody waits for the checks of a commit. */
+	async function waitForChecks(ticket: number, head: string): Promise<Date> {
+		return update(ticket, (state) => {
+			const current = known(state, ticket);
+			const message = `Wait for the checks of #${ticket}`;
+			if (current.waiting?.head === head)
+				return { message, result: new Date(current.waiting.since) };
+			const since = now();
+			return {
+				message,
+				result: since,
+				document: { ...current, waiting: { head, since: since.toISOString() } },
+			};
+		});
+	}
+
 	/** Records the combined verdict of checks and reviews on one commit. */
 	async function review(input: {
 		ticket: number;
@@ -943,7 +978,12 @@ export function ticketOrchestrator(options: {
 			if (next.result.kind !== "applied") return { message, ...next };
 			// More rounds between the same two opinions settle nothing.
 			const answers = withInsistence(next.document, verdict.head);
-			const document = { ...next.document, answers };
+			const { waiting: _, ...rest } = next.document;
+			const document = {
+				...rest,
+				answers,
+				...(policy !== undefined && { judgedUnder: policy }),
+			};
 			const { length } = answers.filter((a) => a.outcome === "unresolved");
 			const { maxDisagreementRounds: most } = config.budgets;
 			const isUnresolved =
@@ -1012,6 +1052,9 @@ export function ticketOrchestrator(options: {
 	async function missedEvent({
 		record: current,
 		assessedGrant,
+		authorized,
+		reviews = [],
+		judgedUnder,
 	}: TicketDocument): Promise<PlainEvent | undefined> {
 		const { ticket, state, pullRequest } = current;
 		// The same finding gets the same name, whoever makes it.
@@ -1030,6 +1073,27 @@ export function ticketOrchestrator(options: {
 			// A run that is still working reports its own commits.
 			if (state !== "in-progress" && current.head && head !== current.head)
 				return { id, type: "head-changed", previous: current.head, head };
+			const awaitsMerge =
+				state === "needs-approval" || state === "ready-to-merge";
+			if (gate && awaitsMerge) {
+				const { checksHold, approvedBy, isDisputed } = await gate.read(
+					pullRequest,
+					head,
+				);
+				const isOutdated =
+					judgedUnder !== policy ||
+					!reviews.some(
+						(review) =>
+							review.head === head && review.content === authorized?.content,
+					);
+				const isWithdrawn =
+					state === "ready-to-merge" &&
+					(isDisputed || (current.approvedBy && !approvedBy));
+				if (!checksHold || isOutdated || isWithdrawn)
+					return { id, type: "decision-outdated", head };
+				if (state === "needs-approval" && approvedBy && !isDisputed)
+					return { id, type: "approved", head, approvedBy };
+			}
 		}
 		const content = await tracker.read(ticket);
 		if (!content.open)
@@ -1156,6 +1220,7 @@ export function ticketOrchestrator(options: {
 		answer,
 		finishReview,
 		review,
+		waitForChecks,
 		recover,
 	};
 }

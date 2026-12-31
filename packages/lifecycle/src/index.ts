@@ -91,8 +91,8 @@ export const ticketEventSchema = z.union([
 	}),
 	/** The run stands by the commit that was reviewed, and gives its reasons. */
 	eventSchema("disputed", { runId: text }),
-	/** The reviews judged a commit by words that have changed since. */
-	eventSchema("review-outdated", { head: commit }),
+	/** What a decision on a commit rests on has changed since. */
+	eventSchema("decision-outdated", { head: commit }),
 	eventSchema("head-changed", { previous: commit, head: commit }),
 	/** The combined result of checks and reviews for one commit. */
 	eventSchema("reviewed", {
@@ -131,6 +131,14 @@ export const plannedOperationSchema = z.union([
 	z.strictObject({ type: z.literal("ask-reporter"), question: text }),
 	z.strictObject({ type: z.literal("request-authorization") }),
 	z.strictObject({ type: z.literal("request-approval"), head: commit }),
+	/** Says on the commit whether a human can merge it. */
+	z.strictObject({
+		type: z.literal("set-gate"),
+		head: commit,
+		/** What was decided, even if the ticket has moved on meanwhile. */
+		state: z.enum(Object.keys(ticketStates) as [TicketState]),
+		approvedBy: text.optional(),
+	}),
 	z.strictObject({
 		type: z.literal("notify-owner"),
 		reason: z.enum([
@@ -180,7 +188,7 @@ const from: Record<TicketEvent["type"], TicketState[]> = {
 	failed: ["in-progress"],
 	published: ["in-progress"],
 	disputed: ["in-progress"],
-	"review-outdated": ["needs-rework"],
+	"decision-outdated": ["needs-rework", "needs-approval", "ready-to-merge"],
 	"head-changed": except("verifying", "completed"),
 	reviewed: ["in-review", "needs-approval", "ready-to-merge"],
 	approved: ["needs-approval"],
@@ -223,6 +231,13 @@ const underReview: TicketState[] = [
 	"ready-to-merge",
 ];
 
+/** States in which a commit was judged, whatever came out. */
+const gated: TicketState[] = [
+	"needs-rework",
+	"needs-approval",
+	"ready-to-merge",
+];
+
 /** Answers events about a run or revision other than the current one. */
 function outdated(
 	record: TicketRecord,
@@ -243,7 +258,7 @@ function outdated(
 				? undefined
 				: otherRevision;
 		case "reviewed":
-		case "review-outdated":
+		case "decision-outdated":
 		case "approved":
 			return record.head === event.head ? undefined : otherRevision;
 		case "head-changed":
@@ -311,6 +326,27 @@ export function transition(
 				}),
 			),
 		);
+	/** The commit says so as soon as it can be merged, or no longer can. */
+	const gate = (next: TicketRecord): PlannedOperation[] => {
+		const { state, head, approvedBy } = next;
+		const canReview = authorize(config, "reviewer", "recommend-approval");
+		const isDecided = gated.includes(state) && canReview.allowed;
+		// Taking it back must not depend on what the project allows by now.
+		const isTakenBack =
+			record.state === "ready-to-merge" &&
+			record.head === head &&
+			state !== "verifying";
+		return head !== undefined && (isDecided || isTakenBack)
+			? [
+					{
+						type: "set-gate",
+						head,
+						state,
+						...(approvedBy !== undefined && { approvedBy }),
+					},
+				]
+			: [];
+	};
 	/** Moves the ticket and starts the work that its new state calls for. */
 	const moveTo = (
 		state: TicketState,
@@ -323,7 +359,12 @@ export function transition(
 		return {
 			kind: "applied",
 			record: next,
-			plan: [{ type: "set-state", state }, ...(work ? [work] : []), ...steps],
+			plan: [
+				{ type: "set-state", state },
+				...(work ? [work] : []),
+				...steps,
+				...gate(next),
+			],
 		};
 	};
 	const toHuman = (reason: "attempts-exhausted" | "verification-failed") =>
@@ -393,7 +434,7 @@ export function transition(
 			return toReview(event.head, event.pullRequest);
 		case "disputed":
 			return record.head === undefined ? invalid : toReview(record.head);
-		case "review-outdated":
+		case "decision-outdated":
 			return toReview(event.head);
 		case "head-changed":
 			// A push settles nothing while somebody still has to act first.

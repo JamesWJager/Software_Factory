@@ -74,5 +74,31 @@ export type PullRequests = {
 	): Promise<{ pullRequest: number; head: string } | undefined>;
 };
 
+/** What was decided about a commit. */
+export type MergeGate = {
+	head: string;
+	state: TicketState;
+	approvedBy?: string | undefined;
+	/** Identifies the decision, so that showing it again adds nothing. */
+	evidence: string;
+	decidedAt: string;
+};
+/** What stands between a pull request and its merge. */
+export type Gate = {
+	show(gate: MergeGate): Promise<void>;
+	/** What the project's checks and its people say now. */
+	read(
+		pullRequest: number,
+		head: string,
+	): Promise<{
+		/** Whether every check still allows a merge. */
+		checksHold: boolean;
+		/** Who approved exactly this commit. */
+		approvedBy?: string | undefined;
+		/** Whether somebody with a say asks for changes. */
+		isDisputed: boolean;
+	}>;
+};
+
 /** Starts work. Repeating it wastes a run at worst, since tickets are claimed. */
 export type Schedule = (ticket: number, work: ScheduledWork) => Promise<void>;

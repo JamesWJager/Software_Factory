@@ -72,6 +72,8 @@ export function createClient(options: {
 	}
 
 	return {
+		/** Lets GitHub catch up. */
+		wait,
 		repository,
 		owner,
 		async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {

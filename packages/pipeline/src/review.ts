@@ -5,7 +5,7 @@ import type {
 	ticketOrchestrator,
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
-import { joinWithin } from "../../contracts/src/index.js";
+import { joinWithin, type ProjectCheck } from "../../contracts/src/index.js";
 import {
 	bySeverity,
 	type Finding,
@@ -22,6 +22,7 @@ import {
 	selectReviewers,
 } from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
+import { type ChecksVerdict, judgeChecks } from "./gate.js";
 import {
 	type Assemble,
 	type Handoff,
@@ -56,6 +57,13 @@ export type ReviewPublisher = {
 		title: string;
 		summary: string;
 	}): Promise<void>;
+	/** What the project's own checks say about a commit. */
+	checks(head: string, options?: { isNew?: boolean }): Promise<ProjectCheck[]>;
+	/** Who with write access approved this commit or asks for changes. */
+	people(
+		pullRequest: number,
+		head: string,
+	): Promise<{ approvedBy?: string | undefined; objections: string[] }>;
 };
 
 type Done = Review & { result: NonNullable<Review["result"]> };
@@ -146,6 +154,9 @@ export const findingsOf = (
 		)
 		.sort(bySeverity);
 
+/** Hours after which a human has to look why there is no result. */
+const longestWait = { pending: 24, incomplete: 2 };
+
 /** The trusted steps around reviews of one commit. */
 export function reviewSteps(options: {
 	config: ProjectConfig;
@@ -194,6 +205,8 @@ export function reviewSteps(options: {
 		}
 		return { change, ...plan };
 	}
+	/** Tells decisions on the same commit apart, however often it comes back. */
+	const entryOf = ({ record }: Known) => record?.handled.length ?? 0;
 	type Plan = Awaited<ReturnType<typeof planFor>>;
 	const missingFrom = ({ reviewers }: Plan, done: Done[]) =>
 		reviewers
@@ -214,6 +227,7 @@ export function reviewSteps(options: {
 	async function conclude(
 		ticket: number,
 		{ pullRequest, head }: { pullRequest: number; head: string },
+		checks: ChecksVerdict,
 		{ change, reviewers, uncovered }: Plan,
 		done: Done[],
 		answers: Answer[],
@@ -226,6 +240,28 @@ export function reviewSteps(options: {
 			result.findings.filter(isBlocking),
 		);
 		const isApproved = blocking.length === 0;
+		const { approvedBy, objections } = await reviews.people(pullRequest, head);
+		const { paths, complete } = change;
+		const reasons = [
+			...uncovered.map(
+				({ capability, reason }) =>
+					`Nobody else on the team knows about **${capability}**: ${reason}`,
+			),
+			...(paths.length
+				? assessChange(config, paths).reasons.map(
+						({ path, category }) => `${code(path)} is protected: ${category}`,
+					)
+				: ["The pull request changes nothing"]),
+			// A list that is not complete can hide a protected file.
+			...(complete ? [] : ["GitHub did not list every changed file"]),
+			...(checks.state === "none"
+				? ["The project ran no checks on this commit"]
+				: []),
+			...checks.skipped.map(
+				(name) => `The required check ${code(name)} was skipped`,
+			),
+			...objections.map((login) => `${login} asked for changes`),
+		];
 		for (const review of done)
 			await reviews.publish({
 				pullRequest,
@@ -235,7 +271,7 @@ export function reviewSteps(options: {
 			});
 		// Names the evidence, so that a repetition is recognized as one.
 		const evidence = `review:${createHash("sha256")
-			.update(JSON.stringify(done.map(({ runId }) => runId).sort()))
+			.update(JSON.stringify([done.map(({ runId }) => runId).sort(), reasons]))
 			.digest("hex")
 			.slice(0, 16)}`;
 		await reviews.check({
@@ -264,10 +300,13 @@ export function reviewSteps(options: {
 						({ agent }) =>
 							`- **${agent}**: chosen before the team or its settings changed`,
 					),
-				...uncovered.map(
-					({ capability, reason }) =>
-						`- Nobody else on the team knows about **${capability}**, so a human has to look: ${reason}`,
-				),
+				...(reasons.length
+					? [
+							"",
+							"A human has to approve this commit:",
+							...reasons.map((reason) => `- ${reason}`),
+						]
+					: []),
 			].join("\n"),
 		});
 		const { kind } = await factory.review({
@@ -275,14 +314,72 @@ export function reviewSteps(options: {
 			id: `${evidence}:${entry}`,
 			head,
 			verdict: isApproved ? "approved" : "changes-requested",
-			// A list that is not complete can hide a protected file.
-			humanApprovalRequired:
-				!change.complete ||
-				!change.paths.length ||
-				uncovered.length > 0 ||
-				assessChange(config, change.paths).approvalRequired,
+			humanApprovalRequired: reasons.length > 0,
 		});
+		// It may have been approved while the reviews were still running.
+		if (kind === "applied" && isApproved && approvedBy && reasons.length)
+			await factory.sync(ticket);
 		return `Review of #${ticket}: ${isApproved ? "no blocking findings" : "changes requested"} (${kind})`;
+	}
+
+	/**
+	 * Decides about a commit from its checks alone, where they allow it. A
+	 * failure goes back to the lead before anybody spends time on a review.
+	 */
+	async function decideByChecks(
+		ticket: number,
+		head: string,
+		checks: ChecksVerdict,
+		entry: number,
+	): Promise<string | undefined> {
+		switch (checks.state) {
+			case "failed": {
+				const { kind } = await factory.review({
+					ticket,
+					id: `checks:${checks.evidence}:${entry}`,
+					head,
+					verdict: "changes-requested",
+					humanApprovalRequired: false,
+				});
+				return `Checks of #${ticket} failed: ${checks.failed.map(({ name }) => name).join(", ")} (${kind})`;
+			}
+			case "pending":
+			case "incomplete": {
+				const since = await factory.waitForChecks(ticket, head);
+				const waited = (Date.now() - since.getTime()) / 3_600_000;
+				if (waited < longestWait[checks.state])
+					return `#${ticket} waits for the project's checks`;
+				const reason =
+					checks.state === "pending"
+						? "The project's checks have been running for more than a day"
+						: `Checks of the project gave no result: ${checks.incomplete.join(", ")}. Run them again, or change \`checks.required\``;
+				await escalate(ticket, `checks:${checks.state}:${entry}`, reason);
+				return `#${ticket}: ${reason}`;
+			}
+			default:
+				return undefined;
+		}
+	}
+
+	/** Decides about a commit once its checks and all reviews are in. */
+	async function decide(
+		known: Known,
+		ticket: number,
+		change: { pullRequest: number; head: string },
+		plan: Plan,
+		done: Done[],
+	) {
+		if (!options.reviews) throw Error("No App for reviews is configured");
+		// The checks can have run again while the agents were reading.
+		const checks = judgeChecks(
+			config,
+			await options.reviews.checks(change.head),
+		);
+		const entry = entryOf(known);
+		return (
+			(await decideByChecks(ticket, change.head, checks, entry)) ??
+			conclude(ticket, change, checks, plan, done, known.answers, entry)
+		);
 	}
 
 	/** Reviews that count: of this commit, by the words that are approved now. */
@@ -320,6 +417,12 @@ export function reviewSteps(options: {
 			await escalate(ticket, `no-review-app:${runId}`, reason);
 			return { note: `#${ticket}: ${reason}` };
 		}
+		const checks = judgeChecks(
+			config,
+			await options.reviews.checks(head, { isNew: true }),
+		);
+		const early = await decideByChecks(ticket, head, checks, entryOf(known));
+		if (early !== undefined) return { note: early };
 		const plan = await planFor(head, known);
 		const { paths, complete } = plan.change;
 		if (!paths.length && complete) {
@@ -334,16 +437,9 @@ export function reviewSteps(options: {
 		}
 		const done = finished(reviews, head, authorizedContent, workers);
 		const missing = missingFrom(plan, done);
-		if (record && !missing.length)
+		if (!missing.length)
 			return {
-				note: await conclude(
-					ticket,
-					change,
-					plan,
-					done,
-					answers,
-					record.handled.length,
-				),
+				note: await decide(known, ticket, change, plan, done),
 			};
 
 		const claim = await factory.claimReviews({
@@ -428,7 +524,7 @@ export function reviewSteps(options: {
 			);
 		}
 		const known = await factory.read(ticket);
-		const { record, workers, reviews, answers, authorizedContent } = known;
+		const { record, workers, reviews, authorizedContent } = known;
 		// People should see a finding even if nothing comes of the other reviews.
 		const ended = new Set(runs.map(({ request }) => request.runId));
 		if (record?.pullRequest !== undefined)
@@ -449,20 +545,19 @@ export function reviewSteps(options: {
 		}
 		const plan = await planFor(change.head, known);
 		const done = finished(reviews, change.head, authorizedContent, workers);
-		if (!missingFrom(plan, done).length)
-			notes.push(
-				await conclude(
-					ticket,
-					change,
-					plan,
-					done,
-					answers,
-					record.handled.length,
-				),
-			);
-		else await factory.resume(ticket);
+		if (missingFrom(plan, done).length) {
+			await factory.resume(ticket);
+			return notes.join("\n");
+		}
+		notes.push(await decide(known, ticket, change, plan, done));
 		return notes.join("\n");
 	}
 
-	return { begin, end, subject };
+	/** The checks of the project that failed on a commit. */
+	const failuresOn = async (head: string) =>
+		options.reviews
+			? judgeChecks(config, await options.reviews.checks(head)).failed
+			: [];
+
+	return { begin, end, subject, failuresOn };
 }
