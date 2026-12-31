@@ -17,7 +17,7 @@ Nobody else can give this authorization, agents included.
 1. Create an empty private repository that has nothing to do with your other work. Rulesets and environments need a GitHub plan that offers them for private repositories. Otherwise make it public.
 2. Add a small TypeScript project with one test and a GitHub Actions workflow named `CI` that runs it for pull requests and pushes to the default branch.
 3. Set a spending limit with your provider for the credential you will use. The factory only knows what the provider reports to it.
-4. Create two GitHub Apps with the [permissions they need](configuration.md#connect-the-github-apps), and install both on this repository only.
+4. Create two GitHub Apps with the [permissions they need](configuration.md#connect-the-github-apps), and install both on this repository. You can [use Apps you already have](configuration.md#use-the-same-apps-for-several-projects) if they have those permissions, but a separate pair keeps a test of unproven code away from your other projects.
 5. Build the factory with `pnpm install --frozen-lockfile && pnpm check`, from the commit under test. That commit has to be on GitHub, because the workflow loads it from there.
 6. Preview the setup in the project. Then run the same command with `--approve <digest>`:
 
@@ -66,7 +66,7 @@ Start with the row about a failed run. Nobody knows what a cancelled run used, s
 1. Copy the results into the release's ticket. Say what failed, too. A failed check becomes a ticket of its own, and is repeated on the commit that fixes it.
 2. Tick the [roadmap](roadmap.md#certification-checklist) only for what was demonstrated on the released commit.
 3. Save the [audit records](security.md#audit-records) and every excerpt you need. Links die with the repository.
-4. Delete the Apps' keys and the provider credential, uninstall both Apps, and delete the repository.
+4. Delete the provider credential and remove both Apps from this repository. If no other project uses them, delete their keys and the Apps. Then delete the repository.
 
 ## Known differences from the rehearsal
 

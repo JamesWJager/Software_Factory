@@ -61,8 +61,25 @@ set `privateKeySecret` to another name.
 | `engineering` | Contents, issues and pull requests: write. Checks and commit statuses: read |
 | `review` | Checks and pull requests: write. Commit statuses and contents: read |
 
-Install both on the project's repository only. Keep their keys in the environment `factory-trusted` and the provider
-credential in `factory-agents`. [Provisioning](installation.md#provision-github) creates both.
+Install both on the project's repository. Keep their keys in the environment
+`factory-trusted` and the provider credential in `factory-agents`.
+[Provisioning](installation.md#provision-github) creates both.
+
+### Use the same Apps for several projects
+
+Projects under the same GitHub account or organization can share one pair of Apps. A
+private App can only be installed on the account that owns it, so projects under
+another owner need a pair of their own.
+
+Install the Apps with **Only select repositories** and add each project's repository
+there. In every project, use the same two App IDs in the configuration and store both
+keys in the environment `factory-trusted`. The factory asks GitHub for a token limited
+to the project's repository and refuses one that reaches further.
+
+Every project then holds the same keys. Someone who gets hold of one can act as that
+App on every repository where it is installed. Create a separate pair for a project
+that is sensitive or that people you trust less can administer. To replace a key,
+generate a new one, update it in every project, and then delete the old one.
 
 ## Connect Claude Code
 
