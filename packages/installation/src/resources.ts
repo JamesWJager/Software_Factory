@@ -152,12 +152,12 @@ function planApp(
 		? {
 				...change,
 				action: "manual",
-				step: `Create a GitHub App, install it on this repository only, and set identities.${name}.appId`,
+				step: `Create a GitHub App or use one you already have, install it on this repository, and set identities.${name}.appId`,
 			}
 		: {
 				...change,
 				action: "unverified",
-				step: `Make sure the App ${appId} is installed on this repository only`,
+				step: `Make sure the App ${appId} is installed on this repository`,
 			};
 }
 
