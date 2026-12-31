@@ -4,7 +4,9 @@ import type { Settlement } from "../../budget/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import { type Change, printable } from "../../contracts/src/index.js";
 import {
+	answerSchemas,
 	changeFile,
+	type Dispute,
 	type ExecutionReport,
 	type ExecutionRequest,
 	exceededLimit,
@@ -27,6 +29,8 @@ export type Verdict = {
 			status: "accepted";
 			title: string;
 			description: string;
+			/** Findings that the author does not follow. */
+			disputes: Dispute[];
 			change: Change;
 			size: { files: number; lines: number };
 			/** What a person has to approve before this can be merged. */
@@ -34,6 +38,8 @@ export type Verdict = {
 	  }
 	/** Nobody has judged the findings. They only have the agreed form. */
 	| { status: "reviewed"; summary: string; findings: Finding[] }
+	/** The author stands by the change as it is. */
+	| { status: "disputed"; disputes: Dispute[] }
 	/** Other tickets have to come first. */
 	| { status: "blocked"; by: number[]; reason: string }
 	| { status: "rejected" | "infrastructure-failure"; reason: string }
@@ -45,7 +51,7 @@ const largestReport = megabyte;
 /**
  * Checks what an agent's job left behind, in a job that agents cannot reach.
  * Everything in `output` may be forged. Nothing in it is executed, and only a
- * change this accepts may be published. No job calls it yet. `request`, `config` and the checkout
+ * change this accepts may be published. `request`, `config` and the checkout
  * `source` have to come from the trusted job itself.
  */
 export async function validateRun(options: {
@@ -86,7 +92,7 @@ export async function validateRun(options: {
 				);
 		const report = readReport(output, request);
 		spent = report;
-		const { outcome, answer, hasChange } = report;
+		const { outcome, hasChange } = report;
 		if (outcome !== "succeeded")
 			return {
 				status: outcome,
@@ -96,16 +102,24 @@ export async function validateRun(options: {
 
 		const exceeded = exceededLimit(report.usage, request.limits);
 		if (exceeded) throw new Refusal(usedUp(exceeded));
-		if (!answer) throw new Refusal("The run succeeded without an answer");
+		if (!report.answer)
+			throw new Refusal("The run succeeded without an answer");
+		const { data: answer } = answerSchemas[request.task].safeParse(
+			report.answer,
+		);
+		if (!answer) throw new Refusal("The answer belongs to another task");
 		if (hasChange && !request.canEdit)
 			throw new Refusal("The run was not allowed to change anything");
-		if ((answer.status === "reviewed") !== (request.task === "review"))
-			throw new Refusal("The answer belongs to another task");
 		const settlement = settle("succeeded", spent);
 		if (answer.status === "reviewed") {
 			if (hasChange) throw new Refusal("The review left a change");
 			const { summary, findings } = answer;
 			return { status: "reviewed", settlement, summary, findings };
+		}
+		if (answer.status === "disputed") {
+			if (hasChange)
+				throw new Refusal("The run disputes all findings but left a change");
+			return { status: "disputed", settlement, disputes: answer.disputes };
 		}
 		if (answer.status === "blocked") {
 			if (hasChange) throw new Refusal("The run is blocked but left a change");
@@ -128,6 +142,7 @@ export async function validateRun(options: {
 			settlement,
 			title: answer.title,
 			description: answer.description,
+			disputes: "disputes" in answer ? answer.disputes : [],
 			change,
 			size,
 			approval: assessChange(

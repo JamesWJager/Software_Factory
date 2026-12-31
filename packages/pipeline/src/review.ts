@@ -1,13 +1,21 @@
 import { createHash } from "node:crypto";
-import type { Review, ticketOrchestrator } from "../../claims/src/index.js";
+import type {
+	Answer,
+	Review,
+	ticketOrchestrator,
+} from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
+import { joinWithin } from "../../contracts/src/index.js";
 import {
+	bySeverity,
 	type Finding,
 	isBlocking,
-	severities,
+	placeOf,
 } from "../../execution/src/index.js";
+import type { NumberedFinding } from "../../instructions/src/index.js";
 import type { TicketRecord } from "../../lifecycle/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
+import { canDo } from "../../registry/src/index.js";
 import {
 	type Candidate,
 	type ChangeOverview,
@@ -58,33 +66,85 @@ const code = (text: string) => `\`${text.replace(/[`\r\n]/g, " ")}\``;
 /** GitHub takes no longer texts, and signs that are made harmless grow a bit. */
 const longestReview = 50_000;
 
+const describe = ({ path, line }: Pick<Finding, "path" | "line">) =>
+	code(placeOf(line === undefined ? { path } : { path, line }));
+const inRecords = (count: number) =>
+	`${count} more findings are in the factory's records.`;
+
 /** A review as people read it on the pull request, the worst findings first. */
 export function renderReview({ agent, head, result }: Done) {
 	const { summary, findings } = result;
-	const rank = ({ severity }: Finding) => severities.indexOf(severity);
-	const parts = [
-		`**${agent}** reviewed ${code(head)}: ${findings.length || "no"} finding${findings.length === 1 ? "" : "s"}, ${findings.filter(isBlocking).length} blocking.`,
+	const { length } = findings;
+	const start = [
+		`**${agent}** reviewed ${code(head)}: ${length || "no"} finding${length === 1 ? "" : "s"}, ${findings.filter(isBlocking).length} blocking.`,
 		summary,
 	];
-	const sorted = [...findings].sort((a, b) => rank(a) - rank(b));
-	for (const [index, finding] of sorted.entries()) {
-		const { severity, path, line, problem, evidence, expected } = finding;
-		const text = [
-			`**${index + 1}. ${severity}** in ${code(line === undefined ? path : `${path}:${line}`)}`,
-			problem,
-			`Evidence: ${evidence}`,
-			`Expected: ${expected}`,
-		].join("\n\n");
-		if (parts.join("\n\n").length + text.length > longestReview) {
-			parts.push(
-				`${sorted.length - index} more findings are in the factory's records.`,
-			);
-			break;
-		}
-		parts.push(text);
-	}
-	return parts.join("\n\n");
+	const list = [...findings]
+		.sort(bySeverity)
+		.map((finding, index) =>
+			[
+				`**${index + 1}. ${finding.severity}** in ${describe(finding)}`,
+				finding.problem,
+				`Evidence: ${finding.evidence}`,
+				`Expected: ${finding.expected}`,
+			].join("\n\n"),
+		);
+	return joinWithin([...start, ...list], longestReview, inRecords);
 }
+
+/** What the lead agent answers, as people read it on the pull request. */
+export const renderAnswer = ({
+	correction,
+	disputes,
+}: Pick<Answer, "correction" | "disputes">) =>
+	joinWithin(
+		[
+			...(correction
+				? [`Correction: ${correction.title}`, correction.description]
+				: []),
+			...(disputes.length
+				? [
+						"The lead agent does not follow these findings. The reviewers look at them again.",
+					]
+				: []),
+			...disputes.map(({ agent, problem, reason, ...place }, index) =>
+				[
+					`**${index + 1}.** ${describe(place)}, found by **${agent}**`,
+					problem,
+					`Answer: ${reason}`,
+				].join("\n\n"),
+			),
+		],
+		longestReview,
+		inRecords,
+	);
+
+/** The lead agent's words since the pull request was opened, for a prompt. */
+export const storyOf = (answers: Answer[]) => ({
+	corrections: answers.flatMap(({ correction }) => correction ?? []),
+	disputes: answers.flatMap(({ disputes }) => disputes),
+});
+
+/**
+ * What reviewers found in a commit, in the order that gives each its number.
+ * Answers refer to these numbers, so nothing else may decide the order. Reviews
+ * by words that changed since do not count.
+ */
+export const findingsOf = (
+	reviews: Review[],
+	head: string,
+	content: string | undefined,
+): NumberedFinding[] =>
+	reviews
+		.filter(isDone)
+		.filter(
+			(review) =>
+				review.head === head && review.content === content && !review.answered,
+		)
+		.flatMap(({ agent, result }) =>
+			result.findings.map((finding) => ({ agent, ...finding })),
+		)
+		.sort(bySeverity);
 
 /** The trusted steps around reviews of one commit. */
 export function reviewSteps(options: {
@@ -99,18 +159,40 @@ export function reviewSteps(options: {
 	assemble: Assemble;
 	times: Times;
 }) {
+	type Known = Awaited<ReturnType<typeof factory.read>>;
 	const { config, team, required, factory, pulls, assemble, times } = options;
 
 	const escalate = (ticket: number, id: string, reason: string) =>
 		factory.record(ticket, { id, type: "escalated", reason });
 
 	/** Who has to review a commit, going by what it changes and who wrote it. */
-	async function planFor(head: string, workers: string[]) {
+	async function planFor(
+		head: string,
+		{ workers, reviews, authorizedContent }: Known,
+	) {
 		const change = await pulls.difference(head);
-		return {
-			change,
-			...selectReviewers({ config, team, required, workers, change }),
-		};
+		const plan = selectReviewers({ config, team, required, workers, change });
+		// Whoever found what is disputed looks again, whatever the rules say now.
+		for (const { agent, ...review } of reviews) {
+			if (
+				review.head !== head ||
+				review.content !== authorizedContent ||
+				!review.answered
+			)
+				continue;
+			const reason = "judges what the lead agent disputes";
+			const chosen = plan.reviewers.find((other) => other.agent === agent);
+			const member = team.find(({ id }) => id === agent);
+			if (chosen) chosen.reasons.push(reason);
+			else if (member && canDo(member, "review") && !workers.includes(agent))
+				plan.reviewers.push({ agent, reasons: [reason] });
+			else
+				plan.uncovered.push({
+					capability: agent,
+					reason: "its finding is disputed, and it left the team",
+				});
+		}
+		return { change, ...plan };
 	}
 	type Plan = Awaited<ReturnType<typeof planFor>>;
 	const missingFrom = ({ reviewers }: Plan, done: Done[]) =>
@@ -134,6 +216,7 @@ export function reviewSteps(options: {
 		{ pullRequest, head }: { pullRequest: number; head: string },
 		{ change, reviewers, uncovered }: Plan,
 		done: Done[],
+		answers: Answer[],
 		/** Tells this decision from an earlier one on the same commit. */
 		entry: number,
 	): Promise<string> {
@@ -159,8 +242,10 @@ export function reviewSteps(options: {
 			head,
 			name: "review",
 			evidence,
-			decidedAt: done
-				.map(({ result }) => result.at)
+			decidedAt: [
+				...done.map(({ result }) => result.at),
+				...answers.filter((a) => a.head === head).map(({ at }) => at),
+			]
 				.sort()
 				.at(-1) as string,
 			conclusion: isApproved ? "success" : "failure",
@@ -212,6 +297,7 @@ export function reviewSteps(options: {
 				review.head === head &&
 				review.content === content &&
 				isDone(review) &&
+				!review.answered &&
 				!workers.includes(review.agent),
 		);
 
@@ -220,8 +306,8 @@ export function reviewSteps(options: {
 		ticket: number,
 		runId: string,
 	): Promise<{ handoff?: Handoff; note: string }> {
-		const { record, workers, reviews, authorizedContent } =
-			await factory.read(ticket);
+		const known = await factory.read(ticket);
+		const { record, workers, reviews, answers, authorizedContent } = known;
 		const change = record && (await subject(record));
 		if (!change) {
 			await factory.sync(ticket);
@@ -234,7 +320,7 @@ export function reviewSteps(options: {
 			await escalate(ticket, `no-review-app:${runId}`, reason);
 			return { note: `#${ticket}: ${reason}` };
 		}
-		const plan = await planFor(head, workers);
+		const plan = await planFor(head, known);
 		const { paths, complete } = plan.change;
 		if (!paths.length && complete) {
 			const reason = "The pull request changes nothing any more";
@@ -250,7 +336,14 @@ export function reviewSteps(options: {
 		const missing = missingFrom(plan, done);
 		if (record && !missing.length)
 			return {
-				note: await conclude(ticket, change, plan, done, record.handled.length),
+				note: await conclude(
+					ticket,
+					change,
+					plan,
+					done,
+					answers,
+					record.handled.length,
+				),
 			};
 
 		const claim = await factory.claimReviews({
@@ -278,7 +371,12 @@ export function reviewSteps(options: {
 						agent,
 						task: "review",
 						ticket: { number: ticket, title, body, contentDigest },
-						change: { against, title: change.title, body: change.body },
+						change: {
+							against,
+							title: change.title,
+							body: change.body,
+							...storyOf(answers),
+						},
 					},
 					run: { runId, base: head, canEdit: false },
 				}),
@@ -329,8 +427,8 @@ export function reviewSteps(options: {
 					: `${request.agent} did not review #${ticket}: ${"reason" in verdict ? verdict.reason : verdict.status}`,
 			);
 		}
-		const { record, workers, reviews, authorizedContent } =
-			await factory.read(ticket);
+		const known = await factory.read(ticket);
+		const { record, workers, reviews, answers, authorizedContent } = known;
 		// People should see a finding even if nothing comes of the other reviews.
 		const ended = new Set(runs.map(({ request }) => request.runId));
 		if (record?.pullRequest !== undefined)
@@ -349,15 +447,22 @@ export function reviewSteps(options: {
 			await factory.sync(ticket);
 			return [...notes, `#${ticket} has a new commit`].join("\n");
 		}
-		const plan = await planFor(change.head, workers);
+		const plan = await planFor(change.head, known);
 		const done = finished(reviews, change.head, authorizedContent, workers);
 		if (!missingFrom(plan, done).length)
 			notes.push(
-				await conclude(ticket, change, plan, done, record.handled.length),
+				await conclude(
+					ticket,
+					change,
+					plan,
+					done,
+					answers,
+					record.handled.length,
+				),
 			);
 		else await factory.resume(ticket);
 		return notes.join("\n");
 	}
 
-	return { begin, end };
+	return { begin, end, subject };
 }

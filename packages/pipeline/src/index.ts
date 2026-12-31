@@ -5,10 +5,14 @@ import type {
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { Change } from "../../contracts/src/index.js";
+import { type Dispute, isBlocking } from "../../execution/src/index.js";
 import { nextWork, type TicketRecord } from "../../lifecycle/src/index.js";
+import { authorize } from "../../policy/src/index.js";
+import { canDo } from "../../registry/src/index.js";
 import {
 	type Candidate,
 	routeTicket,
+	type TicketText,
 	triageTicket,
 } from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
@@ -23,8 +27,11 @@ import {
 } from "./handoff.js";
 import {
 	type ChangeReader,
+	findingsOf,
 	type ReviewPublisher,
+	renderAnswer,
 	reviewSteps,
+	storyOf,
 } from "./review.js";
 
 /** What made the factory start, whoever reported it. */
@@ -60,6 +67,7 @@ type Publisher = ChangeReader & {
 export const runnableTasks: readonly string[] = [
 	"triage",
 	"implement",
+	"rework",
 	"review",
 ];
 
@@ -126,21 +134,96 @@ export function ticketPipeline(options: {
 			return { note: `#${ticket}: ${reason}` };
 		}
 		const words = await factory.read(ticket);
-		const routing = routeTicket(config, team, words);
-		if (routing.kind !== "assigned") {
-			const reason = "The rules no longer assign an agent to this ticket";
-			await factory.record(ticket, {
-				id: `unroutable:${runId}`,
-				type: "escalated",
-				reason,
-			});
-			return { note: `#${ticket}: ${reason}` };
+		const lead = leadBy(words);
+		if (lead === undefined) return withoutLead(ticket, runId);
+		return start({
+			runId,
+			ticket,
+			words,
+			base,
+			task: { agent: lead, task: "implement" },
+		});
+	}
+
+	/** Gives a change back to its author, with what the reviewers found. */
+	async function rework(
+		ticket: number,
+		runId: string,
+	): Promise<{ handoff?: Handoff; note: string }> {
+		const words = await factory.read(ticket);
+		const change = words.record && (await review.subject(words.record));
+		if (!change) {
+			await factory.sync(ticket);
+			return { note: `The pull request for #${ticket} changed meanwhile` };
 		}
-		const { lead } = routing;
+		const { head, title, body } = change;
+		const findings = findingsOf(words.reviews, head, words.authorizedContent);
+		const canReview = authorize(config, "reviewer", "recommend-approval");
+		if (!findings.some(isBlocking) && canReview.allowed) {
+			await factory.record(ticket, {
+				id: `review-outdated:${runId}`,
+				type: "review-outdated",
+				head,
+			});
+			return { note: `#${ticket} is reviewed again by its new words` };
+		}
+		const author = team.find(({ id }) => id === words.lead);
+		const lead = author && canDo(author, "rework") ? author.id : leadBy(words);
+		if (lead === undefined) return withoutLead(ticket, runId);
+		const { against } = await pulls.difference(head);
+		return start({
+			runId,
+			ticket,
+			words,
+			base: head,
+			task: {
+				agent: lead,
+				task: "rework",
+				change: {
+					against,
+					title,
+					body,
+					findings,
+					...storyOf(words.answers),
+				},
+			},
+		});
+	}
+
+	function leadBy(words: TicketText) {
+		const routing = routeTicket(config, team, words);
+		return routing.kind === "assigned" ? routing.lead : undefined;
+	}
+	async function withoutLead(ticket: number, runId: string) {
+		const reason = "The rules no longer assign an agent to this ticket";
+		await factory.record(ticket, {
+			id: `unroutable:${runId}`,
+			type: "escalated",
+			reason,
+		});
+		return { note: `#${ticket}: ${reason}` };
+	}
+
+	/** Claims a ticket for a run that writes, and describes that run. */
+	async function start({
+		ticket,
+		runId,
+		words,
+		base,
+		task,
+	}: {
+		ticket: number;
+		runId: string;
+		/** The ticket that the run was prepared for. */
+		words: { contentDigest: string };
+		base: string;
+		task: Omit<Parameters<Assemble>[0], "ticket">;
+	}): Promise<{ handoff?: Handoff; note: string }> {
+		const { agent } = task;
 		const claim = await factory.claim({
 			ticket,
 			runId,
-			agent: lead,
+			agent,
 			atMost: { runtimeSeconds: times.runtimeSeconds },
 			holdSeconds: times.holdSeconds,
 		});
@@ -150,21 +233,22 @@ export function ticketPipeline(options: {
 		try {
 			if (contentDigest !== words.contentDigest)
 				throw Error(`#${ticket} changed while its work was prepared`);
+			if (record.head !== undefined && record.head !== base)
+				throw Error(`#${ticket} got a new commit while it was prepared`);
 			const run = handRun({
 				config,
 				assemble,
 				times,
 				limits,
 				task: {
-					agent: lead,
-					task: "implement",
+					...task,
 					ticket: { number: ticket, title, body, contentDigest },
 				},
-				run: { runId, base: record.head ?? base, canEdit: true },
+				run: { runId, base, canEdit: true },
 			});
 			return {
 				handoff: { version: 1, runs: [run] },
-				note: `#${ticket} goes to ${lead}`,
+				note: `#${ticket} goes to ${agent}`,
 			};
 		} catch (error) {
 			// Nothing ran, so the ticket must not wait until the claim expires.
@@ -213,6 +297,7 @@ export function ticketPipeline(options: {
 		const next = nextWork(config, record)?.task;
 		if (next === "triage") return { note: await triage(ticket, runId) };
 		if (next === "implement") return implement(ticket, runId);
+		if (next === "rework") return rework(ticket, runId);
 		if (next === "review") return review.begin(ticket, runId);
 		return { note: `#${ticket} needs nothing that has a job: ${record.state}` };
 	}
@@ -274,7 +359,7 @@ export function ticketPipeline(options: {
 
 	/** Publishes only an accepted change of the run that still holds the ticket. */
 	async function publishChange(
-		{ request: { runId, ticket }, provenance }: HandedRun,
+		{ request: { runId, ticket, base, task }, provenance }: HandedRun,
 		verdict: Verdict,
 	): Promise<string> {
 		const { usage, estimated } = verdict.settlement;
@@ -293,7 +378,7 @@ export function ticketPipeline(options: {
 				reason,
 			);
 
-		const { record, authorizedContent } = await factory.read(ticket);
+		const { record, reviews, authorizedContent } = await factory.read(ticket);
 		if (record?.runId !== runId) {
 			await finish({ type: "released" });
 			return `${runId} no longer holds #${ticket}, so nothing was published`;
@@ -310,9 +395,29 @@ export function ticketPipeline(options: {
 			});
 			return `#${ticket}: ${reason}`;
 		}
+		const findings = findingsOf(reviews, base, authorizedContent);
+		/** What the run says about findings. A number without one says nothing. */
+		const disputed = (disputes: Dispute[]) =>
+			disputes.flatMap(({ finding, reason }) => {
+				const found = findings[finding - 1];
+				if (!found) return [];
+				const { agent, severity, path, line, problem } = found;
+				const place = { path, ...(line !== undefined && { line }) };
+				return [{ agent, severity, ...place, problem, reason }];
+			});
+		type Said = Parameters<typeof renderAnswer>[0];
+		const save = (said: Said) => factory.answer({ ticket, runId, ...said });
+		/** Puts it beside the reviews, before they start again. */
+		const show = (pullRequest: number, said: Said) =>
+			tracker.commentOnce(pullRequest, `answer-${runId}`, renderAnswer(said));
 		switch (verdict.status) {
 			case "accepted": {
 				const { change, title, description } = verdict;
+				const said: Said = {
+					correction: { title, description },
+					disputes: disputed(verdict.disputes),
+				};
+				if (task === "rework") await save(said);
 				const published = await pulls.publish({
 					record,
 					runId,
@@ -320,12 +425,36 @@ export function ticketPipeline(options: {
 					title,
 					description,
 				});
+				if (task === "rework") await show(published.pullRequest, said);
 				await finish({
 					type: "published",
 					...published,
 					previous: record.head,
 				});
 				return `Published #${published.pullRequest} for #${ticket}`;
+			}
+			case "disputed": {
+				const open = findings.filter(
+					(finding, index) =>
+						isBlocking(finding) &&
+						!verdict.disputes.some((dispute) => dispute.finding === index + 1),
+				);
+				const said: Said = { disputes: disputed(verdict.disputes) };
+				if (
+					open.length ||
+					!said.disputes.length ||
+					record.pullRequest === undefined
+				) {
+					await explain(
+						"A run changed nothing and did not answer what the reviewers found.",
+					);
+					await finish({ type: "failed" });
+					return `The run for #${ticket} answered nothing that was asked`;
+				}
+				await save(said);
+				await show(record.pullRequest, said);
+				await finish({ type: "disputed" });
+				return `The lead of #${record.pullRequest} disputes what the reviews found`;
 			}
 			case "blocked": {
 				const by = await realBlockers(verdict.by);

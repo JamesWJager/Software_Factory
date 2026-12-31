@@ -95,7 +95,7 @@ New work is denied when a concurrency slot, attempt, ticket limit or monthly lim
 
 Runtime is a limit the runtime can enforce. Tokens, requests and costs depend on what the provider reports, so a run can exceed its share before it stops, and the next run sees the difference. Totals say when they include estimates. A run whose use is unknown is charged everything it was given. Months are UTC, and a run counts toward the month it started in.
 
-`maxDisagreementRounds` takes effect with rework. A cap that is not configured is not enforced.
+`maxDisagreementRounds` limits how often an author can dispute what reviewers keep finding. A cap that is not configured is not enforced.
 
 Pause the affected operation when configured thresholds are crossed for repeated implementation failures, CI failures, provider outages, review disputes, excessive ticket creation or spending, repeated rollbacks, or recurring incidents with the same cause. Preserve diagnostics and notify the owner. Critical failures require manual intervention before resumption.
 

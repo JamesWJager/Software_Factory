@@ -656,3 +656,33 @@ it.each([
 		"Invalid ticket event",
 	);
 });
+
+it("reviews a commit again when its author stands by it", () => {
+	const again = after(
+		ready,
+		claimed,
+		published(),
+		reviewed("changes-requested"),
+		claimed,
+		{ type: "disputed", runId: claimed.runId },
+	);
+	expect(again).toMatchObject({ state: "in-review", head: A });
+	expect(again.pastHeads).toBeUndefined();
+	const returned = after(
+		ready,
+		claimed,
+		published(),
+		reviewed("changes-requested"),
+	);
+	expect(apply(returned, { type: "review-outdated", head: A })).toMatchObject({
+		record: { state: "in-review", head: A },
+	});
+	expect(apply(returned, { type: "review-outdated", head: B })).toMatchObject({
+		kind: "stale",
+	});
+	const first = after(ready, claimed);
+	expect(apply(first, { type: "disputed", runId: claimed.runId })).toEqual({
+		kind: "rejected",
+		reason: "invalid-transition",
+	});
+});

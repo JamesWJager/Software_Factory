@@ -5,6 +5,10 @@ import { megabyte } from "../../git/src/index.js";
 const text = z.string().trim().min(1);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
 
+/** The tasks that a run of an agent can have. */
+export const runTaskSchema = z.enum(["implement", "rework", "review"]);
+export type RunTask = z.infer<typeof runTaskSchema>;
+
 /**
  * What a trusted job hands to a run. It holds everything the run may know, so
  * the job that runs an agent has to ask nobody and needs no access to GitHub.
@@ -13,7 +17,7 @@ export const executionRequestSchema = z.strictObject({
 	version: z.literal(1),
 	runId: text,
 	ticket: z.number().int().positive(),
-	task: z.enum(["implement", "review"]),
+	task: runTaskSchema,
 	/** The specialist that does the work. */
 	agent: text,
 	/** The commit the run works on. */
@@ -53,6 +57,26 @@ export const findingSchema = z.strictObject({
 	expected: text.max(2_000),
 });
 export type Finding = z.infer<typeof findingSchema>;
+/** Sorts the worst findings first. */
+export const bySeverity = (a: Finding, b: Finding) =>
+	severities.indexOf(a.severity) - severities.indexOf(b.severity);
+export const placeOf = ({ path, line }: Pick<Finding, "path" | "line">) =>
+	line === undefined ? path : `${path}:${line}`;
+
+/** Why the author of a change does not follow a finding. */
+const disputeSchema = z.strictObject({
+	/** The number that the finding has in the task. */
+	finding: z.number().int().positive(),
+	reason: text.max(2_000),
+});
+export type Dispute = z.infer<typeof disputeSchema>;
+
+const blockedAnswer = z.strictObject({
+	status: z.literal("blocked"),
+	/** The work needs these tickets first. */
+	by: z.array(z.number().int().positive()).min(1).max(20),
+	reason: text.max(2_000),
+});
 
 /** What an agent has to answer for each task. */
 export const answerSchemas = {
@@ -62,12 +86,21 @@ export const answerSchemas = {
 			title: text.max(200),
 			description: text.max(20_000),
 		}),
-		/** The work needs these tickets first. */
+		blockedAnswer,
+	]),
+	rework: z.discriminatedUnion("status", [
 		z.strictObject({
-			status: z.literal("blocked"),
-			by: z.array(z.number().int().positive()).min(1).max(20),
-			reason: text.max(2_000),
+			status: z.literal("completed"),
+			title: text.max(200),
+			description: text.max(20_000),
+			disputes: z.array(disputeSchema).max(50),
 		}),
+		/** The change stays as it is, because every blocking finding is wrong. */
+		z.strictObject({
+			status: z.literal("disputed"),
+			disputes: z.array(disputeSchema).min(1).max(50),
+		}),
+		blockedAnswer,
 	]),
 	review: z.strictObject({
 		status: z.literal("reviewed"),
