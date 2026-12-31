@@ -477,35 +477,77 @@ it("asks a person at once when a conflict leaves nothing to do", async () => {
 	expect(world.given.filter((run) => run.includes("rework"))).toHaveLength(1);
 });
 
-it("lets others go on when an update fails for hours", async () => {
-	const world = await published(Array(4).fill(reviewed()), upToDate);
-	const { github } = world;
-	await world.settle();
+/** Another ticket whose issue is gone, so nothing about it can go on. */
+function lost(world: World, state: string, ticket: number) {
 	const found = world.records(7) as {
 		record: { ticket: number; head: string };
 	};
-	moveOn(world, { "x.md": "x" });
-	github.addIssue(8, {
-		title: "Other",
-		body: "x",
-		labels: [{ name: "ready-to-merge" }],
+	world.github.record(`tickets/${ticket}.json`, {
+		...found,
+		record: {
+			...found.record,
+			ticket,
+			state,
+			head: "a".repeat(40),
+			...(state === "verifying" && { mergeCommit: "c".repeat(40) }),
+		},
+		updates: [
+			{
+				at: new Date().toISOString(),
+				head: "9".repeat(40),
+				onto: "b".repeat(40),
+			},
+		],
 	});
-	const begun = (at: number) =>
-		github.record("tickets/8.json", {
-			...found,
-			record: { ...found.record, ticket: 8, head: "a".repeat(40) },
-			updates: [
-				{
-					at: new Date(at).toISOString(),
-					head: "a".repeat(40),
-					onto: "b".repeat(40),
-				},
-			],
-		});
-	begun(Date.now());
-	await developed(world);
-	expect(merges(world)).toEqual([]);
-	begun(Date.now() - 4 * 3_600_000);
-	await developed(world);
+}
+it.each([
+	"in-review",
+	"needs-rework",
+	"in-progress",
+	"verifying",
+	"ready-to-merge",
+])("does not wait for a ticket in %s whose issue is gone", async (state) => {
+	const world = await published(Array(4).fill(reviewed()), upToDate);
+	await world.settle();
+	lost(world, state, 3);
+	moveOn(world, { "x.md": "x" });
+	await world.tell("issue_comment", {
+		action: "created",
+		issue: {
+			number: world.pull.number,
+			pull_request: {},
+			title: "x",
+			body: "",
+		},
+	});
 	expect(merges(world)).toHaveLength(1);
+});
+
+it("lets others go on when an update fails for hours, whatever moves on", async () => {
+	const world = await published(Array(5).fill(reviewed()), upToDate);
+	const { github } = world;
+	await world.settle();
+	const found = world.records(7) as { record: { head: string } };
+	const old = found.record.head;
+	const hours = (count: number) =>
+		new Date(Date.now() - count * 3_600_000).toISOString();
+	moveOn(world, { "x.md": "x" });
+	github.breakNext("POST", "/merges");
+	await developed(world);
+	const begun = () =>
+		(world.records(7) as { updates: { at: string; onto: string }[] }).updates;
+	const [first] = begun();
+	const main = moveOn(world, { "y.md": "y" });
+	github.breakNext("POST", "/merges");
+	await developed(world);
+	expect(begun()).toEqual([{ at: first?.at, head: old, onto: main }]);
+	// Now it is old enough that the others no longer wait for it.
+	github.record("tickets/7.json", {
+		...(world.records(7) as object),
+		version: 1,
+		updates: [{ ...first, at: hours(4), onto: main }],
+	});
+	await developed(world);
+	expect(merges(world).length).toBeGreaterThan(0);
+	expect(world.labels()).toEqual(["in-review"]);
 });

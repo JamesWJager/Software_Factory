@@ -61,6 +61,11 @@ export async function readChange(
 		merge === undefined
 			? { commit: start.base, conflicts: [] }
 			: await mergeCommits(source, start.base, merge);
+	/** Where both sides of a merge come from. */
+	const common =
+		merge === undefined
+			? start.base
+			: (await git(source, ["merge-base", start.base, merge])).trim();
 	const copy = await copyCommit(source, base);
 	const { root, inCopy } = copy;
 	const read: Git = (...args) => inCopy(...args).catch(blame);
@@ -84,8 +89,8 @@ export async function readChange(
 		await requireSameTree(copy, base, tree, edits);
 		await requireDistinct(read, base, proposed);
 		if (merge !== undefined)
-			for (const side of [start.base, merge])
-				await inCopy("fetch", "-q", "--no-tags", "--depth=1", source, side);
+			for (const other of [start.base, merge, common])
+				await inCopy("fetch", "-q", "--no-tags", "--depth=1", source, other);
 		const lines = await countLines(read, base, {
 			sides: merge === undefined ? [] : [start.base, merge],
 			conflicts,
@@ -99,23 +104,24 @@ export async function readChange(
 		if (merge !== undefined) {
 			await requireResolved(read, conflicts, {
 				sides: [start.base, merge],
+				common,
 				start: base,
 				kept,
 			});
 			// What the default branch brought is there already.
-			published = await compare(read, `${merge}^{tree}`, tree, Infinity);
-			if (!published.length)
-				throw new NeedsPerson(
-					"Nothing is left of the change, because the default branch has the same files. A person has to decide whether the ticket is done",
-				);
 			try {
+				published = await compare(read, `${merge}^{tree}`, tree, Infinity);
 				requireOrdinary(published);
 			} catch (error) {
 				if (!(error instanceof Refusal)) throw error;
 				throw new NeedsPerson(
-					`A person has to resolve this conflict, because the pull request already has a file that agents may not publish. ${error.message}`,
+					`A person has to resolve this conflict, because agents may not publish everything that the pull request holds. ${error.message}`,
 				);
 			}
+			if (!published.length)
+				throw new NeedsPerson(
+					"Nothing is left of the change, because the default branch has the same files. A person has to decide whether the ticket is done",
+				);
 		}
 		const files: Change["files"] = [];
 		for (const { path, mode, blob } of published)
@@ -159,10 +165,12 @@ async function requireResolved(
 	conflicts: string[],
 	{
 		sides,
+		common,
 		start,
 		kept,
 	}: {
 		sides: [string, string];
+		common: string;
 		start: string;
 		kept: string[];
 	},
@@ -190,11 +198,11 @@ async function requireResolved(
 
 	const find = async (revision: string, path: string) => {
 		const listed = await read("ls-tree", "-z", revision, "--", path);
-		if (listed.includes(" commit "))
+		if (listed.startsWith("160000 "))
 			throw new NeedsPerson(
 				`A person has to resolve this conflict, because ${printable(path)} is another repository`,
 			);
-		if (!listed.includes(" blob "))
+		if (!/^\d+ blob /.test(listed))
 			return { listed: undefined, around: 0, between: 0 };
 		const text = await read("cat-file", "blob", `${revision}:${path}`);
 		const count = (marks: RegExp) => text.match(marks)?.length ?? 0;
@@ -205,10 +213,11 @@ async function requireResolved(
 		const now = await find(proposed, path);
 		// A document can have such lines of its own, for example under a heading.
 		const [a, b] = [await find(own, path), await find(theirs, path)];
+		const shared = (await find(common, path)).between;
 		if (!now.listed) continue;
 		if (
 			now.around > Math.max(a.around, b.around) ||
-			now.between > a.between + b.between ||
+			now.between > Math.max(0, a.between + b.between - shared) ||
 			movedAside.test(path)
 		)
 			throw new Refusal(`It left a conflict in ${name}`);

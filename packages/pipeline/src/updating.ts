@@ -46,17 +46,29 @@ export function updateSteps(options: {
 		for (const { ticket, message } of problems) left(ticket, message);
 		const answer = () => notes.join("\n") || undefined;
 
-		const begun = line.find(({ isBegun }) => isBegun);
-		// Another one goes through its checks and reviews.
-		if (begun && !isFinished(begun)) return answer();
-		// What was merged last is not known to work yet.
-		if (line.some(({ state }) => state === "verifying")) return answer();
+		const ignored: number[] = [];
+		let begun: InLine | undefined;
+		for (const change of line) {
+			// What was merged last is not known to work yet.
+			if (!change.isBegun && change.state !== "verifying") continue;
+			try {
+				// Nobody waits for a ticket that cannot go on, for example because
+				// its issue is gone.
+				await factory.sync(change.ticket);
+				// Another one goes through its checks and reviews.
+				if (!isFinished(change)) return answer();
+				begun = change;
+			} catch (error) {
+				left(change.ticket, messageOf(error));
+				ignored.push(change.ticket);
+			}
+		}
 		// Whoever has to approve a change should see the commit they can merge, so
 		// those come last.
 		for (const state of ["ready-to-merge", "needs-approval"]) {
 			const behind: Behind[] = [];
 			for (const change of begun ? [begun] : line) {
-				if (change.state !== state) continue;
+				if (change.state !== state || ignored.includes(change.ticket)) continue;
 				try {
 					const onto = await pulls.missing(change.head);
 					// This one can be merged as it is, which puts the others behind.
@@ -69,7 +81,7 @@ export function updateSteps(options: {
 			for (const change of behind)
 				try {
 					if (!(await isPossible(change))) continue;
-					const note = await bringUpToDate(change, runId);
+					const note = await bringUpToDate(change, runId, ignored);
 					if (note === undefined) continue;
 					notes.push(note);
 					return answer();
@@ -111,11 +123,13 @@ export function updateSteps(options: {
 	async function bringUpToDate(
 		change: Behind,
 		runId: string,
+		ignored: number[],
 	): Promise<string | undefined> {
 		const { ticket, head, onto, pullRequest } = change;
 		// Somebody may have merged, approved or changed it just now.
 		await factory.sync(ticket);
-		if (!(await factory.beginUpdate({ ticket, head, onto }))) return undefined;
+		if (!(await factory.beginUpdate({ ticket, head, onto, ignored })))
+			return undefined;
 		const { record } = await factory.read(ticket);
 		if (record?.head !== head) return undefined;
 		const outcome = await pulls.bringUpToDate(record, onto);
@@ -147,10 +161,16 @@ export function updateSteps(options: {
 			});
 			return `Only a person can bring #${ticket} up to date`;
 		}
-		if (outcome === "moved") await factory.refuseUpdate(ticket, head);
 		// Its new commit starts the checks and reviews again.
 		await factory.sync(ticket);
-		if (outcome === "moved") return `#${ticket} has a new commit`;
+		if (outcome === "moved") {
+			// Either somebody pushed, or another job made this very update.
+			const { record: now } = await factory.read(ticket);
+			if (now?.head && now.head !== head)
+				if ((await pulls.missing(now.head)) === onto)
+					await factory.refuseUpdate(ticket, head);
+			return `#${ticket} has a new commit`;
+		}
 		await pulls.commentOnce(
 			pullRequest,
 			`update-${onto}`,

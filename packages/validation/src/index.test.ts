@@ -910,6 +910,32 @@ describe("a change that is merged with the default branch", () => {
 		}
 	});
 
+	it("finds what is left of a conflict under a heading that both sides have", async () => {
+		const { source, resolve, side } = diverged();
+		const about = "Title\n=======\n";
+		const path = "docs/how to commit code.md";
+		const start = side("base", () => write(source, path, `${about}old\n`));
+		const from = (name: string, content: string) => {
+			git(source, "checkout", "-q", "-b", name, start);
+			write(source, path, `${about}${content}\n`);
+			git(source, "commit", "-qam", name);
+			return git(source, "rev-parse", "HEAD");
+		};
+		const merge = from("one", "theirs");
+		const own = from("two", "ours");
+		const settle = (content: string) =>
+			resolve(merge, (root) => write(root, path, `${about}${content}`), {
+				start: own,
+			});
+		expect(await settle("ours\n=======\ntheirs\n")).toMatchObject({
+			status: "rejected",
+			reason: `It left a conflict in ${path}`,
+		});
+		expect(await settle("ours\ntheirs\n")).toMatchObject({
+			status: "accepted",
+		});
+	});
+
 	it("finds marks that were moved to another file", async () => {
 		const { source, change, resolve } = diverged();
 		const merge = change(() => write(source, "src/a.ts", "theirs\n"));

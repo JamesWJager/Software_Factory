@@ -38,6 +38,7 @@ async function updated(
 	const factory = {
 		changesInLine: async () => ({ line: tickets, problems }),
 		beginUpdate: async () => true,
+		refuseUpdate: async () => {},
 		sync: async (ticket: number) => {
 			if (gone.includes(ticket)) throw Error("Gone");
 		},
@@ -164,4 +165,17 @@ it("says again that a person has to act, in case nobody saw it", async () => {
 	]);
 	expect(merged).toEqual([]);
 	expect(comments).toEqual([101]);
+});
+
+it("does not wait for a change that cannot go on", async () => {
+	const { merged, note } = await updated(
+		[
+			change(1, "in-review", { isBegun: true, updates: earlier }),
+			change(2, "verifying"),
+			change(3, "ready-to-merge"),
+		],
+		{ gone: [1, 2] },
+	);
+	expect(merged).toEqual([3]);
+	expect(note).toContain("#1 is left out: Gone");
 });

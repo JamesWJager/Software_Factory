@@ -1432,8 +1432,10 @@ export function ticketOrchestrator(options: {
 		ticket: number;
 		head: string;
 		onto: string;
+		/** Tickets that cannot go on, so nobody waits for them. */
+		ignored?: number[];
 	}): Promise<boolean> {
-		const { ticket, head, onto } = input;
+		const { ticket, head, onto, ignored = [] } = input;
 		return update(ticket, async (state, base) => {
 			const current = known(state, ticket);
 			const { updates = [], record } = current;
@@ -1442,13 +1444,20 @@ export function ticketOrchestrator(options: {
 			if (
 				record.head !== head ||
 				!finished.includes(record.state) ||
-				line.some((other) => other.isBegun && other.ticket !== ticket)
+				line.some(
+					(other) =>
+						other.isBegun &&
+						other.ticket !== ticket &&
+						!ignored.includes(other.ticket),
+				)
 			)
 				return { message, result: false };
 			const last = updates.at(-1);
 			const isInterrupted = last?.head === head && !last.conflict;
 			if (isInterrupted && last.onto === onto) return { message, result: true };
-			const entry = { at: now().toISOString(), head, onto };
+			// The time stays, so that one that always fails lets others go on.
+			const at = isInterrupted ? last.at : now().toISOString();
+			const entry = { at, head, onto };
 			// The default branch moved on before an interrupted one got anywhere.
 			const earlier = isInterrupted ? updates.slice(0, -1) : updates;
 			return {

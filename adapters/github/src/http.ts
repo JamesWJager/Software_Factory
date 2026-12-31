@@ -93,7 +93,11 @@ export class GitHubError extends Error {
 		return new GitHubError(
 			message,
 			request,
-			limited ? "rate-limited" : "invalid",
+			limited
+				? "rate-limited"
+				: reasons.some(({ type }) => type === "FORBIDDEN")
+					? "forbidden"
+					: "invalid",
 			false,
 			retryAt,
 		);

@@ -179,9 +179,11 @@ it("reports what the GraphQL API refuses inside an answer that looks fine", asyn
 		}));
 	const mutate = () =>
 		client.mutate("mutation", {}, z.object({})).catch((e) => e);
+	refuse("UNPROCESSABLE");
+	expect(await mutate()).toMatchObject({ kind: "invalid" });
 	refuse("FORBIDDEN");
 	expect(await mutate()).toMatchObject({
-		kind: "invalid",
+		kind: "forbidden",
 		mayHaveSucceeded: false,
 		message: "GitHub refused POST /graphql: No",
 	});
