@@ -15,8 +15,8 @@ Use the [specification catalog](specs/README.md) to trace each phase to existing
 | 8 | [Implementation](specs/agent-execution.md) | Open one evidenced PR for an eligible ticket |
 | 9 | [Independent review](specs/review-and-certification.md) | Rework on the same PR and recheck the new revision |
 | 10 · v0.1.0 | [Certification](spec.md) | Complete the checklist below |
-| 11 · v0.2.0 | [Automatic merge](specs/v0.2.0.md) | Serialize merges and recover failed integration |
-| 12 · v0.3.0 | [Prompt intake](specs/v0.3.0.md) | Convert one prompt to approved dependent tickets |
+| 11 · v0.2.0 | [Automatic merge](specs/v0.2.0.md) | Serialize merges, recover failed integration, upgrade a v0.1.0 project and stop work with a switch |
+| 12 · v0.3.0 | [Prompt intake](specs/v0.3.0.md) | Convert one idea, submitted as an issue, to approved dependent tickets |
 | 13 · v0.4.0 | [Provider choice](specs/v0.4.0.md) | Run the same contract against a second provider |
 | 14 · v0.5.0 | [Staging](specs/v0.5.0.md) | Promote exactly the tested candidate |
 | 15 · v0.6.0 | [Deployments](specs/v0.6.0.md) | Verify a deployment through a provider |
