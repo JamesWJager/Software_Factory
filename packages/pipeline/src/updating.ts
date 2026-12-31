@@ -184,7 +184,7 @@ export function updateSteps(options: {
 		await pulls.commentOnce(
 			pullRequest,
 			`update-${onto}`,
-			`The default branch moved on, so the factory merged its commit ${onto} into this pull request. The checks and reviews run again on the result, and an earlier approval no longer counts.`,
+			`The default branch moved on, so the factory merged its commit ${onto} into this pull request. The checks and reviews run again on the result, and an earlier approval no longer counts, even if GitHub still shows it.`,
 		);
 		return `#${ticket} is brought up to date`;
 	}

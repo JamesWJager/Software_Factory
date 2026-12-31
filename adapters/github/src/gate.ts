@@ -21,8 +21,11 @@ const statusSchema = z.object({
 const reviewSchema = z.object({
 	state: z.string(),
 	commit_id: z.string().nullish(),
+	submitted_at: z.string().nullish(),
 	user: z.object({ login: z.string(), type: z.string() }).nullable(),
 });
+
+const suiteSchema = z.object({ created_at: z.string() });
 
 /** What GitHub's conclusions say about a change. Anything else is a failure. */
 const conclusions: Record<string, ProjectCheck["state"]> = {
@@ -88,6 +91,20 @@ export function gateReader(
 		];
 	}
 
+	/**
+	 * When a commit reached GitHub, by GitHub's clock. Every App that reports
+	 * checks gets a suite at that moment, and one that was installed later adds its
+	 * own later. The date in the commit is whatever its author's computer said.
+	 */
+	async function pushedAt(head: string) {
+		const suites = await client.list(
+			`/commits/${head}/check-suites`,
+			suiteSchema,
+			"check_suites",
+		);
+		return Math.min(...suites.map((suite) => Date.parse(suite.created_at)));
+	}
+
 	return {
 		/**
 		 * The latest result of every check that the project runs on a commit.
@@ -105,7 +122,9 @@ export function gateReader(
 
 		/**
 		 * What people with write access decided in reviews on GitHub. An approval
-		 * covers one commit. An objection stands until the person who made it, or
+		 * covers one commit, and has to be younger than that commit. After an update
+		 * from the default branch, GitHub moves an approval along to the new commit,
+		 * which nobody has looked at. An objection stands until the person who made it, or
 		 * somebody who dismisses it, takes it back.
 		 */
 		async people(pullRequest: number, head: string) {
@@ -119,8 +138,12 @@ export function gateReader(
 					latest.set(review.user.login, review);
 			let approvedBy: string | undefined;
 			const objections: string[] = [];
-			for (const [login, { state, commit_id: commit }] of latest) {
-				const approves = state === "APPROVED" && commit === head;
+			for (const [login, review] of latest) {
+				const { state, commit_id: commit, submitted_at: submitted } = review;
+				const approves =
+					state === "APPROVED" &&
+					commit === head &&
+					Date.parse(submitted ?? "") > (await pushedAt(head));
 				const objects = state === "CHANGES_REQUESTED";
 				if ((!approves && !objects) || !(await canWrite(login))) continue;
 				if (objects) objections.push(login);

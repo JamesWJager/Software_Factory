@@ -129,9 +129,12 @@ export class FakeGitHub {
 			commit_id: string;
 			event: string;
 			state?: string;
+			submitted_at?: string;
 			user: User;
 		}[]
 	>();
+	/** When each commit was pushed, as the check suites of GitHub show it. */
+	readonly pushedAt = new Map<string, string>();
 	/** Messages that would start a workflow, in order. */
 	readonly dispatches: { event_type: string; client_payload: object }[] = [];
 	pageSize = 100;
@@ -476,7 +479,28 @@ export class FakeGitHub {
 		this.rawCommits.set(sha, text);
 		const commit = { sha, tree, parents, message };
 		this.commits.set(sha, commit);
+		this.pushedAt.set(sha, this.now.toISOString());
 		return commit;
+	}
+	/** Somebody decides about a commit of a pull request, a minute later. */
+	review(
+		pullRequest: number,
+		state: string,
+		commit: string,
+		user: User = { login: "owner", type: "User" },
+	) {
+		this.now = new Date(this.now.getTime() + 60_000);
+		this.reviews.set(pullRequest, [
+			...(this.reviews.get(pullRequest) ?? []),
+			{
+				state,
+				commit_id: commit,
+				submitted_at: this.now.toISOString(),
+				body: "",
+				event: "",
+				user,
+			},
+		]);
 	}
 	isAncestor(ancestor: string, descendant: string): boolean {
 		return (
@@ -672,6 +696,11 @@ export class FakeGitHub {
 				input.commit_message ?? "Merge",
 			);
 			this.refs.set(`refs/heads/${input.base}`, made.sha);
+			// GitHub takes an approval along when the pull request still changes the
+			// same. It then names a commit that the person never saw.
+			for (const review of [...this.reviews.values()].flat())
+				if (review.state === "APPROVED" && review.commit_id === ours)
+					review.commit_id = made.sha;
 			return { status: 201, body: made };
 		});
 		this.route("GET", "/compare/:range", ([range = ""]) => {
@@ -765,6 +794,19 @@ export class FakeGitHub {
 							})),
 						],
 					};
+		});
+		this.route("GET", "/commits/:sha/check-suites", ([sha = ""]) => {
+			const pushed = this.pushedAt.get(sha);
+			return {
+				list: "check_suites",
+				body: pushed
+					? [
+							// An App can add its own long after the push.
+							{ created_at: "2099-01-01T00:00:00Z" },
+							{ created_at: pushed },
+						]
+					: [],
+			};
 		});
 		this.route("GET", "/commits/:sha/status", () => ({
 			list: "statuses",

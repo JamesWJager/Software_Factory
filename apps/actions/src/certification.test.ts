@@ -113,16 +113,7 @@ it("rehearses the certification of a release", async () => {
 
 	// A person approves this commit and merges it.
 	expect(eligibility()?.conclusion).toBe("action_required");
-	github.reviews.set(pull.number, [
-		...(github.reviews.get(pull.number) ?? []),
-		{
-			state: "APPROVED",
-			commit_id: head(),
-			body: "",
-			event: "",
-			user: { login: "owner", type: "User" },
-		},
-	]);
+	github.review(pull.number, "APPROVED", head());
 	await tell("schedule");
 	expect(eligibility()).toMatchObject({
 		conclusion: "success",

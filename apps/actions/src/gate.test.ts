@@ -43,11 +43,7 @@ function decide(
 	state: string,
 	{ by = "owner", head = world.head(), type = "User" } = {},
 ) {
-	const { github, pull } = world;
-	github.reviews.set(pull.number, [
-		...(github.reviews.get(pull.number) ?? []),
-		{ state, commit_id: head, body: "", event: "", user: { login: by, type } },
-	]);
+	world.github.review(world.pull.number, state, head, { login: by, type });
 }
 /** Somebody comments on the pull request, so the factory looks at it. */
 const comment = ({ tell, pull }: World) =>

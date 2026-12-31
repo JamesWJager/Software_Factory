@@ -86,7 +86,7 @@ export function gateCheck(
 				conclusion: "action_required" as const,
 				title: "A human has to approve",
 				summary:
-					"The reviews found nothing blocking. Somebody with write access has to approve exactly this commit in a review on GitHub.",
+					"The reviews found nothing blocking. Somebody with write access has to approve exactly this commit in a review on GitHub. An approval from before this commit does not count, even if GitHub still shows it.",
 			};
 		case "needs-rework":
 			return {

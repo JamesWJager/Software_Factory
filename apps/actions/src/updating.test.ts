@@ -44,18 +44,8 @@ const comments = ({ github, pull }: World) =>
 	(github.comments.get(pull.number) ?? []).map(({ body }) => body);
 const merges = ({ github }: World) =>
 	github.writes.filter(({ path }) => path.endsWith("/merges"));
-function approve({ github, pull, head }: World) {
-	github.reviews.set(pull.number, [
-		...(github.reviews.get(pull.number) ?? []),
-		{
-			state: "APPROVED",
-			commit_id: head(),
-			body: "",
-			event: "",
-			user: { login: "owner", type: "User" },
-		},
-	]);
-}
+const approve = ({ github, pull, head }: World) =>
+	github.review(pull.number, "APPROVED", head());
 
 it.each([
 	reviewing,
@@ -106,6 +96,14 @@ it("asks for a new approval of a protected change after an update", async () => 
 	await world.settle();
 	expect(world.labels()).toEqual(["needs-approval"]);
 	expect(gate(world)?.conclusion).toBe("action_required");
+	// GitHub shows the earlier approval at the new commit.
+	expect(
+		world.github.reviews
+			.get(world.pull.number)
+			?.filter(({ state }) => state === "APPROVED"),
+	).toMatchObject([{ commit_id: world.head() }]);
+	await world.tell("schedule");
+	expect(world.labels()).toEqual(["needs-approval"]);
 	approve(world);
 	await world.tell("schedule");
 	expect(world.labels()).toEqual(["ready-to-merge"]);
