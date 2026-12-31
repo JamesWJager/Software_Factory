@@ -169,7 +169,11 @@ it("keeps each credential in one environment", () => {
 	expect(credentialsOf(parseProjectConfig("{}"))).toEqual([]);
 });
 
-const secrets = { engineering: "APP_KEY", provider: "CLAUDE_KEY" };
+const secrets = {
+	engineering: "APP_KEY",
+	provider: "CLAUDE_KEY",
+	review: "REVIEW_KEY",
+};
 const working = { ...entryPoint, secrets };
 type Definition = {
 	inputs: Record<string, { required?: boolean }>;
@@ -194,9 +198,9 @@ it("gives each job only the credential and the environment it needs", () => {
 	]);
 	const contents = { contents: "read" };
 	expect(uses).toEqual([
-		["decide", "factory-trusted", contents, ["APP_KEY"]],
+		["decide", "factory-trusted", contents, ["APP_KEY", "REVIEW_KEY"]],
 		["agent", "factory-agents", contents, ["CLAUDE_KEY"]],
-		["publish", "factory-trusted", contents, ["APP_KEY"]],
+		["publish", "factory-trusted", contents, ["APP_KEY", "REVIEW_KEY"]],
 	]);
 	// A trusted job never checks out what a pull request proposes.
 	const checkouts = Object.values(jobs)
@@ -213,6 +217,10 @@ it("gives each job only the credential and the environment it needs", () => {
 	});
 	expect(readAdjustments(text, entryPoint)).toHaveProperty("problem");
 	expect(writtenSecrets(text)).toEqual(secrets);
+	const { review: _, ...withoutReview } = secrets;
+	const fewer = renderEntryPoint({ ...entryPoint, secrets: withoutReview });
+	expect(fewer).not.toContain("review-key");
+	expect(writtenSecrets(fewer)).toEqual(withoutReview);
 	expect(writtenSecrets(rendered)).toBeUndefined();
 	expect(writtenSecrets("a: [")).toBeUndefined();
 });

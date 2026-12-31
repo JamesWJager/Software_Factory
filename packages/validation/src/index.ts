@@ -9,6 +9,7 @@ import {
 	type ExecutionRequest,
 	exceededLimit,
 	executionReportSchema,
+	type Finding,
 	largestChange,
 	reportFile,
 	usedUp,
@@ -31,6 +32,8 @@ export type Verdict = {
 			/** What a person has to approve before this can be merged. */
 			approval: ReturnType<typeof assessChange>;
 	  }
+	/** Nobody has judged the findings. They only have the agreed form. */
+	| { status: "reviewed"; summary: string; findings: Finding[] }
 	/** Other tickets have to come first. */
 	| { status: "blocked"; by: number[]; reason: string }
 	| { status: "rejected" | "infrastructure-failure"; reason: string }
@@ -96,7 +99,14 @@ export async function validateRun(options: {
 		if (!answer) throw new Refusal("The run succeeded without an answer");
 		if (hasChange && !request.canEdit)
 			throw new Refusal("The run was not allowed to change anything");
+		if ((answer.status === "reviewed") !== (request.task === "review"))
+			throw new Refusal("The answer belongs to another task");
 		const settlement = settle("succeeded", spent);
+		if (answer.status === "reviewed") {
+			if (hasChange) throw new Refusal("The review left a change");
+			const { summary, findings } = answer;
+			return { status: "reviewed", settlement, summary, findings };
+		}
 		if (answer.status === "blocked") {
 			if (hasChange) throw new Refusal("The run is blocked but left a change");
 			const { by, reason } = answer;

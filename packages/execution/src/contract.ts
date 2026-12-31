@@ -13,11 +13,13 @@ export const executionRequestSchema = z.strictObject({
 	version: z.literal(1),
 	runId: text,
 	ticket: z.number().int().positive(),
-	task: z.enum(["implement"]),
+	task: z.enum(["implement", "review"]),
 	/** The specialist that does the work. */
 	agent: text,
 	/** The commit the run works on. */
 	base: commit,
+	/** The commit a change under review starts from. The agent can compare. */
+	against: commit.optional(),
 	/** Without this, nothing the agent changes is handed over. */
 	canEdit: z.boolean(),
 	/** Written or approved by people with authority. */
@@ -31,6 +33,26 @@ export const executionRequestSchema = z.strictObject({
 	}),
 });
 export type ExecutionRequest = z.infer<typeof executionRequestSchema>;
+
+/** From the worst to the least. */
+export const severities = ["critical", "major", "minor", "suggestion"] as const;
+const blocking: readonly string[] = ["critical", "major"];
+/** Whether a finding keeps a change from being merged. */
+export const isBlocking = ({ severity }: Pick<Finding, "severity">) =>
+	blocking.includes(severity);
+/** A problem in a change, with everything somebody needs to act on it. */
+export const findingSchema = z.strictObject({
+	severity: z.enum(severities),
+	path: text.max(500),
+	line: z.number().int().positive().optional(),
+	/** What goes wrong, and when. */
+	problem: text.max(2_000),
+	/** What shows it, such as a failing command or the lines involved. */
+	evidence: text.max(4_000),
+	/** What should happen instead. */
+	expected: text.max(2_000),
+});
+export type Finding = z.infer<typeof findingSchema>;
 
 /** What an agent has to answer for each task. */
 export const answerSchemas = {
@@ -47,6 +69,12 @@ export const answerSchemas = {
 			reason: text.max(2_000),
 		}),
 	]),
+	review: z.strictObject({
+		status: z.literal("reviewed"),
+		/** What was checked, how, and what could not be. */
+		summary: text.max(5_000),
+		findings: z.array(findingSchema).max(50),
+	}),
 };
 export type AgentAnswer = z.infer<
 	(typeof answerSchemas)[keyof typeof answerSchemas]

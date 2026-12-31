@@ -43,6 +43,11 @@ export function verifyRuntime(input: {
 			problems.push(
 				`${lockPath} does not fit this factory revision, the configuration or the project's own agents and skills. Run setup to update it`,
 			);
+		const { engineering, review } = config.identities;
+		if (engineering && !review && config.autonomyLevel >= 3)
+			problems.push(
+				"Autonomy level 3 lets the factory review, which needs identities.review",
+			);
 		const problem = assessWorkflow(factoryRoot, projectRoot, config, revision);
 		if (problem) problems.push(problem);
 	} catch (error) {

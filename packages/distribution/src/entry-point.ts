@@ -44,7 +44,12 @@ export type EntryPoint = {
 	/** Names of the secrets. Without all of them, the factory cannot work yet. */
 	secrets?: EntryPointSecrets | undefined;
 };
-export type EntryPointSecrets = { engineering: string; provider: string };
+export type EntryPointSecrets = {
+	engineering: string;
+	provider: string;
+	/** Only for a project that lets the factory review. */
+	review?: string;
+};
 
 /** The secrets a workflow needs, once the project has named every one. */
 export function entryPointSecrets({
@@ -53,7 +58,10 @@ export function entryPointSecrets({
 }: ProjectConfig): EntryPointSecrets | undefined {
 	const engineering = identities.engineering?.privateKeySecret;
 	const provider = credentials.providerSecret;
-	return engineering && provider ? { engineering, provider } : undefined;
+	const review = identities.review?.privateKeySecret;
+	return engineering && provider
+		? { engineering, provider, ...(review && { review }) }
+		: undefined;
 }
 
 const minutes = z.number().int().min(1).max(360);
@@ -98,9 +106,15 @@ function workflow(
 				steps: [checkout(), runtime],
 			}),
 		};
-	const handoff = {
-		base: expression("needs.decide.outputs.base"),
-		request: expression("needs.decide.outputs.request"),
+	const handoff = Object.fromEntries(
+		["base", "history", "request"].map((output) => [
+			output,
+			expression(`needs.decide.outputs.${output}`),
+		]),
+	);
+	const appKeys = {
+		"engineering-key": secret(secrets.engineering),
+		...(secrets.review && { "review-key": secret(secrets.review) }),
 	};
 	return {
 		name,
@@ -121,7 +135,7 @@ function workflow(
 				environment: trustedEnvironment,
 				permissions: contents,
 				outputs: Object.fromEntries(
-					["trusted", "base", "request"].map((output) => [
+					["trusted", "base", "history", "request", "runs"].map((output) => [
 						output,
 						expression(`steps.factory.outputs.${output}`),
 					]),
@@ -132,20 +146,24 @@ function workflow(
 					}),
 					{
 						id: "factory",
-						...stage("decide", {
-							"engineering-key": secret(secrets.engineering),
-						}),
+						...stage("decide", appKeys),
 					},
 				],
 			}),
 			...job("agent", 90, {
 				needs: "decide",
 				if: "needs.decide.outputs.request != ''",
+				// Each run of an agent gets a machine of its own.
+				strategy: {
+					"fail-fast": false,
+					matrix: { run: expression("fromJSON(needs.decide.outputs.runs)") },
+				},
 				environment: agentEnvironment,
 				permissions: contents,
 				steps: [
 					stage("agent", {
 						...handoff,
+						run: expression("matrix.run"),
 						"provider-key": secret(secrets.provider),
 					}),
 				],
@@ -160,7 +178,7 @@ function workflow(
 					checkout({ ref: expression("needs.decide.outputs.trusted") }),
 					stage("publish", {
 						...handoff,
-						"engineering-key": secret(secrets.engineering),
+						...appKeys,
 					}),
 				],
 			}),
@@ -212,13 +230,19 @@ export function writtenSecrets(text: string): EntryPointSecrets | undefined {
 			steps.map((step) => step.with),
 		),
 	);
-	const [engineering, provider] = ["engineering-key", "provider-key"].map(
+	const [engineering, provider, review] = [
+		"engineering-key",
+		"provider-key",
+		"review-key",
+	].map(
 		(input) =>
 			/^\$\{\{ secrets\.([A-Z_][A-Z0-9_]*) \}\}$/.exec(
 				String(inputs[input]),
 			)?.[1],
 	);
-	return engineering && provider ? { engineering, provider } : undefined;
+	return engineering && provider
+		? { engineering, provider, ...(review && { review }) }
+		: undefined;
 }
 
 /**

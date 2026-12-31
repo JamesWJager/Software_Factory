@@ -6,6 +6,7 @@ import {
 	ledgerSchema,
 } from "../../budget/src/index.js";
 import { parseInput } from "../../contracts/src/index.js";
+import { findingSchema } from "../../execution/src/index.js";
 import {
 	plannedOperationSchema,
 	ticketRecordSchema,
@@ -38,12 +39,34 @@ export const ticketDocumentSchema = z.strictObject({
 	assessedGrant: z.string().min(1).optional(),
 	/** The words that were assessed and only lack an authorization. */
 	awaitingAuthorization: digest.optional(),
+	/** Agents that worked on the change. None of them may review it. */
+	workers: z.array(z.string().min(1)).optional(),
+	/** Reviews of a commit, under way or done. Another commit needs its own. */
+	reviews: z
+		.array(
+			z.strictObject({
+				runId: z.string().min(1),
+				agent: z.string().min(1),
+				head: z.string().regex(/^[a-f0-9]{40}$/),
+				/** The words of the ticket that the change is judged by. */
+				content: digest,
+				result: z
+					.strictObject({
+						at: z.iso.datetime(),
+						summary: z.string(),
+						findings: z.array(findingSchema),
+					})
+					.optional(),
+			}),
+		)
+		.optional(),
 	/** Work that was started and has not shown up yet. */
 	scheduled: z
 		.strictObject({ operation: plannedOperationSchema, at: z.iso.datetime() })
 		.optional(),
 });
 export type TicketDocument = z.infer<typeof ticketDocumentSchema>;
+export type Review = NonNullable<TicketDocument["reviews"]>[number];
 
 const ledgerDocumentSchema = z.strictObject({
 	version: z.literal(1),

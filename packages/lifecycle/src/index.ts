@@ -351,7 +351,11 @@ export function transition(
 				);
 			if (event.outcome === "blocked")
 				return moveTo("blocked", { blockedBy: event.by });
-			return queue({ authorizedBy: event.authorizedBy });
+			// What a pull request has now decides whether it needs rework at all.
+			return record.head !== undefined &&
+				authorize(config, "reviewer", "recommend-approval").allowed
+				? toReview(record.head)
+				: queue({ authorizedBy: event.authorizedBy });
 		case "clarified":
 			return moveTo("needs-triage");
 		case "unblocked":

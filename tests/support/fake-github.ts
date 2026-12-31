@@ -61,6 +61,7 @@ type Handler = (match: string[], request: GitHubRequest) => unknown;
 
 const notFound = { status: 404, body: { message: "Not Found" } };
 export const app: User = { login: "factory-engineering[bot]", type: "Bot" };
+export const reviewApp: User = { login: "factory-review[bot]", type: "Bot" };
 
 /**
  * An in-memory GitHub for one repository. Shapes and status codes follow real
@@ -86,6 +87,8 @@ export class FakeGitHub {
 	readonly blobs = new Map<string, Buffer>();
 	readonly trees = new Map<string, Files>();
 	readonly commits = new Map<string, Commit>();
+	/** Commits made here, the way Git stores them. */
+	readonly rawCommits = new Map<string, string>();
 	/** Full reference names, such as `refs/heads/main`, to commits. */
 	readonly refs = new Map<string, string>();
 	readonly labels: { name: string; description: string | null }[] = [];
@@ -97,6 +100,11 @@ export class FakeGitHub {
 	now = new Date("2027-03-10T12:00:00Z");
 	readonly pulls = new Map<number, Pull>();
 	readonly checkRuns: CheckRun[] = [];
+	/** Reviews by pull request. */
+	readonly reviews = new Map<
+		number,
+		{ body: string; commit_id: string; event: string; user: User }[]
+	>();
 	/** Messages that would start a workflow, in order. */
 	readonly dispatches: { event_type: string; client_payload: object }[] = [];
 	pageSize = 100;
@@ -367,9 +375,11 @@ export class FakeGitHub {
 		return sha;
 	}
 	addCommit(tree: string, parents: string[], message: string) {
-		// Real commits carry their time, so two of them are never the same.
-		const text = `time ${this.id()}\ntree ${tree}\n${parents.map((p) => `parent ${p}\n`).join("")}\n${message}`;
+		// Commits carry their time, so two of them are never the same.
+		const person = `Somebody <somebody@localhost> ${this.id()} +0000`;
+		const text = `tree ${tree}\n${parents.map((p) => `parent ${p}\n`).join("")}author ${person}\ncommitter ${person}\n\n${message}`;
 		const sha = gitObject("commit", Buffer.from(text));
+		this.rawCommits.set(sha, text);
 		const commit = { sha, tree, parents, message };
 		this.commits.set(sha, commit);
 		return commit;
@@ -510,6 +520,47 @@ export class FakeGitHub {
 		this.route("GET", "/pulls/:n", ([n]) => {
 			const pull = this.pulls.get(Number(n));
 			return pull ? { body: describe(pull) } : notFound;
+		});
+		this.route("GET", "/pulls/:n/reviews", ([n]) => ({
+			body: this.reviews.get(Number(n)) ?? [],
+		}));
+		this.route("POST", "/pulls/:n/reviews", ([n], { body }) => {
+			const review = body as { body: string; commit_id: string; event: string };
+			if (!this.commits.has(review.commit_id)) return invalid("Not Found");
+			this.reviews.set(Number(n), [
+				...(this.reviews.get(Number(n)) ?? []),
+				{ ...review, user: reviewApp },
+			]);
+			return { body: review };
+		});
+		this.route("GET", "/compare/:range", ([range = ""]) => {
+			const [base = "", head = ""] = range.split("...");
+			const ancestors = (sha: string): string[] => [
+				sha,
+				...(this.commits.get(sha)?.parents ?? []).flatMap(ancestors),
+			];
+			const mine = ancestors(head);
+			const from = ancestors(this.branch(base) ?? base).find((sha) =>
+				mine.includes(sha),
+			);
+			const files = (sha = "") =>
+				this.trees.get(this.commits.get(sha)?.tree ?? "") ?? new Map();
+			const [old, now] = [files(from), files(head)];
+			if (!from) return notFound;
+			const lines = (sha = "") =>
+				(this.blobs.get(sha)?.toString().split("\n").length ?? 1) - 1;
+			return {
+				body: {
+					merge_base_commit: { sha: from },
+					files: [...new Set([...old.keys(), ...now.keys()])]
+						.filter((path) => old.get(path)?.sha !== now.get(path)?.sha)
+						.map((filename) => ({
+							filename,
+							additions: lines(now.get(filename)?.sha),
+							deletions: lines(old.get(filename)?.sha),
+						})),
+				},
+			};
 		});
 		this.route("POST", "/pulls", (_, { body }) => {
 			const { title, head, base, ...rest } = body as Record<string, string>;

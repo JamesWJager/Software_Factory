@@ -1,6 +1,6 @@
 # From request to verified change
 
-This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions. The workflow uses it [from a ticket to its pull request](#from-a-ticket-to-a-pull-request). Reviews, rework, approval and verification have no job yet.
+This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions. The workflow uses it [from a ticket to its pull request](#from-a-ticket-to-a-pull-request). Rework, approval and verification have no job yet.
 
 ## Planning and eligibility
 
@@ -66,17 +66,17 @@ Every decision is saved before its effects, together with the steps still to do.
 
 A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
 
-Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent.
+Only the reporter and people with write access can answer a question. To hand a ticket back after a human took over, add `ready-for-agent` again. That also starts the count of attempts again, but not what was spent. If the ticket has a pull request, it goes back to review, which decides whether the change needs rework.
 
 ### From a ticket to a pull request
 
-The workflow in a project has three jobs. It starts at most one run of an agent.
+The workflow in a project has three jobs. It works for one ticket at a time.
 
 | Job | What it does | Credential |
 | --- | --- | --- |
-| `decide` | Records what happened, triages by rules, claims a ticket and writes the request for a run | Engineering App |
-| `agent` | Runs the specialist on a copy of the commit in the request | Provider |
-| `publish` | [Checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Engineering App |
+| `decide` | Records what happened, triages by rules, claims a ticket and writes the request for a run | Both Apps |
+| `agent` | Runs one agent on a copy of the commit in the request. Each review gets a job of its own | Provider |
+| `publish` | [Checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
 
 It starts when an issue, a comment or a factory pull request changes, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
 
@@ -89,6 +89,19 @@ The factory starts its own work by sending the workflow a message with a ticket 
 - `publish` can be run again. It finds what an earlier attempt did, so a ticket keeps one pull request. To repeat the agent's work, use "Re-run all jobs", which claims the ticket anew and is charged like any run.
 - The factory does not start when somebody else has commits on the ticket's branch.
 - GitHub switches off the hourly start in public repositories after 60 days without activity. Turn the workflow on again in the Actions tab.
+
+### Reviews by agents
+
+From autonomy level 3, the factory reviews each commit of its pull requests. The agents listed under `required` in the team review every change. For now nobody else does.
+
+- An agent that worked on the change never reviews it. Reviews are published by the review App, which writes no code.
+- Each reviewer runs on its own machine with a copy of the exact commit and the commit it started from. Whatever it changes there is thrown away.
+- A finding names its severity, the place, what goes wrong, the evidence and what should happen instead. An answer that lacks any of these does not count.
+- Critical and major findings return the change. Minor findings and suggestions do not.
+- A review counts only for its commit and for the words of the ticket that were approved when it started. After a push or a new approval, new reviews start and the old ones decide nothing.
+- A review that comes to nothing is repeated. After three in a row, a human has to look.
+
+Each review appears as a comment on the pull request as soon as it ends, with the worst findings first. A closed pull request gets no reviews. The check `Factory / review` on the commit carries the decision. The comments neither approve nor block, because GitHub cannot tell the agents behind one App apart.
 
 ### Pull requests and checks
 

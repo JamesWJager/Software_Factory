@@ -57,6 +57,7 @@ export async function execute(options: {
 	const workspace = await prepareWorkspace({
 		source,
 		base: request.base,
+		against: request.against,
 		environment,
 		allowed: provider.secrets ?? [],
 		forbiddenSecrets,

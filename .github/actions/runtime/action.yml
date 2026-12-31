@@ -12,12 +12,19 @@ inputs:
     default: verify
   engineering-key:
     description: Private key of the engineering App, for decide and publish.
+  review-key:
+    description: Private key of the review App, for decide and publish.
   provider-key:
     description: Credential of the execution provider, for agent.
   base:
     description: The commit a run starts from, from the decide stage.
+  history:
+    description: How many commits to get, from the decide stage. 0 means all.
+    default: '1'
   request:
     description: The digest of the request, from the decide stage.
+  run:
+    description: Which of the requested runs this job does, for agent.
 outputs:
   trusted:
     description: The commit of the default branch that was trusted.
@@ -25,9 +32,15 @@ outputs:
   base:
     description: The commit a run starts from.
     value: ${{ steps.decide.outputs.base }}
+  history:
+    description: How many commits a run needs.
+    value: ${{ steps.decide.outputs.history }}
   request:
     description: The digest of the request, or nothing when no agent is needed.
     value: ${{ steps.decide.outputs.request }}
+  runs:
+    description: The numbers of the requested runs, as a JSON list.
+    value: ${{ steps.decide.outputs.runs }}
 runs:
   using: composite
   steps:
@@ -61,6 +74,7 @@ runs:
       env:
         FACTORY_REVISION: ${{ inputs.revision }}
         FACTORY_ENGINEERING_KEY: ${{ inputs.engineering-key }}
+        FACTORY_REVIEW_KEY: ${{ inputs.review-key }}
         FACTORY_HANDOFF: ${{ runner.temp }}/factory-request
       run: node "$GITHUB_ACTION_PATH/../../../dist/apps/actions/src/main.js" decide
     - name: Hand over the request
@@ -85,6 +99,7 @@ runs:
       with:
         ref: ${{ inputs.base }}
         path: .factory-source
+        fetch-depth: ${{ inputs.history }}
         persist-credentials: false
 
     # Commands of the agent run in a sandbox, which needs these two programs and
@@ -108,35 +123,37 @@ runs:
         FACTORY_PROVIDER_KEY: ${{ inputs.provider-key }}
         FACTORY_HANDOFF: ${{ runner.temp }}/factory-request
         FACTORY_REQUEST: ${{ inputs.request }}
-        FACTORY_RESULT: ${{ runner.temp }}/factory-result
+        FACTORY_RUN: ${{ inputs.run }}
+        FACTORY_RESULTS: ${{ runner.temp }}/factory-results
         FACTORY_SOURCE: ${{ github.workspace }}/.factory-source
       run: node "$GITHUB_ACTION_PATH/../../../dist/apps/actions/src/main.js" agent
     - name: Hand over the result
       if: inputs.stage == 'agent'
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       with:
-        name: factory-result
-        path: ${{ runner.temp }}/factory-result
+        name: factory-result-${{ inputs.run }}
+        path: ${{ runner.temp }}/factory-results/factory-result-${{ inputs.run }}
         if-no-files-found: error
         overwrite: true
         retention-days: 7
 
     # A job that broke leaves no result. Publishing then lets the ticket go.
-    - name: Take over the result
+    - name: Take over the results
       if: inputs.stage == 'publish'
       continue-on-error: true
       uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
       with:
-        name: factory-result
-        path: ${{ runner.temp }}/factory-result
-    - name: Publish what the run made
+        pattern: factory-result-*
+        path: ${{ runner.temp }}/factory-results
+    - name: Publish what the runs made
       if: inputs.stage == 'publish'
       shell: bash
       env:
         FACTORY_REVISION: ${{ inputs.revision }}
         FACTORY_ENGINEERING_KEY: ${{ inputs.engineering-key }}
+        FACTORY_REVIEW_KEY: ${{ inputs.review-key }}
         FACTORY_HANDOFF: ${{ runner.temp }}/factory-request
         FACTORY_REQUEST: ${{ inputs.request }}
-        FACTORY_RESULT: ${{ runner.temp }}/factory-result
+        FACTORY_RESULTS: ${{ runner.temp }}/factory-results
         FACTORY_SOURCE: ${{ github.workspace }}/.factory-source
       run: node "$GITHUB_ACTION_PATH/../../../dist/apps/actions/src/main.js" publish

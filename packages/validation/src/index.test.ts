@@ -662,6 +662,41 @@ it("passes on that the work has to wait or did not succeed", async () => {
 	});
 });
 
+it("accepts findings of a review, but no change", async () => {
+	const { propose, leave, validate, output } = setup();
+	const review = {
+		status: "reviewed",
+		summary: "Read it.",
+		findings: [
+			{
+				severity: "critical",
+				path: "src/a.ts",
+				problem: "x",
+				evidence: "y",
+				expected: "z",
+			},
+		],
+	};
+	const request = { task: "review", canEdit: false } as const;
+	leave({ ...report, hasChange: false, answer: review });
+	expect(await validate({ request })).toEqual({
+		...review,
+		settlement: { runId: "run-1", outcome: "succeeded", usage },
+	});
+	expect(await validate()).toMatchObject({
+		status: "rejected",
+		reason: "The answer belongs to another task",
+	});
+	propose((root) => write(root, "src/a.ts", "b\n"));
+	leave({ ...report, answer: review });
+	expect(
+		await validate({ request: { task: "review", canEdit: true } }),
+	).toMatchObject({ status: "rejected", reason: "The review left a change" });
+	leave({ ...report, hasChange: false });
+	rmSync(join(output, "change.bundle"));
+	expect(await validate({ request })).toMatchObject({ status: "rejected" });
+});
+
 it("runs nothing that a change brings along", async () => {
 	const { source, propose, validate } = setup();
 	const proof = join(temporary(), "ran");

@@ -16,6 +16,8 @@ const commitSchema = z.object({
 type Commit = z.infer<typeof commitSchema>;
 const pullSchema = z.object({
 	number: z.number(),
+	title: z.string(),
+	body: z.string().nullish(),
 	state: z.enum(["open", "closed"]),
 	merged: z.boolean(),
 	merge_commit_sha: sha.nullish(),
@@ -29,6 +31,22 @@ const listedSchema = z.object({
 	base: z.object({ ref: z.string() }),
 	user: z.object({ login: z.string() }).nullable(),
 });
+
+const comparisonSchema = z.object({
+	merge_base_commit: z.object({ sha }),
+	files: z
+		.array(
+			z.object({
+				filename: z.string(),
+				previous_filename: z.string().optional(),
+				additions: z.number(),
+				deletions: z.number(),
+			}),
+		)
+		.optional(),
+});
+/** GitHub lists no more files than this, and does not say that some are left out. */
+const mostFiles = 300;
 
 type Subject = Pick<TicketRecord, "ticket" | "pastMerges">;
 /** One branch per ticket, and another for a fix after each merge. */
@@ -225,12 +243,32 @@ export function pullRequests(
 		async read(pullRequest: number) {
 			const pull = await client.get(`/pulls/${pullRequest}`, pullSchema);
 			return {
+				title: pull.title,
+				body: pull.body ?? "",
 				head: pull.head.sha,
 				open: pull.state === "open",
 				mergeCommit:
 					pull.merged && pull.merge_commit_sha
 						? pull.merge_commit_sha
 						: undefined,
+			};
+		},
+
+		/** What a commit changes, compared with where its branch started. */
+		async difference(head: string) {
+			const found = await client.get(
+				`/compare/${encodeURIComponent(baseBranch)}...${head}`,
+				comparisonSchema,
+			);
+			const files = found.files ?? [];
+			return {
+				against: found.merge_base_commit.sha,
+				/** Both names of a renamed file. */
+				paths: files.flatMap(({ filename, previous_filename: before }) =>
+					before === undefined ? [filename] : [before, filename],
+				),
+				lines: files.reduce((sum, f) => sum + f.additions + f.deletions, 0),
+				complete: files.length < mostFiles,
 			};
 		},
 
