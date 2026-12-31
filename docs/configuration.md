@@ -111,6 +111,29 @@ checks:
 - `required` names checks, usually jobs, that must have run. If one of them stays away, the ticket goes to a human.
 - `workflows` names the workflows, by their `name`, whose end the factory waits for, on pull requests and on the development branch. Without this list, or with checks of other services, it looks once an hour. Run setup again after you change it.
 
+## Choose whether pull requests must be up to date
+
+While a finished pull request waits, others get merged. Decide whether it may still be merged when it lacks their changes:
+
+```yaml
+pullRequests:
+  requireUpToDate: false
+```
+
+| | `false`, the default | `true` |
+| --- | --- | --- |
+| **Merging** | You can merge a finished pull request at any time, unless both sides changed the same lines | You can merge one only when it contains the latest default branch |
+| **Changes that only break together** | Show after the merge, when the factory checks the default branch. It then pauses merges and opens a ticket for the repair | Show before the merge, on the pull request |
+| **Cost** | Each change is reviewed once | A merge makes the next pull request go through its checks and paid reviews again |
+| **Your approval** | Stays valid until somebody pushes | Has to be given again after an update, where a change needs one |
+| **Conflicts** | You resolve them on the pull request | An agent resolves them, within the limits of the ticket |
+
+Leave it off when you merge a few changes a day that rarely touch each other. Turn it on when a broken default branch is expensive, for example because it deploys by itself, or when changes often affect each other.
+
+When it is on, the factory [updates finished pull requests by itself](ticket-lifecycle.md#keeping-pull-requests-up-to-date), one at a time. `maxUpdates` sets how often it does so for one ticket before it leaves the button to you. The default is 3.
+
+The ruleset on GitHub has to say the same. [Provisioning](installation.md#provision-github) creates it to match, and tells you what to change when it exists already.
+
 ## Set the circuit breakers
 
 `breakers` sets how many problems of a kind [pause the factory's work](security.md#pauses) until a person resumes it. These are the defaults:

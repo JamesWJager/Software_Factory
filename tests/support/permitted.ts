@@ -28,7 +28,7 @@ function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 	if (area === "check-runs" || detail === "check-runs")
 		return ["checks", level];
 	if (detail === "status") return ["statuses", level];
-	if (["git", "compare", "commits", "dispatches"].includes(area))
+	if (["git", "compare", "commits", "merges", "dispatches"].includes(area))
 		return ["contents", level];
 	// Every App can read what a repository is and who may use it.
 	if (["", "collaborators"].includes(area) && level === "read") return [];

@@ -18,7 +18,7 @@ import {
 } from "../../execution/src/index.js";
 import { megabyte } from "../../git/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
-import { Refusal, readChange } from "./change.js";
+import { NeedsPerson, Refusal, readChange } from "./change.js";
 
 /** What a trusted job may act on after a run. */
 export type Verdict = {
@@ -33,6 +33,8 @@ export type Verdict = {
 			disputes: Dispute[];
 			change: Change;
 			size: { files: number; lines: number };
+			/** Files that both sides of a merge had changed. */
+			conflicts: string[];
 			/** What a person has to approve before this can be merged. */
 			approval: ReturnType<typeof assessChange>;
 	  }
@@ -42,7 +44,12 @@ export type Verdict = {
 	| { status: "disputed"; disputes: Dispute[] }
 	/** Other tickets have to come first. */
 	| { status: "blocked"; by: number[]; reason: string }
-	| { status: "rejected" | "infrastructure-failure"; reason: string }
+	| {
+			status: "rejected" | "infrastructure-failure";
+			reason: string;
+			/** Another run would end in the same way. */
+			needsPerson?: true;
+	  }
 );
 
 /** Several times what the longest allowed answer takes. */
@@ -131,9 +138,9 @@ export async function validateRun(options: {
 		if (!hasChange) throw new Refusal("The run finished without a change");
 		if (requireFile(output, changeFile).size > largestChange * 2)
 			throw new Refusal("The change is far larger than its files may be");
-		const { change, size } = await readChange(
+		const { change, size, conflicts } = await readChange(
 			source,
-			request.base,
+			{ ...request, kept: "kept" in answer ? answer.kept : undefined },
 			join(output, changeFile),
 			config.complexity.medium,
 		);
@@ -145,6 +152,7 @@ export async function validateRun(options: {
 			disputes: "disputes" in answer ? answer.disputes : [],
 			change,
 			size,
+			conflicts,
 			approval: assessChange(
 				config,
 				change.files.map(({ path }) => path),
@@ -156,6 +164,7 @@ export async function validateRun(options: {
 			status: "rejected",
 			settlement: settle("rejected", spent),
 			reason: error.message,
+			...(error instanceof NeedsPerson && { needsPerson: true }),
 		};
 	}
 }

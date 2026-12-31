@@ -62,7 +62,11 @@ export function judgeChecks(
 }
 
 /** The check that a branch rule requires, for what was decided about a commit. */
-export function gateCheck({ state, approvedBy, isPaused }: MergeGate) {
+export function gateCheck(
+	{ state, approvedBy, isPaused }: MergeGate,
+	/** Whether a pull request may not be merged while it is behind. */
+	mustBeUpToDate = false,
+) {
 	if (isPaused && state === "ready-to-merge")
 		return {
 			conclusion: "action_required" as const,
@@ -75,7 +79,7 @@ export function gateCheck({ state, approvedBy, isPaused }: MergeGate) {
 			return {
 				conclusion: "success" as const,
 				title: "A human can merge this",
-				summary: `The project's checks passed, every required review is in, and nothing blocking is open.${approvedBy === undefined ? "" : ` ${approvedBy} approved this commit.`}`,
+				summary: `The project's checks passed, every required review is in, and nothing blocking is open.${approvedBy === undefined ? "" : ` ${approvedBy} approved this commit.`}${mustBeUpToDate ? " If it is behind the default branch, the factory brings one pull request at a time up to date, and the checks and reviews then run again." : ""}`,
 			};
 		case "needs-approval":
 			return {
@@ -88,7 +92,9 @@ export function gateCheck({ state, approvedBy, isPaused }: MergeGate) {
 			return {
 				conclusion: "failure" as const,
 				title: "Something has to be corrected",
-				summary: "A check of the project failed, or a review found a problem.",
+				summary: mustBeUpToDate
+					? "A check of the project failed, a review found a problem, or it conflicts with the default branch."
+					: "A check of the project failed, or a review found a problem.",
 			};
 		default:
 			return {

@@ -24,6 +24,8 @@ export const executionRequestSchema = z.strictObject({
 	base: commit,
 	/** The commit a change under review starts from. The agent can compare. */
 	against: commit.optional(),
+	/** A commit to merge into the base first. The run resolves the conflicts. */
+	merge: commit.optional(),
 	/** Without this, nothing the agent changes is handed over. */
 	canEdit: z.boolean(),
 	/** Written or approved by people with authority. */
@@ -94,6 +96,8 @@ export const answerSchemas = {
 			title: text.max(200),
 			description: text.max(20_000),
 			disputes: z.array(disputeSchema).max(50),
+			/** Files in conflict that are right the way Git left them. */
+			kept: z.array(text.max(500)).max(50).optional(),
 		}),
 		/** The change stays as it is, because every blocking finding is wrong. */
 		z.strictObject({

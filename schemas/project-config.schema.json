@@ -193,6 +193,22 @@
       },
       "additionalProperties": false
     },
+    "pullRequests": {
+      "type": "object",
+      "properties": {
+        "requireUpToDate": {
+          "default": false,
+          "type": "boolean"
+        },
+        "maxUpdates": {
+          "default": 3,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
     "complexity": {
       "default": {},
       "type": "object",

@@ -60,6 +60,7 @@ export async function execute(options: {
 		source,
 		base: request.base,
 		against: request.against,
+		merge: request.merge,
 		environment,
 		allowed: provider.secrets ?? [],
 		forbiddenSecrets,

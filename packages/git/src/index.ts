@@ -61,6 +61,62 @@ export async function copyCommit(
 	return { root, inCopy };
 }
 
+/** Git knows this tree without having it. */
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/**
+ * Merges another commit into one and stores the result in this checkout, with
+ * the marks of Git where both changed the same lines. The same two commits
+ * always give the same commit, so several machines can work from it. It has only
+ * the first as its parent, because no agent's work is finished yet, and its
+ * message names the conflicts.
+ */
+export async function mergeCommits(
+	source: string,
+	base: string,
+	other: string,
+): Promise<{ commit: string; conflicts: string[] }> {
+	const merged = await git(source, [
+		// Files in the project could tell Git to hide or drop a conflict.
+		`--attr-source=${emptyTree}`,
+		"merge-tree",
+		"--write-tree",
+		"--name-only",
+		"--messages",
+		"-z",
+		base,
+		other,
+	]).catch((error) => {
+		// It ends like this when there are conflicts.
+		if (error.code === 1) return String(error.stdout);
+		throw error;
+	});
+	// First the tree and the files in conflict, up to an empty entry. Then, for
+	// each message, how many files it is about, the files, its kind and its text.
+	const parts = merged.split("\0");
+	const [tree = ""] = parts;
+	const end = parts.indexOf("");
+	const messages: string[] = [];
+	for (let at = end + 1; parts[at]; ) {
+		const kind = at + Number(parts[at]) + 1;
+		if (parts[kind]?.startsWith("CONFLICT"))
+			messages.push(parts[kind + 1]?.trim() ?? "");
+		at = kind + 2;
+	}
+	const author = "Software Factory <factory@localhost> 0 +0000";
+	const commit = `tree ${tree}\nparent ${base}\nauthor ${author}\ncommitter ${author}\n\nMerge ${other}\n\n${messages.join("\n")}\n`;
+	return {
+		commit: (
+			await git(
+				source,
+				["hash-object", "-w", "-t", "commit", "--stdin"],
+				commit,
+			)
+		).trim(),
+		conflicts: parts.slice(1, end),
+	};
+}
+
 /** Deletes a folder whatever permissions an agent left behind. */
 export function remove(root: string) {
 	const options = { recursive: true, force: true, maxRetries: 5 } as const;

@@ -61,7 +61,7 @@ Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name
 | Labels | One for each ticket state |
 | Environment `factory-trusted` | Holds the App keys. Only jobs on the default branch can use it |
 | Environment `factory-agents` | Holds the provider credential, with the same limit |
-| Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. It starts turned off |
+| Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. Its rule "Require branches to be up to date before merging" follows [your choice](configuration.md#choose-whether-pull-requests-must-be-up-to-date). It starts turned off |
 
 Nothing that exists is changed. When a label, environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people.
 

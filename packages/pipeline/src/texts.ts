@@ -28,6 +28,19 @@ const within = (entries: string[], last: string) =>
 		(count) => `${count} more findings are in the factory's records.`,
 	)}\n\n${last}`;
 
+/** The author's words, and what a reviewer should know about a merge. */
+export function withConflicts(change: {
+	description: string;
+	conflicts: string[];
+}) {
+	const { description, conflicts } = change;
+	if (!conflicts.length) return description;
+	const most = 20;
+	const names = conflicts.slice(0, most).map(code).join(", ");
+	const others = conflicts.length - most;
+	return `${description}\n\nThe default branch and this change had both changed ${names}${others > 0 ? ` and ${counted(others, "other file")}` : ""}. Check that nothing of either side got lost there.`;
+}
+
 /** What the findings of one review come to, to go after the reviewer's name. */
 export function outcomeOf(findings: Pick<Finding, "severity">[]) {
 	const toFix = findings.filter(isBlocking).length;

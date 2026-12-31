@@ -82,6 +82,15 @@ export const projectConfigSchema = z
 					.optional(),
 			})
 			.optional(),
+		/** What happens to a finished pull request while others are merged. */
+		pullRequests: z
+			.strictObject({
+				/** Whether it must contain the latest default branch before a merge. */
+				requireUpToDate: z.boolean().default(false),
+				/** How often the factory brings one up to date by itself. */
+				maxUpdates: positiveInteger.default(3),
+			})
+			.optional(),
 		/** The largest change of each size. Anything beyond medium is split up. */
 		complexity: z
 			.strictObject({

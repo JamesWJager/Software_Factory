@@ -330,3 +330,49 @@ it("asks for an App that is not configured", async () => {
 		"manual",
 	);
 });
+
+it("compares the rule on up-to-date branches with what the project chose", async () => {
+	const { github, client, config, preview, run } = setup();
+	const strict = {
+		...config,
+		pullRequests: { requireUpToDate: true, maxUpdates: 3 },
+	};
+	const found = async (wanted = config) => {
+		const { resources } = planProvisioning(wanted, await readResources(client));
+		return resources.find(({ kind }) => kind === "ruleset");
+	};
+	const policy = () => {
+		const [, checks] = github.rulesets[0]?.rules as {
+			parameters: { strict_required_status_checks_policy: boolean };
+		}[];
+		return checks?.parameters;
+	};
+	expect(await found()).toMatchObject({
+		action: "create",
+		description: expect.stringContaining("while they are behind"),
+	});
+	expect(await found(strict)).toMatchObject({
+		action: "create",
+		description: expect.stringContaining("paid reviews and approval again"),
+	});
+
+	await run();
+	Object.assign(github.rulesets[0] ?? {}, { enforcement: "active" });
+	expect(policy()?.strict_required_status_checks_policy).toBe(false);
+	expect(await found()).toMatchObject({ action: "unchanged" });
+	expect(await found(strict)).toMatchObject({
+		action: "manual",
+		step: expect.stringContaining("Turn on"),
+	});
+
+	Object.assign(policy() ?? {}, { strict_required_status_checks_policy: true });
+	expect(await found(strict)).toMatchObject({ action: "unchanged" });
+	expect(await found()).toMatchObject({
+		action: "manual",
+		step: expect.stringContaining("Turn off"),
+	});
+	const before = github.writes.length;
+	expect((await preview()).resources).toContainEqual(await found());
+	await run();
+	expect(github.writes).toHaveLength(before);
+});

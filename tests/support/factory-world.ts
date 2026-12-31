@@ -229,6 +229,8 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 		async function runAgents(by: ExecutionProvider) {
 			const notes: string[] = [];
 			fetchCommit(outputs().base ?? "");
+			// The real one gets every branch when a run compares commits.
+			fetchCommit(github.branch("main") ?? "");
 			for (const index of JSON.parse(outputs().runs ?? "[]"))
 				notes.push(
 					await runAgent({

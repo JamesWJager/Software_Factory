@@ -101,6 +101,16 @@ export type Publication = {
 	description: string;
 };
 
+/** GitHub said no, and it would say so again. */
+const isRefused = (error: unknown): error is GitHubError =>
+	error instanceof GitHubError &&
+	["forbidden", "not-found", "invalid"].includes(error.kind);
+
+/** An odd answer to one write can be a passing fault, so this asks for more. */
+const isAboutPermission = (error: unknown) =>
+	isRefused(error) &&
+	(error.kind !== "invalid" || /workflow/i.test(error.message));
+
 /**
  * Publishes changes as pull requests. Everything a repeated attempt needs to
  * know is on GitHub: the commit names its run, and the branch names its ticket.
@@ -200,7 +210,7 @@ export function pullRequests(
 	}
 
 	async function createCommit(change: Change, message: string) {
-		const parent = await commit(change.base);
+		const parent = await commit(change.merge ?? change.base);
 		const tree = await Promise.all(
 			change.files.map(async ({ path, mode, content }) => ({
 				path,
@@ -229,7 +239,11 @@ export function pullRequests(
 		return client.send(
 			"POST",
 			"/git/commits",
-			{ message, tree: created.sha, parents: [change.base] },
+			{
+				message,
+				tree: created.sha,
+				parents: [change.base, ...(change.merge ? [change.merge] : [])],
+			},
 			commitSchema,
 		);
 	}
@@ -276,12 +290,19 @@ export function pullRequests(
 
 		async publish(
 			input: Publication,
-		): Promise<{ pullRequest: number; head: string }> {
+		): Promise<{ pullRequest: number; head: string } | "refused"> {
 			const { record, runId, change } = input;
 			const branch = branchOf(record);
 			const pull = await find(branch);
 			const earlier = await publishedCommit(branch, pull, runId);
-			const head = earlier ?? (await add(input, branch, pull));
+			const head =
+				earlier ??
+				(await add(input, branch, pull).catch((error) => {
+					// What the default branch brings along can be the reason.
+					if (change.merge && isAboutPermission(error)) return undefined;
+					throw error;
+				}));
+			if (!head) return "refused";
 			if (head.tree.sha !== change.tree || head.parents[0]?.sha !== change.base)
 				throw Error(`${runId} already published another change`);
 			if (pull?.merged_at) return { pullRequest: pull.number, head: head.sha };
@@ -367,6 +388,50 @@ export function pullRequests(
 				comparisonSchema,
 			);
 			return common.sha === commit ? latest : undefined;
+		},
+
+		/** The latest commit of the default branch, if this one does not have it. */
+		async missing(head: string) {
+			const latest = await readRef(client, `heads/${baseBranch}`);
+			if (latest === undefined) return undefined;
+			const { merge_base_commit: common } = await client.get(
+				`/compare/${latest}...${head}`,
+				comparisonSchema,
+			);
+			return common.sha === latest ? undefined : latest;
+		},
+
+		/**
+		 * Merges a commit of the default branch into the branch of a ticket. GitHub
+		 * makes the merge, so no file is chosen here. `refused` means that the App
+		 * may not do it, as for a commit that changes workflow files.
+		 */
+		async bringUpToDate(
+			record: Subject & Pick<TicketRecord, "head">,
+			onto: string,
+		): Promise<"updated" | "moved" | "conflict" | "refused"> {
+			const branch = branchOf(record);
+			if ((await readRef(client, `heads/${branch}`)) !== record.head)
+				return "moved";
+			try {
+				await client.send(
+					"POST",
+					"/merges",
+					{
+						base: branch,
+						head: onto,
+						commit_message: `Merge ${baseBranch} into ${branch}\n\n${ticketTrailer(record.ticket)}`,
+					},
+					// GitHub answers without a body when there is nothing to merge.
+					z.unknown(),
+				);
+				return "updated";
+			} catch (error) {
+				if (!(error instanceof GitHubError)) throw error;
+				if (error.kind === "conflict") return "conflict";
+				if (isRefused(error)) return "refused";
+				throw error;
+			}
 		},
 
 		/** What a commit changes, compared with where its branch started. */

@@ -35,7 +35,8 @@ import {
 	reviewSteps,
 	storyOf,
 } from "./review.js";
-import { type NameOf, renderAnswer } from "./texts.js";
+import { type NameOf, renderAnswer, withConflicts } from "./texts.js";
+import { type BranchUpdater, updateSteps } from "./updating.js";
 import {
 	type HistoryReader,
 	type ResultReader,
@@ -68,10 +69,9 @@ export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader &
-	HistoryReader & {
+	HistoryReader &
+	BranchUpdater & {
 		ticketOf(pullRequest: number): Promise<number | undefined>;
-		/** Comments on a pull request, once for each key. */
-		commentOnce(pullRequest: number, key: string, text: string): Promise<void>;
 		foreignBranch(record: TicketRecord): Promise<string | undefined>;
 		publish(input: {
 			record: TicketRecord;
@@ -80,7 +80,8 @@ type Publisher = ChangeReader &
 			change: Change;
 			title: string;
 			description: string;
-		}): Promise<{ pullRequest: number; head: string }>;
+			/** `refused` means that GitHub does not take what a merge brings. */
+		}): Promise<{ pullRequest: number; head: string } | "refused">;
 	};
 
 /** Tasks that have a job. The factory does not start others yet. */
@@ -127,6 +128,7 @@ export function ticketPipeline(options: {
 	} = options;
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
+	const { updateNext } = updateSteps(options);
 
 	/** Decides on a ticket by rules alone, for the words it has now. */
 	async function triage(ticket: number, runId: string): Promise<string> {
@@ -193,7 +195,15 @@ export function ticketPipeline(options: {
 		const findings = findingsOf(words.reviews, head, words.authorizedContent);
 		const canReview = authorize(config, "reviewer", "recommend-approval");
 		const failures = await review.failuresOn(head);
-		if (!findings.some(isBlocking) && !failures.length && canReview.allowed) {
+		const update = words.updates.at(-1);
+		const conflict =
+			update?.head === head && update.conflict ? update.onto : undefined;
+		if (
+			!findings.some(isBlocking) &&
+			!failures.length &&
+			conflict === undefined &&
+			canReview.allowed
+		) {
 			await factory.record(ticket, {
 				id: `decision-outdated:${runId}`,
 				type: "decision-outdated",
@@ -206,7 +216,7 @@ export function ticketPipeline(options: {
 		const author = team.find(({ id }) => id === words.lead);
 		const lead = author && canDo(author, "rework") ? author.id : leadBy(words);
 		if (lead === undefined) return withoutLead(ticket, runId);
-		const { against } = await pulls.difference(head);
+		const against = conflict ?? (await pulls.difference(head)).against;
 		return start({
 			runId,
 			ticket,
@@ -217,6 +227,9 @@ export function ticketPipeline(options: {
 				task: "rework",
 				change: {
 					against,
+					...(conflict !== undefined && {
+						conflict: { own: head, theirs: conflict },
+					}),
 					title,
 					body,
 					failures,
@@ -382,6 +395,30 @@ export function ticketPipeline(options: {
 		event: FactoryEvent,
 		runId: string,
 	): Promise<{ handoff?: Handoff; note: string }> {
+		if (event.kind === "ignored") return react(event, runId);
+		const answer = await react(event, runId).catch(async (error) => {
+			// Trouble with one ticket must not keep the others behind.
+			throw Error(await withUpdate(messageOf(error), runId), { cause: error });
+		});
+		return { ...answer, note: await withUpdate(answer.note, runId) };
+	}
+
+	/**
+	 * Whatever just happened can make it the turn of another pull request. If the
+	 * update fails, what was done before still counts, and a later start tries
+	 * again.
+	 */
+	async function withUpdate(note: string, runId: string) {
+		const update = await updateNext(runId).catch(
+			(error) => `No pull request was brought up to date: ${messageOf(error)}`,
+		);
+		return update === undefined ? note : `${note}\n${update}`;
+	}
+
+	async function react(
+		event: FactoryEvent,
+		runId: string,
+	): Promise<{ handoff?: Handoff; note: string }> {
 		switch (event.kind) {
 			case "ignored":
 				return { note: event.reason };
@@ -440,14 +477,20 @@ export function ticketPipeline(options: {
 		const [verdict] = verdicts;
 		if (!run || !verdict || verdicts.length !== handoff.runs.length)
 			throw Error("Every run needs a verdict");
-		return run.request.task === "review"
-			? review.end(handoff, verdicts)
-			: publishChange(run, verdict);
+		return withUpdate(
+			await (run.request.task === "review"
+				? review.end(handoff, verdicts)
+				: publishChange(run, verdict)),
+			run.request.runId,
+		);
 	}
 
 	/** Publishes only an accepted change of the run that still holds the ticket. */
 	async function publishChange(
-		{ request: { runId, ticket, agent, base, task }, provenance }: HandedRun,
+		{
+			request: { runId, ticket, agent, base, task, merge },
+			provenance,
+		}: HandedRun,
 		verdict: Verdict,
 	): Promise<string> {
 		const { usage, estimated } = verdict.settlement;
@@ -506,7 +549,8 @@ export function ticketPipeline(options: {
 			);
 		switch (verdict.status) {
 			case "accepted": {
-				const { change, title, description } = verdict;
+				const { change, title } = verdict;
+				const description = withConflicts(verdict);
 				const said: Said = {
 					correction: { title, description },
 					disputes: disputed(verdict.disputes),
@@ -520,6 +564,17 @@ export function ticketPipeline(options: {
 					title,
 					description,
 				});
+				if (published === "refused") {
+					// In this order, an interruption starts no other run.
+					await factory.record(ticket, {
+						id: `refused:${runId}`,
+						type: "escalated",
+						reason:
+							"An agent resolved the conflict with the default branch, but GitHub did not let the factory publish the result. That usually happens when a workflow file changed on the default branch, which only a person may bring in. Merge the default branch into the pull request, and then add `ready-for-agent` yourself",
+					});
+					await finish({ type: "released" });
+					return `Only a person can bring #${ticket} up to date`;
+				}
 				if (task === "rework")
 					await show(published.pullRequest, published.head, said);
 				await finish({
@@ -530,6 +585,13 @@ export function ticketPipeline(options: {
 				return `Published #${published.pullRequest} for #${ticket}`;
 			}
 			case "disputed": {
+				if (merge !== undefined) {
+					await explain(
+						`${author} did not resolve the conflict with the default branch.`,
+					);
+					await finish({ type: "failed" });
+					return `The run for #${ticket} left the conflict as it is`;
+				}
 				const open = findings.filter(
 					(finding, index) =>
 						isBlocking(finding) &&
@@ -568,6 +630,15 @@ export function ticketPipeline(options: {
 				return `The run for #${ticket} waits for no open ticket`;
 			}
 			case "rejected":
+				if (verdict.needsPerson) {
+					await factory.record(ticket, {
+						id: `needs-person:${runId}`,
+						type: "escalated",
+						reason: `${verdict.reason}. Then add \`ready-for-agent\` yourself if the factory should go on`,
+					});
+					await finish({ type: "failed" });
+					return `#${ticket} needs a person: ${verdict.reason}`;
+				}
 				await explain(
 					`${author} did not deliver a usable change: ${verdict.reason}`,
 				);

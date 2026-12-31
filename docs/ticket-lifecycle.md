@@ -138,6 +138,22 @@ The check `Factory / merge-eligibility` says on each commit whether a human can 
 - **How to approve:** approve the pull request in a review on GitHub, as a person with write access. That covers exactly the commit you looked at. The factory notices within an hour, or at once when somebody comments on the pull request.
 - **Taking it back:** if a check runs again and fails, somebody withdraws the approval or asks for changes, or the approved words of the ticket or the project's settings change, the result changes to failure and the ticket goes back. The factory notices this in the same way, so look at the project's own checks too before you merge.
 
+### Keeping pull requests up to date
+
+This happens only in projects that [ask for it](configuration.md#choose-whether-pull-requests-must-be-up-to-date) with `pullRequests.requireUpToDate`. When the default branch moves on, the factory merges its latest commit into a finished pull request. The checks, the reviews and, where needed, a human's approval then start again, because nothing that was decided before covers the new commit. An update does not count as an attempt of the author.
+
+- **One at a time:** only one pull request can be merged next, and that merge puts all others behind again. So the factory updates one and lets the others wait until it is merged, goes to a human or is given up. Otherwise every merge would pay for new reviews of every open pull request. Those that can be merged come first, and then those that wait for an approval, so that a human sees the commit they can merge.
+- **Conflicts:** when both sides changed the same lines, the change goes back to the agent that wrote it. It gets a copy in which Git has marked the conflicts. Git cannot mark some of them, for example in a file that one side deleted, so the agent has to change such a file or say that it is right as it is. A result that leaves a conflict open is refused and uses up an attempt. Any other goes through the same validation, checks and reviews as a correction, and the reviewers learn which files both sides had changed. When the attempts or the budget are used up, a human takes over. If the pull request changes a workflow file, a human gets the conflict at once.
+- **When GitHub refuses:** the factory's App may not change workflow files. If GitHub refuses an update for that reason, a comment asks a human to press **Update branch**.
+- **The limit:** after `maxUpdates` updates of one ticket, a comment asks a human to bring it up to date when they are ready to merge. This keeps a pull request that nobody merges from costing money each time. Handing a ticket back starts the count again.
+- **While something is wrong:** nothing is updated while a merge waits for its verification. While merges are paused, only the repair is updated.
+
+The factory notices that the default branch moved when checks end on it, or within an hour.
+
+Without the setting, a pull request that conflicts with the default branch stays as it is. GitHub blocks its merge, and a human resolves the conflict on the pull request. The checks and reviews then start again.
+
+Once a ticket is with a human, in `ready-for-human`, a push alone starts nothing. Add `ready-for-agent` yourself when you want the factory to go on.
+
 ### After a merge
 
 The factory closes a ticket only when the project's checks passed on the merged commit. No agent takes part, and every check that ran counts, as before a merge.
