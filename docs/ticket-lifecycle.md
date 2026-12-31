@@ -92,7 +92,17 @@ The factory starts its own work by sending the workflow a message with a ticket 
 
 ### Reviews by agents
 
-From autonomy level 3, the factory reviews each commit of its pull requests. The agents listed under `required` in the team review every change. For now nobody else does.
+From autonomy level 3, the factory reviews each commit of its pull requests. The files and lines that really changed decide who reviews, not what the ticket expected:
+
+| Who | When |
+| --- | --- |
+| General reviewer, and the agents listed under `required` in the team | Always |
+| A specialist for each kind of file | From medium size. In smaller changes, only for files that the author does not specialize in. Plain TypeScript is left to the general review |
+| Security | Security controls, migrations and delivery logic, or a list of files that GitHub cut short |
+| Architect | Large changes, or three or more kinds of files |
+| QA | Code without any test, from medium size |
+
+Each agent reviews once, whatever it was chosen for. When nobody but the author has the expertise, a human has to approve. The check lists who reviewed and why. The kind of a file comes from its name, so work in a language that the factory has no specialist for gets the general review only.
 
 - An agent that worked on the change never reviews it. Reviews are published by the review App, which writes no code.
 - Each reviewer runs on its own machine with a copy of the exact commit and the commit it started from. Whatever it changes there is thrown away.

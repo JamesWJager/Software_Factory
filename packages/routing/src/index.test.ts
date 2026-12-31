@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { parseProjectConfig } from "../../config/src/index.js";
 import { registry } from "../../registry/src/index.js";
 import {
@@ -6,6 +6,7 @@ import {
 	expertiseFor,
 	type Recommendation,
 	routeTicket,
+	selectReviewers,
 	triageTicket,
 } from "./index.js";
 
@@ -328,17 +329,127 @@ it("hands work to a human when no agent on the team can implement it", () => {
 });
 
 it("covers a review with agents who did not do the work", () => {
-	expect(coverReview(agents, ["react"], ["reviewer", "react"])).toEqual({
-		reviewers: ["reviewer", "nextjs"],
-		uncovered: [],
+	const cover = (
+		workers: string[],
+		capabilities: string[],
+		required: string[] = [],
+	) => {
+		const needs = capabilities.map((capability) => ({
+			capability,
+			reason: "",
+		}));
+		const plan = coverReview(agents, workers, needs, required);
+		return [
+			plan.reviewers.map(({ agent }) => agent),
+			plan.uncovered.map(({ capability }) => capability),
+		];
+	};
+	expect(cover(["react"], ["reviewer", "react"])).toEqual([
+		["reviewer", "nextjs"],
+		[],
+	]);
+	expect(cover(["general"], ["react", "react"])).toEqual([["react"], []]);
+	expect(cover(["database"], ["reviewer", "database"])).toEqual([
+		["reviewer"],
+		["database"],
+	]);
+	// An agent that reviews anyway covers what else it knows about.
+	expect(cover(["react"], ["nextjs", "react"])).toEqual([["nextjs"], []]);
+	expect(cover([], ["security"], ["security", "reviewer"])).toEqual([
+		["security", "reviewer"],
+		[],
+	]);
+	// A required agent that did the work leaves its expertise to be covered.
+	expect(cover(["react"], [], ["reviewer", "react"])).toEqual([
+		["reviewer", "nextjs"],
+		[],
+	]);
+	expect(cover(["database"], [], ["database"])).toEqual([[], ["database"]]);
+});
+
+describe("reviewers for what a change really contains", () => {
+	const select = (
+		paths: string[],
+		{ lines = 10, complete = true, workers = ["typescript"] } = {},
+	) => {
+		const plan = selectReviewers({
+			config: parseProjectConfig("{}"),
+			team: agents,
+			required: ["reviewer", "security"],
+			workers,
+			change: { paths, lines, complete },
+		});
+		return {
+			reviewers: plan.reviewers.map(({ agent }) => agent),
+			uncovered: plan.uncovered.map(({ capability }) => capability),
+			reasons: Object.fromEntries(
+				plan.reviewers.map(({ agent, reasons }) => [agent, reasons]),
+			),
+		};
+	};
+
+	it("leaves a small change to those who review every change", () => {
+		expect(select(["src/a.ts", "README.md"])).toMatchObject({
+			reviewers: ["reviewer", "security"],
+			uncovered: [],
+		});
 	});
-	expect(coverReview(agents, ["general"], ["react", "react"])).toEqual({
-		reviewers: ["react"],
-		uncovered: [],
+
+	it("adds a specialist for work that the author does not specialize in", () => {
+		const { reviewers, reasons } = select(["src/a.ts", "db/report.sql"]);
+		expect(reviewers).toEqual(["reviewer", "security", "database"]);
+		expect(reasons.database?.[0]).toContain("does not specialize in");
+		expect(
+			select(["db/report.sql"], { workers: ["database"] }).reviewers,
+		).toEqual(["reviewer", "security"]);
 	});
-	expect(coverReview(agents, ["database"], ["reviewer", "database"])).toEqual({
-		reviewers: ["reviewer"],
-		uncovered: ["database"],
+
+	it("adds a second specialist for a larger change, or reports the gap", () => {
+		const large = { lines: 600, workers: ["react"] };
+		expect(select(["src/a.tsx", "tests/a.test.ts"], large)).toMatchObject({
+			reviewers: ["reviewer", "security", "nextjs", "typescript"],
+			uncovered: [],
+		});
+		expect(
+			select(["src/a.ts", "tests/a.test.ts"], { lines: 600 }),
+		).toMatchObject({
+			reviewers: ["reviewer", "security"],
+			uncovered: ["typescript"],
+		});
+	});
+
+	it("looks at tests when a larger change has none", () => {
+		const large = { lines: 600, workers: ["react"] };
+		expect(select(["src/a.tsx"], large).reviewers).toContain("qa");
+		expect(
+			select(["src/a.tsx", "src/a.test.tsx"], large).reviewers,
+		).not.toContain("qa");
+		expect(select(["src/a.css"], large).reviewers).not.toContain("qa");
+	});
+
+	it("adds an architect when a change spans several areas", () => {
+		expect(select(["src/a.ts", "src/a.tsx", "src/a.css"]).reviewers).toContain(
+			"architect",
+		);
+	});
+
+	it("says why security looks at a dangerous change", () => {
+		const { reasons } = select(["src/auth/session.ts"]);
+		expect(reasons.security).toHaveLength(2);
+	});
+
+	it("expects anything of a list that is not complete", () => {
+		const { reviewers, reasons } = select(["src/a.ts"], { complete: false });
+		expect(reviewers).toContain("architect");
+		expect(reasons.security).toHaveLength(2);
+	});
+
+	it("names each agent once, whatever it was chosen for", () => {
+		const { reviewers } = select(
+			["src/a.tsx", "src/b.tsx", "next.config.ts", "db/a.sql", "db/a.sql"],
+			{ lines: 900 },
+		);
+		expect(new Set(reviewers).size).toBe(reviewers.length);
 	});
 });
 

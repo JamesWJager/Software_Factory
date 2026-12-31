@@ -25,6 +25,7 @@ import {
 	coverReview,
 	prerequisiteName,
 	type Routing,
+	reviewNeeds,
 	routeTicket,
 	triageTicket,
 } from "../../routing/src/index.js";
@@ -105,20 +106,21 @@ export type SimulationReport = {
 	usage: ReturnType<typeof ticketUsage>;
 };
 
-/** Specialists cover medium work. Critical risk always gets a security review. */
-function neededExpertise(
+/** Before there is a change, the agents who will do it show what it touches. */
+function likelyNeeds(
 	team: SimulationInput["team"],
-	routing: Extract<Routing, { kind: "assigned" }>,
+	{ complexity, risk }: Extract<Routing, { kind: "assigned" }>,
 	workers: string[],
 ) {
-	const expertise = team.agents
+	const known = team.agents
 		.filter((agent) => workers.includes(agent.id) && agent.id !== "general")
 		.flatMap((agent) => agent.capabilities);
-	return [
-		"reviewer",
-		...(routing.risk === "critical" ? ["security"] : []),
-		...(routing.complexity === "medium" ? expertise : []),
-	];
+	return reviewNeeds({
+		complexity,
+		critical: risk === "critical",
+		expertise: known,
+		known,
+	});
 }
 
 /** Stand-in for a commit: the same step always gets the same one. */
@@ -158,14 +160,16 @@ export async function simulate(
 	const workers =
 		routing.kind === "assigned" ? [routing.lead, ...routing.collaborators] : [];
 	const canReview = authorize(config, "reviewer", "recommend-approval").allowed;
-	const { reviewers, uncovered } =
+	const plan =
 		routing.kind === "assigned" && canReview
 			? coverReview(
 					team.agents,
 					workers,
-					neededExpertise(team, routing, workers),
+					likelyNeeds(team, routing, workers),
+					team.required,
 				)
 			: { reviewers: [], uncovered: [] };
+	const reviewers = plan.reviewers.map(({ agent }) => agent);
 
 	let record = newTicket(ticket.number);
 	let ledger: Ledger = emptyLedger;
@@ -298,7 +302,8 @@ export async function simulate(
 			head,
 			verdict,
 			humanApprovalRequired:
-				routing.kind === "assigned" && routing.humanApproval,
+				routing.kind === "assigned" &&
+				(routing.humanApproval || plan.uncovered.length > 0),
 			attemptsLeft: attemptsLeft(),
 		});
 	}
@@ -338,7 +343,7 @@ export async function simulate(
 		assessment: (routing.assessed && assessment?.kind) || "rules",
 		routing,
 		reviewers,
-		uncoveredExpertise: uncovered,
+		uncoveredExpertise: plan.uncovered.map(({ capability }) => capability),
 		checks,
 		...(runLimits && { runLimits }),
 		transitions,

@@ -722,8 +722,12 @@ const finding = {
 };
 const reviewing = { autonomyLevel: 3 };
 /** A ticket whose change is published and waits for its reviews. */
-async function published(steps: FakeStep[], settings: object = reviewing) {
-	const world = setup([works, ...steps], settings);
+async function published(
+	steps: FakeStep[],
+	settings: object = reviewing,
+	work = works,
+) {
+	const world = setup([work, ...steps], settings);
 	world.github.addIssue(7, ticket);
 	await world.run(world.authorize());
 	await world.run(world.nextWork());
@@ -988,4 +992,35 @@ it("does not review a pull request that was closed", async () => {
 	await world.settle();
 	expect(world.given).toHaveLength(1);
 	expect(world.labels()).toEqual(["ready-for-human"]);
+});
+
+it("chooses reviewers by what the change really contains", async () => {
+	const edit = { ...works.edit, "db/report.sql": "select 1;\n" };
+	const world = await published(Array(3).fill(reviewed()), reviewing, {
+		...works,
+		edit,
+	});
+	await world.settle();
+	const head = world.head();
+	expect(world.given.slice(1)).toEqual([
+		`reviewer review ${head}`,
+		`security review ${head}`,
+		`database review ${head}`,
+	]);
+	expect(world.github.checkRuns[0]?.output.summary).toMatch(
+		/\*\*database\*\*: .*sql|\*\*database\*\*: database files changed/,
+	);
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("asks a human when nobody else has the expertise a change needs", async () => {
+	const world = await published(Array(3).fill(reviewed()), reviewing, {
+		...works,
+		edit: { "src/a.ts": "export const a = 2;\n".repeat(600) },
+	});
+	await world.settle();
+	expect(world.github.checkRuns[0]?.output.summary).toContain(
+		"Nobody else on the team knows about **typescript**",
+	);
+	expect(world.labels()).toEqual(["needs-approval"]);
 });
