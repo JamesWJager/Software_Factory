@@ -136,7 +136,7 @@ A problem counts for a week. A pause takes effect with the result that caused it
 
 The factory opens an issue that lists what happened. A person ends the pause by closing that issue. The factory checks on GitHub that they have write access. It opens the issue again when somebody else closed it, or a commit or a merged pull request did. Every pause needs such a decision, and counting starts again after it.
 
-Counting repeated rollbacks and incidents follows with later releases. So do the switches among the [emergency controls](delivery.md#emergency-controls). Until then, disable the workflow in GitHub Actions to stop the factory at once.
+Counting repeated rollbacks and incidents is part of the [recovery proposal](specs/v0.7.0.md). So do the switches among the [emergency controls](delivery.md#emergency-controls). Until then, disable the workflow in GitHub Actions to stop the factory at once.
 
 ## Audit records
 
@@ -155,4 +155,4 @@ git fetch origin refs/factory/state
 git show FETCH_HEAD:audit/7.json
 ```
 
-These records can be changed or deleted by anyone who can push to the repository. The factory never deletes them. Support external append-only storage later for stronger retention guarantees.
+These records can be changed or deleted by anyone who can push to the repository. The factory never deletes them. Support external append-only storage later for stronger retention guarantees. The [reporting proposal](specs/v0.8.0.md) explains how missing or mutable evidence affects conclusions.

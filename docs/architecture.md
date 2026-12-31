@@ -1,6 +1,6 @@
 # Runtime, distribution, and testing
 
-This is the target design. The public repository is still in the design stage.
+The CLI and GitHub Actions runtime are undergoing [v0.1.0 Certification](certification.md). The [specification catalog](specs/README.md) separates the existing implementation from future release targets.
 
 ## Workspace
 
@@ -40,7 +40,7 @@ Keep persistence behind an adapter. A later provider can replace GitHub-backed c
 
 ## Validate configuration
 
-Use Markdown with YAML frontmatter for AGENT.md, the SKILL.md convention for instructions, and team.yml for team composition. Resolve explicit agent inheritance and skill bundle dependencies, and reject cycles or missing references. Validate human-authored YAML and external inputs at runtime. Derive editor JSON Schema from the same canonical validation definition. Zod is a candidate for this work.
+Use Markdown with YAML frontmatter for AGENT.md, the SKILL.md convention for instructions, and team.yml for team composition. Resolve explicit agent inheritance and skill bundle dependencies, and reject cycles or missing references. Validate human-authored YAML and external inputs at runtime. Derive editor JSON Schema from the same canonical validation definition. The current project configuration uses Zod.
 
 ## Distribute compatible releases
 
@@ -54,4 +54,4 @@ Simulation reports complexity, risk, team selection, required reviewers, checks,
 
 Use Vitest for unit, adapter contract, integration, fixture, security, failure injection, and regression tests. Normal CI uses deterministic fakes. Require explicit opt-in for live provider calls and remote end-to-end runs in disposable repositories.
 
-Once mature, use the factory on its own repository alongside a separate reference project. Evaluate proposed changes with the previous trusted release, preserve human approval for protected changes, and maintain a manual recovery path independent of the factory.
+The [v1.0.0 proposal](adr/0013-trusted-predecessor.md) uses the factory on its own repository alongside a separate reference project. Evaluate proposed changes with the previous trusted release, preserve human approval for protected changes, and maintain a manual recovery path independent of the factory.

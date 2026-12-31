@@ -1,5 +1,7 @@
 # Software Factory v0.1.0
 
+This is the v0.1.0 parent Specification. See the [five workstreams and subsequent releases](specs/README.md) for detailed acceptance criteria and implementation evidence.
+
 ## Problem Statement
 
 A maintainer can ask an agent to change code but still has to choose expertise, track retries, relay review comments, and reconstruct which revision was tested. Giving every specialist broad credentials would put the whole repository at risk.
@@ -17,7 +19,7 @@ Install a project-owned engineering team. Starting with an authorized GitHub iss
 5. As a contributor, I want actionable validation errors so I can repair broken team definitions.
 6. As an operator, I want offline simulation so I can evaluate cost and risk without invoking an agent.
 7. As an owner, I want trusted authorization so outside requests cannot spend my budget.
-8. As a planner, I want blocked work held until its dependencies are complete.
+8. As a planner, I want blocked work held until its dependencies are complete so that a missing prerequisite cannot trigger premature work.
 9. As a reporter, I want an unclear ticket returned with a concrete question so I can unblock it.
 10. As a lead, I want a fresh workspace so unrelated work cannot affect my result.
 11. As a reviewer, I want a PR linked to its ticket with tests and scope so I can verify the change.
@@ -40,10 +42,20 @@ Use the shared TypeScript runtime and GitHub-backed state described in the archi
 
 Use the CLI against disposable repository fixtures as the main behavioral boundary. Observe output, exit codes, file changes and external operations recorded by fake adapters. Exercise the same planner from Actions. Test contracts where credentials or services cross boundaries. Replay stale events, concurrency, malformed results, denied writes, provider failures and interrupted handovers. The registry tests establish the first local examples. Run live certification only with explicit authorization.
 
+### Acceptance criteria
+
+| Exercise | Required outcome |
+| --- | --- |
+| [Foundation](specs/foundation.md) | Invalid dependencies, untrusted overrides and exhausted limits stop the affected operation before dispatch. |
+| [Installation and orchestration](specs/installation-and-orchestration.md) | The approved plan is repeatable and reversible. Offline replay explains both progression and refusal without side effects. |
+| [GitHub integration](specs/github-integration.md) | Competing deliveries reserve once. An interrupted write reconciles against current evidence. |
+| [Agent execution](specs/agent-execution.md) | An authorized change produces one evidenced PR. Invalid or substituted results cannot publish. |
+| [Review and certification](specs/review-and-certification.md) | Rework receives fresh independent review. A human merges. Failed verification prevents closure. All eighteen live checks have release-specific evidence. |
+
 ## Out of Scope
 
-Automatic merge, unattended prompt intake, additional execution providers, production release and recovery, a dashboard, and factory self-maintenance follow in later releases. Interactive planning skills remain available.
+Automatic merge, unattended prompt intake, additional execution providers, production release and recovery, and factory self-maintenance follow in later releases. A dashboard is optional. Interactive planning skills remain available.
 
 ## Further Notes
 
-The release requires every item in the roadmap's certification checklist. The product name is provisional for package publication.
+The [runbook](certification.md) covers every item in the [release checklist](roadmap.md#certification-checklist). Track live results in [#32](https://github.com/JamesWJager/Software_Factory/issues/32). The product name is provisional for package publication.

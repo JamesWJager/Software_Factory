@@ -93,6 +93,6 @@ Run non-destructive diagnostics for configuration, skill and agent resolution, a
 
 The planned CLI covers setup, diagnostics, upgrades, removal, agent and skill management, team import, configuration validation and explanation, status, pause, resume, execution, retries, audit, usage, and incidents. Provide JSON output for automation where appropriate. Start with GitHub Issues, PRs, Actions summaries, and CLI reports. Preserve structured reporting data for a later dashboard.
 
-Offer updates through pull requests with release notes, compatibility results, migration previews, and rollback instructions. Keep installed behavior pinned until the update is approved and applied.
+The [stable release proposal](specs/v1.0.0.md) describes how consumers can decline an upgrade or recover manually. Offer updates through pull requests with release notes, compatibility results, migration previews, and rollback instructions. Keep installed behavior pinned until the update is approved and applied.
 
 Maintain an installation manifest of owned resources and original settings. Preview removal, restore prior settings where safe, flag conflicting user edits, and preserve historical issues and PRs. Remove only factory-owned resources unless the owner explicitly directs otherwise.
