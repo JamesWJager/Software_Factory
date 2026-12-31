@@ -55,12 +55,13 @@ A run gets one request that holds everything it may know: the task, the commit, 
 
 #### Check what a run left
 
-The job that ran an agent may be under the agent's control, so [a trusted job checks its files](../packages/validation/src/index.ts) before anything is published. That job has its own checkout and request, and executes nothing that the run left. It refuses:
+The job that ran an agent may be under the agent's control, so [a trusted job checks its files](../packages/validation/src/index.ts) before anything is published. No job uses it yet. That job has its own checkout and request, and executes nothing that the run left. It refuses:
 
 - a report that has another form, belongs to another run or contradicts itself, and any file nobody asked for
 - a change that is not exactly one commit directly on the commit the run was given
-- links, submodules, workflow files, names that cannot be shown as they are, and names that differ only in case
-- more than 50 MB, or more files or lines than the project's `medium` size
+- links, submodules, workflow files, names that cannot be shown as they are, and new names that differ from another only in case
+- Git data that Git itself would not write, such as two files of one name
+- more than 50 MB, or more files or lines than the project's `medium` size. Pictures, fonts and other media count as files without lines.
 
 What remains is the exact content and the name of the resulting tree, so publishing can prove that nothing else reached the repository. It also lists the files a person has to approve. Nobody measured the use that a report states, so a budget is only as reliable as the job that ran the agent.
 

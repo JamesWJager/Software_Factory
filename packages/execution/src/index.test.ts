@@ -587,3 +587,15 @@ it.concurrent("takes credentials out of an answer and passes on a known problem"
 		),
 	).toMatchObject({ outcome: "rejected", reason: "The answer was cut off" });
 });
+
+it.concurrent("hands over a file that took the place of a folder", async () => {
+	const { run, changed, base } = setup();
+	const report = await run(
+		acting((directory) => {
+			rmSync(join(directory, "src"), { recursive: true });
+			write(directory, "src", "one file");
+		}),
+	);
+	expect(report.outcome).toBe("succeeded");
+	expect(changed(base)).toContain("A\tsrc");
+});

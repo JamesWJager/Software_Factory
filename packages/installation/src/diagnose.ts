@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { loadProjectConfig } from "../../config/src/index.js";
+import { printable } from "../../contracts/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 import { readProjectFile } from "./files.js";
 import {
@@ -10,7 +11,7 @@ import {
 	manifestPath,
 	readManifest,
 } from "./manifest.js";
-import { planInstallation, printable, projectLockSchema } from "./plan.js";
+import { planInstallation, projectLockSchema } from "./plan.js";
 import { assessWorkflow } from "./workflow.js";
 
 export type Diagnostic = {

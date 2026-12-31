@@ -15,6 +15,7 @@ import {
 	type ProjectConfig,
 	projectConfigJsonSchema,
 } from "../../../packages/config/src/index.js";
+import { printable } from "../../../packages/contracts/src/index.js";
 import { discoverRepository } from "../../../packages/discovery/src/index.js";
 import {
 	applyInstallation,
@@ -25,7 +26,6 @@ import {
 	planInstallation,
 	planProvisioning,
 	planRemoval,
-	printable,
 	removeInstallation,
 	renderPlan,
 	renderProject,

@@ -16,30 +16,36 @@ export const gitSettings = {
 };
 
 /** Runs Git without the settings of the machine or the variables of the job. */
-export async function gitBytes(cwd: string, args: string[]): Promise<Buffer> {
-	const { stdout } = await run("git", args, {
+export async function gitBytes(
+	cwd: string,
+	args: string[],
+	input = "",
+): Promise<Buffer> {
+	const running = run("git", args, {
 		cwd,
 		env: { PATH: process.env.PATH ?? "", HOME: cwd, ...gitSettings },
 		maxBuffer: 64 * megabyte,
 		timeout: 120_000,
 		encoding: "buffer",
 	});
-	return stdout;
+	// Git may end without reading it all. Its exit tells why.
+	running.child.stdin?.on("error", () => {}).end(input);
+	return (await running).stdout;
 }
-export const git = async (cwd: string, args: string[]) =>
-	(await gitBytes(cwd, args)).toString("utf8");
+export const git = async (...call: Parameters<typeof gitBytes>) =>
+	(await gitBytes(...call)).toString("utf8");
 
 /**
- * A repository of its own with one commit of the project and nothing else. The
- * files of a work tree can live elsewhere.
+ * Copies one commit of the project into a bare repository of its own, which
+ * nobody else has seen. Its work tree can be a folder elsewhere.
  */
-export async function openRepository(
+export async function copyCommit(
 	source: string,
 	base: string,
 	workTree?: string,
 ) {
-	const root = mkdtempSync(join(tmpdir(), "factory-record-"));
-	const inRepository = (...args: string[]) =>
+	const root = mkdtempSync(join(tmpdir(), "factory-copy-"));
+	const inCopy = (...args: string[]) =>
 		git(root, [
 			`--git-dir=${root}`,
 			...(workTree ? [`--work-tree=${workTree}`] : []),
@@ -47,12 +53,12 @@ export async function openRepository(
 		]);
 	try {
 		await git(root, ["init", "-q", "--bare", root]);
-		await inRepository("fetch", "-q", "--no-tags", "--depth=1", source, base);
+		await inCopy("fetch", "-q", "--no-tags", "--depth=1", source, base);
 	} catch (error) {
 		remove(root);
 		throw error;
 	}
-	return { root, inRepository };
+	return { root, inCopy };
 }
 
 /** Deletes a folder whatever permissions an agent left behind. */

@@ -6,6 +6,7 @@ import {
 	type ProjectConfig,
 	parseProjectConfig,
 } from "../../config/src/index.js";
+import { printable } from "../../contracts/src/index.js";
 import { discoverRepository } from "../../discovery/src/index.js";
 import { workflowPath } from "../../distribution/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
@@ -261,14 +262,6 @@ export function planInstallation(input: {
 	return { ...plan, digest: digest(JSON.stringify([plan, current])) };
 }
 export type InstallationPlan = ReturnType<typeof planInstallation>;
-
-/** Shows names from the project as text, never as terminal instructions. */
-export const printable = (text: string) =>
-	text.replace(
-		/[\p{Cc}\p{Cf}\u2028\u2029]/gu,
-		(character) =>
-			`\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
-	);
 
 const listed = (names: string[]) => names.map(printable).join(", ") || "none";
 

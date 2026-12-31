@@ -10,10 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	copyCommit,
 	git,
 	gitSettings,
 	megabyte,
-	openRepository,
 	remove,
 } from "../../git/src/index.js";
 import { largestChange } from "./contract.js";
@@ -42,9 +42,19 @@ const author = [
 /** Work that cannot be handed over. The message is for a person. */
 export class UnusableChange extends Error {}
 
+/** Nothing when there is none, also when a file took the place of its folder. */
+function entryAt(path: string) {
+	try {
+		return lstatSync(path, { throwIfNoEntry: false });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+		throw error;
+	}
+}
+
 function contentOf(directory: string, path: string) {
 	const place = join(directory, path);
-	if (!lstatSync(place, { throwIfNoEntry: false })?.isFile()) return undefined;
+	if (!entryAt(place)?.isFile()) return undefined;
 	return createHash("sha256").update(readFileSync(place)).digest("hex");
 }
 
@@ -89,12 +99,12 @@ export async function prepareWorkspace(options: {
 		const settings = await git(source, ["config", "--includes", "--list"]);
 		if (credentialSettings.test(settings))
 			throw Error("The checkout holds credentials for GitHub");
-		const record = await openRepository(source, base, directory);
+		const copy = await copyCommit(source, base, directory);
 		try {
-			await record.inRepository("checkout", "-q", "--detach", base);
-			await record.inRepository("read-tree", base);
-			await record.inRepository("add", "--all");
-			const changed = await record.inRepository(
+			await copy.inCopy("checkout", "-q", "--detach", base);
+			await copy.inCopy("read-tree", base);
+			await copy.inCopy("add", "--all");
+			const changed = await copy.inCopy(
 				"diff",
 				"--cached",
 				"--name-only",
@@ -105,11 +115,11 @@ export async function prepareWorkspace(options: {
 				converted.set(path, contentOf(directory, path));
 			// The agent's own repository: the same commit, and no remote.
 			await git(directory, ["init", "-q"]);
-			await git(directory, ["fetch", "-q", "--depth=1", record.root, base]);
+			await git(directory, ["fetch", "-q", "--depth=1", copy.root, base]);
 			await git(directory, ["update-ref", "--no-deref", "HEAD", base]);
 			await git(directory, ["reset", "-q"]);
 		} finally {
-			remove(record.root);
+			remove(copy.root);
 		}
 	} catch (error) {
 		remove(root);
@@ -127,17 +137,17 @@ export async function prepareWorkspace(options: {
 		 * ignores are left out, as in any commit.
 		 */
 		async collect(bundle: string): Promise<boolean> {
-			const record = await openRepository(source, base, directory);
-			const { inRepository: inRecord } = record;
+			const copy = await copyCommit(source, base, directory);
+			const { inCopy } = copy;
 			try {
 				// Without file times, so that Git reads every file. An edit within
 				// the same second would look like none otherwise.
-				await inRecord("read-tree", base);
-				await refuseWhatGitLosesSilently(directory, inRecord);
-				await inRecord("add", "--all");
+				await inCopy("read-tree", base);
+				await refuseWhatGitLosesSilently(directory, inCopy);
+				await inCopy("add", "--all");
 				for (const [path, content] of converted)
 					if (contentOf(directory, path) === content)
-						await inRecord(
+						await inCopy(
 							"--literal-pathspecs",
 							"reset",
 							"-q",
@@ -145,10 +155,10 @@ export async function prepareWorkspace(options: {
 							"--",
 							path,
 						);
-				const tree = (await inRecord("write-tree")).trim();
-				const before = await inRecord("rev-parse", `${base}^{tree}`);
+				const tree = (await inCopy("write-tree")).trim();
+				const before = await inCopy("rev-parse", `${base}^{tree}`);
 				if (tree === before.trim()) return false;
-				const commit = await inRecord(
+				const commit = await inCopy(
 					...author,
 					"commit-tree",
 					tree,
@@ -157,15 +167,15 @@ export async function prepareWorkspace(options: {
 					"-m",
 					"Proposed change",
 				);
-				await inRecord("update-ref", "refs/heads/proposed", commit.trim());
-				await inRecord("symbolic-ref", "HEAD", "refs/heads/proposed");
-				await inRecord("bundle", "create", "-q", bundle, "HEAD", `^${base}`);
+				await inCopy("update-ref", "refs/heads/proposed", commit.trim());
+				await inCopy("symbolic-ref", "HEAD", "refs/heads/proposed");
+				await inCopy("bundle", "create", "-q", bundle, "HEAD", `^${base}`);
 				return true;
 			} catch (error) {
 				rmSync(bundle, { force: true });
 				throw error;
 			} finally {
-				remove(record.root);
+				remove(copy.root);
 			}
 		},
 	};
@@ -173,15 +183,15 @@ export async function prepareWorkspace(options: {
 
 async function refuseWhatGitLosesSilently(
 	directory: string,
-	inRecord: (...args: string[]) => Promise<string>,
+	inCopy: (...args: string[]) => Promise<string>,
 ) {
 	const list = async (...args: string[]) =>
-		(await inRecord("ls-files", "-z", ...args)).split("\0").filter(Boolean);
+		(await inCopy("ls-files", "-z", ...args)).split("\0").filter(Boolean);
 	for (const entry of await list("--stage"))
 		if (entry.startsWith("160000 ")) {
 			const path = entry.slice(entry.indexOf("\t") + 1);
 			const place = join(directory, path);
-			const found = lstatSync(place, { throwIfNoEntry: false });
+			const found = entryAt(place);
 			if (found?.isDirectory() && readdirSync(place).length)
 				throw new UnusableChange(`It left files inside the submodule ${path}`);
 		}
@@ -196,8 +206,7 @@ async function refuseWhatGitLosesSilently(
 			throw new UnusableChange(
 				`It left another Git repository at ${path.slice(0, -1)}`,
 			);
-		size +=
-			lstatSync(join(directory, path), { throwIfNoEntry: false })?.size ?? 0;
+		size += entryAt(join(directory, path))?.size ?? 0;
 	}
 	if (size > largestChange)
 		throw new UnusableChange(

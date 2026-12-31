@@ -76,6 +76,7 @@ function setup() {
 	write(source, "src/a.ts", "a\n");
 	write(source, "src/old.ts", "old\n");
 	write(source, "run.sh", "true\n");
+	write(source, ".github/workflows/ci.yml", "on: push\n");
 	symlinkSync("src/a.ts", join(source, "link"));
 	git(source, "add", "-A");
 	git(source, "commit", "-qm", "Start");
@@ -390,6 +391,11 @@ describe("refuses", () => {
 		],
 		[
 			"a removed workflow",
+			(root) => rmSync(join(root, ".github/workflows/ci.yml")),
+			"only a person can change",
+		],
+		[
+			"a workflow in other letters",
 			(root) => write(root, ".GitHub/Workflows/x.yml", "on: push"),
 			"only a person can change",
 		],
@@ -405,8 +411,18 @@ describe("refuses", () => {
 		],
 		[
 			"a name that differs only in case",
-			(root) => write(root, "SRC/A.ts", ""),
-			"SRC/A.ts and src/a.ts",
+			(root) => write(root, "src/A.ts", ""),
+			"src/A.ts and src/a.ts",
+		],
+		[
+			"a folder that differs only in case",
+			(root) => write(root, "SRC/b.ts", ""),
+			"SRC and src",
+		],
+		[
+			"code that Git takes for binary",
+			(root) => write(root, "src/a.ts", `/*\0*/${"x()\n".repeat(900)}`),
+			"903 lines",
 		],
 	])("a change that contains %s", async (_case, edit, reason) => {
 		const { propose, validate } = setup();
@@ -431,8 +447,94 @@ describe("refuses", () => {
 			},
 		});
 		expect((await validate(medium(2, 5))).status).toBe("accepted");
-		await refused(validate, "2 files", medium(1, 5));
+		await refused(validate, "more than the 1 files", medium(1, 5));
 		await refused(validate, "5 lines", medium(2, 4));
+	});
+
+	/** Writes a tree that Git itself would not, and hands it over. */
+	const forge = (
+		project: ReturnType<typeof setup>,
+		entries: (blob: string, folder: string) => [string, string][],
+	) => {
+		const { agent, base, leave, bundle } = project;
+		const hash = (type: string, content: Buffer) =>
+			execFileSync(
+				"git",
+				["hash-object", "-w", "--literally", "-t", type, "--stdin"],
+				{ cwd: agent, input: content, encoding: "utf8" },
+			).trim();
+		const blob = hash("blob", Buffer.from("x"));
+		const empty = hash("tree", Buffer.alloc(0));
+		const old = git(agent, "ls-tree", base)
+			.split("\n")
+			.map((line): [string, string] => {
+				const [mode = "", , sha = "", name = ""] = line.split(/\s/);
+				return [`${mode.replace(/^0/, "")} ${name}`, sha];
+			});
+		const tree = hash(
+			"tree",
+			Buffer.concat(
+				[...old, ...entries(blob, empty)].flatMap(([name, sha]) => [
+					Buffer.from(`${name}\0`),
+					Buffer.from(sha, "hex"),
+				]),
+			),
+		);
+		const commit = git(agent, "commit-tree", tree, "-p", base, "-m", "x");
+		git(agent, "update-ref", "--no-deref", "HEAD", commit);
+		bundle("HEAD", `^${base}`);
+		leave();
+	};
+	it.each<[string, Parameters<typeof forge>[1]]>([
+		["a path out of the project", (blob) => [["100644 ../x", blob]]],
+		["a path into Git's own data", (blob) => [["100644 .GIT", blob]]],
+		[
+			"two files of one name",
+			(blob) => [
+				["100644 z", blob],
+				["100644 z", blob],
+			],
+		],
+		["files out of order", (blob) => [["100644 a", blob]]],
+		["an odd mode", (blob) => [["100664 z", blob]]],
+		[
+			"a hidden empty folder",
+			(blob, empty) => [
+				["100644 y", blob],
+				["40000 z", empty],
+			],
+		],
+	])("a tree with %s", async (_case, entries) => {
+		const project = setup();
+		forge(project, entries);
+		await refused(project.validate, "cannot be read");
+	});
+
+	it("a small change that unfolds into endless folders", async () => {
+		const project = setup();
+		const { agent } = project;
+		forge(project, (_blob, empty) => {
+			let folder = empty;
+			for (let depth = 0; depth < 12; depth++)
+				folder = execFileSync("git", ["mktree"], {
+					cwd: agent,
+					input: Array.from(
+						{ length: 10 },
+						(_, i) => `040000 tree ${folder}\t${i}\n`,
+					).join(""),
+					encoding: "utf8",
+				}).trim();
+			return [["40000 z", folder]];
+		});
+		await refused(project.validate, "folders", {
+			config: {
+				complexity: {
+					trivial: { files: 1 },
+					small: { files: 1 },
+					medium: { files: 2 },
+				},
+			},
+		});
 	});
 
 	it("a change from a run that had no right to make one", async () => {
@@ -442,6 +544,59 @@ describe("refuses", () => {
 			request: { canEdit: false },
 		});
 	});
+});
+
+it("accepts unusual but legitimate changes", async () => {
+	const { source, agent, propose, validate } = setup();
+	propose((root) => {
+		// A file takes the place of a folder, and a folder that of a file.
+		rmSync(join(root, "src"), { recursive: true });
+		write(root, "src", "one file\n");
+		rmSync(join(root, "run.sh"));
+		write(root, "run.sh/index.ts", "x\n");
+		write(root, "app/(shop)/[id]/page.tsx", "x\r\n");
+		write(root, "-dash 'and' \"quote\".txt", "no line break");
+		write(root, "\u{1f469}\u{1f3fd}\u200d\u{1f4bb}.md", "");
+		write(root, "logo.png", Buffer.from("\0\n".repeat(2_000)));
+	});
+	const verdict = await validate();
+	if (verdict.status !== "accepted") throw Error(verdict.reason);
+	expect(verdict.change.files.map(({ path }) => path)).toContain("src");
+	expect(verdict.change.tree).toBe(git(agent, "rev-parse", "HEAD^{tree}"));
+	expect(verdict.size).toEqual({ files: 9, lines: 7 });
+	expect(git(source, "status", "--porcelain")).toBe("");
+});
+
+it("lets a project keep names that differ only in case", async () => {
+	const project = setup();
+	const { source, agent, bundle, leave } = project;
+	write(source, "SRC/a.ts", "a\n");
+	git(source, "add", "-A");
+	git(source, "commit", "-qm", "Both");
+	const base = git(source, "rev-parse", "HEAD");
+	git(agent, "pull", "-q");
+	write(agent, "SRC/a.ts", "b\n");
+	git(agent, "commit", "-qam", "Work");
+	bundle("HEAD", `^${base}`);
+	leave();
+	expect(await project.validate({ request: { base } })).toMatchObject({
+		status: "accepted",
+	});
+});
+
+it("does not blame a run for a machine that cannot go on", async () => {
+	const { propose, validate } = setup();
+	propose((root) => write(root, "src/a.ts", "b\n"));
+	const bin = temporary();
+	const real = execFileSync("sh", ["-c", "command -v git"]).toString().trim();
+	writeFileSync(
+		join(bin, "git"),
+		`#!/bin/sh\ncase "$*" in *list-heads*) echo "fatal: No space left on device" >&2; exit 128;; esac\nexec ${real} "$@"\n`,
+		{ mode: 0o755 },
+	);
+	vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+	await expect(validate()).rejects.toThrow("No space left");
+	vi.unstubAllEnvs();
 });
 
 it("says what a person has to approve", async () => {

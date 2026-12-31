@@ -2,15 +2,16 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Settlement } from "../../budget/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
-import type { Change } from "../../contracts/src/index.js";
+import { type Change, printable } from "../../contracts/src/index.js";
 import {
 	changeFile,
 	type ExecutionReport,
 	type ExecutionRequest,
 	exceededLimit,
 	executionReportSchema,
-	limitNames,
+	largestChange,
 	reportFile,
+	usedUp,
 } from "../../execution/src/index.js";
 import { megabyte } from "../../git/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
@@ -41,7 +42,7 @@ const largestReport = megabyte;
 /**
  * Checks what an agent's job left behind, in a job that agents cannot reach.
  * Everything in `output` may be forged. Nothing in it is executed, and only a
- * change this accepts may be published. `request`, `config` and the checkout
+ * change this accepts may be published. No job calls it yet. `request`, `config` and the checkout
  * `source` have to come from the trusted job itself.
  */
 export async function validateRun(options: {
@@ -77,7 +78,9 @@ export async function validateRun(options: {
 	try {
 		for (const name of files)
 			if (![reportFile, changeFile].includes(name))
-				throw new Refusal(`The run left a file nobody asked for: ${name}`);
+				throw new Refusal(
+					`The run left a file nobody asked for: ${printable(name)}`,
+				);
 		const report = readReport(output, request);
 		spent = report;
 		const { outcome, answer, hasChange } = report;
@@ -89,8 +92,7 @@ export async function validateRun(options: {
 			};
 
 		const exceeded = exceededLimit(report.usage, request.limits);
-		if (exceeded)
-			throw new Refusal(`It used up the ${limitNames[exceeded]} it was given`);
+		if (exceeded) throw new Refusal(usedUp(exceeded));
 		if (!answer) throw new Refusal("The run succeeded without an answer");
 		if (hasChange && !request.canEdit)
 			throw new Refusal("The run was not allowed to change anything");
@@ -103,14 +105,14 @@ export async function validateRun(options: {
 			return { status: "blocked", settlement, by, reason };
 		}
 		if (!hasChange) throw new Refusal("The run finished without a change");
-		requireFile(output, changeFile);
-		const { change, lines } = await readChange(
+		if (requireFile(output, changeFile).size > largestChange * 2)
+			throw new Refusal("The change is far larger than its files may be");
+		const { change, size } = await readChange(
 			source,
 			request.base,
 			join(output, changeFile),
+			config.complexity.medium,
 		);
-		const size = { files: change.files.length, lines };
-		requireSize(size, config);
 		return {
 			status: "accepted",
 			settlement,
@@ -154,18 +156,4 @@ function readReport(output: string, request: ExecutionRequest) {
 	if (report.runId !== request.runId)
 		throw new Refusal("The report belongs to another run");
 	return report;
-}
-
-function requireSize(
-	{ files, lines }: { files: number; lines: number },
-	{ complexity: { medium } }: ProjectConfig,
-) {
-	if (files > medium.files)
-		throw new Refusal(
-			`It changes ${files} files, and the project allows ${medium.files}`,
-		);
-	if (lines > medium.lines)
-		throw new Refusal(
-			`It changes ${lines} lines, and the project allows ${medium.lines}`,
-		);
 }
