@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { Authorization } from "../../../packages/claims/src/index.js";
 import {
 	type Prerequisite,
 	type TicketState,
@@ -32,6 +33,7 @@ const commentSchema = z.object({
 const eventSchema = z.object({
 	id: z.number().optional(),
 	event: z.string().optional(),
+	created_at: z.iso.datetime().optional(),
 	actor: user.nullish(),
 	label: z.object({ name: z.string() }).optional(),
 	/** Set when an App acted with a person's token. */
@@ -231,9 +233,7 @@ export function issueTracker(client: GitHubClient, self: string) {
 		 * label alone proves nothing: issue forms and people without write
 		 * access can set it. The factory's own changes to it are ignored.
 		 */
-		async authorization(
-			number: number,
-		): Promise<{ authorizedBy: string; grant: string } | undefined> {
+		async authorization(number: number): Promise<Authorization | undefined> {
 			if ((await issue(number)).state !== "open") return undefined;
 			const events = await client.list(
 				`/issues/${number}/timeline`,
@@ -249,12 +249,17 @@ export function issueTracker(client: GitHubClient, self: string) {
 				last?.event !== "labeled" ||
 				last.actor?.type !== "User" ||
 				last.performed_via_github_app ||
-				last.id === undefined
+				last.id === undefined ||
+				last.created_at === undefined
 			)
 				return undefined;
 			const { login } = last.actor;
 			return (await canWrite(login))
-				? { authorizedBy: login, grant: String(last.id) }
+				? {
+						authorizedBy: login,
+						grant: String(last.id),
+						at: new Date(last.created_at),
+					}
 				: undefined;
 		},
 

@@ -59,7 +59,7 @@ A run must claim a ticket before it implements anything. The claim checks that t
 
 Every decision is saved before its effects, together with the steps still to do. The recovery pass finishes steps that were interrupted. It also:
 
-- ends runs that passed their time limit, or six hours when none is set, plus 15 minutes. A stopped run uses up no attempt, but is charged everything it was given
+- ends runs that can no longer be alive: once the time limits of their jobs have passed, plus an hour of waiting. A stopped run uses up no attempt, but is charged everything it was given
 - adopts a pull request whose run stopped before reporting it
 - notices pushes, merges, closed tickets and pull requests, completed prerequisites, answers and new tickets that no event reported
 - restores the state label, and starts work again when nothing came of it within an hour
@@ -70,7 +70,7 @@ Only the reporter and people with write access can answer a question. To hand a 
 
 ### From a ticket to a pull request
 
-The workflow in a project has three jobs. A run of it works on one ticket at most.
+The workflow in a project has three jobs. It starts at most one run of an agent.
 
 | Job | What it does | Credential |
 | --- | --- | --- |
@@ -84,9 +84,11 @@ The factory starts its own work by sending the workflow a message with a ticket 
 
 - The jobs exchange the request as a file. Its digest travels separately, so a job with an agent in it cannot replace it.
 - A run gets the time its job has, less 15 minutes for the steps around it.
-- When a run comes to nothing, a comment on the ticket says why.
+- When a run comes to nothing, a comment on the ticket says why. If publishing itself fails, the log of the job says so. Run that job again, or leave it to the recovery pass.
 - After three runs in a row that ended without any result, for example because the provider refused the credential, a human has to look.
-- Each job can be run again. It finds what an earlier attempt did, so a ticket keeps one pull request.
+- `publish` can be run again. It finds what an earlier attempt did, so a ticket keeps one pull request. To repeat the agent's work, use "Re-run all jobs", which claims the ticket anew and is charged like any run.
+- The factory does not start when somebody else has commits on the ticket's branch.
+- GitHub switches off the hourly start in public repositories after 60 days without activity. Turn the workflow on again in the Actions tab.
 
 ### Pull requests and checks
 

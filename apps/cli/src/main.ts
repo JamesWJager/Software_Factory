@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,7 @@ import {
 	effectivePermissions,
 } from "../../../packages/policy/src/index.js";
 import {
+	findFactoryRoot,
 	registry,
 	resolveProjectTeam,
 } from "../../../packages/registry/src/index.js";
@@ -53,16 +54,8 @@ import { simulate } from "../../../packages/simulation/src/index.js";
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
-/** The factory revision this CLI was built from, wherever it is run. */
-function factoryRoot() {
-	let directory = dirname(fileURLToPath(import.meta.url));
-	while (!existsSync(join(directory, "vendor/mattpocock/provenance.json"))) {
-		const parent = dirname(directory);
-		if (parent === directory) throw Error("Cannot find the factory registry");
-		directory = parent;
-	}
-	return directory;
-}
+const factoryRoot = () =>
+	findFactoryRoot(dirname(fileURLToPath(import.meta.url)));
 
 /** Known only for a Git checkout until releases carry their own revision. */
 function factoryRevision() {

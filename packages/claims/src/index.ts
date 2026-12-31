@@ -300,6 +300,8 @@ export function ticketOrchestrator(options: {
 		return {
 			...content,
 			record: document?.record,
+			/** The words that the latest authorization covers. */
+			authorizedContent: document?.authorized?.content,
 			ledger,
 			usage: ticketUsage(ledger, ticket),
 		};
@@ -307,24 +309,30 @@ export function ticketOrchestrator(options: {
 
 	/**
 	 * Remembers which words somebody authorized, as GitHub reported them at that
-	 * moment. Without this, the words found at the first look count, and those
-	 * may have been edited meanwhile.
+	 * moment. They replace words that were only the first seen after it. A report
+	 * from before the latest authorization says nothing about that one.
 	 */
-	async function authorize(input: { ticket: number; contentDigest: string }) {
-		const { ticket, contentDigest } = input;
+	async function authorize(input: {
+		ticket: number;
+		contentDigest: string;
+		/** When GitHub took the words down. */
+		at: Date;
+	}) {
+		const { ticket, contentDigest, at } = input;
 		const authorization = await tracker.authorization(ticket);
-		if (!authorization) return;
+		if (!authorization || at < authorization.at) return;
+		const { grant } = authorization;
 		await open(ticket);
 		await update(ticket, (state) => {
 			const current = known(state, ticket);
-			const isKnown = current.authorized?.grant === authorization.grant;
+			const { authorized } = current;
 			return {
 				result: undefined,
 				message: `Record who authorized #${ticket}`,
-				...(!isKnown && {
+				...(!(authorized?.grant === grant && authorized.reported) && {
 					document: {
 						...current,
-						authorized: { grant: authorization.grant, content: contentDigest },
+						authorized: { grant, content: contentDigest, reported: true },
 					},
 				}),
 			};
@@ -373,7 +381,11 @@ export function ticketOrchestrator(options: {
 					authorization,
 					contentDigest,
 				);
-				const document = { ...current, ...(authorized && { authorized }) };
+				const document = {
+					...current,
+					...(authorized && { authorized }),
+					...(authorization && { assessedGrant: authorization.grant }),
+				};
 				const isReady =
 					decision.kind === "unauthorized" ||
 					(decision.event.type === "triaged" &&
@@ -425,8 +437,10 @@ export function ticketOrchestrator(options: {
 		ticket: number;
 		runId: string;
 		atMost?: RunLimits;
+		/** How long the run can take, with everything around it. */
+		holdSeconds?: number;
 	}): Promise<Claim> {
-		const { ticket, runId } = input;
+		const { ticket, runId, holdSeconds } = input;
 		const content = await tracker.read(ticket);
 		const authorization = await tracker.authorization(ticket);
 		const blockers = await tracker.openBlockers(ticket);
@@ -485,6 +499,9 @@ export function ticketOrchestrator(options: {
 				ticket,
 				role: "implementer",
 				at: now().toISOString(),
+				...(holdSeconds !== undefined && {
+					until: new Date(now().getTime() + holdSeconds * 1000).toISOString(),
+				}),
 				...(input.atMost && { atMost: input.atMost }),
 			});
 			if (!admission.admitted) {
@@ -637,10 +654,11 @@ export function ticketOrchestrator(options: {
 		const state = await load(await store.snapshot(), ticket);
 		const expired = activeRuns(state, ticket).filter(
 			(run) =>
-				new Date(run.at).getTime() +
-					(run.limits.runtimeSeconds ?? longestRun / 1000) * 1000 +
-					grace <
-				now().getTime(),
+				(run.until
+					? new Date(run.until).getTime()
+					: new Date(run.at).getTime() +
+						(run.limits.runtimeSeconds ?? longestRun / 1000) * 1000 +
+						grace) < now().getTime(),
 		);
 		for (const { runId, role } of expired) {
 			const usage = "unknown";
@@ -680,7 +698,7 @@ export function ticketOrchestrator(options: {
 	/** Compares a ticket with GitHub and names what the factory was not told. */
 	async function missedEvent({
 		record: current,
-		authorized,
+		assessedGrant,
 	}: TicketDocument): Promise<PlainEvent | undefined> {
 		const { ticket, state, pullRequest } = current;
 		// The same finding gets the same name, whoever makes it.
@@ -722,7 +740,7 @@ export function ticketOrchestrator(options: {
 			// Someone put the ticket back in the queue.
 			const authorization = await tracker.authorization(ticket);
 			// The label may also be an old one that somebody restored.
-			if (!authorization || authorization.grant === authorized?.grant)
+			if (!authorization || authorization.grant === assessedGrant)
 				return undefined;
 			return state === "needs-info"
 				? { id, type: "clarified" }

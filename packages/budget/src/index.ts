@@ -35,6 +35,8 @@ const requestSchema = z.strictObject({
 	ticket: z.number().int().positive(),
 	role: z.enum(runRoles),
 	at: z.iso.datetime(),
+	/** When the run can no longer be alive, if whoever starts it knows. */
+	until: z.iso.datetime().optional(),
 	/** Ask for less than everything left, so that parallel runs can share it. */
 	atMost: limitsSchema.optional(),
 });

@@ -148,6 +148,6 @@ it("updates a workflow the project adjusted and keeps its time limits", () => {
 	expect(text).toContain(`runtime@${next}`);
 	expect(text).toContain("timeout-minutes: 20");
 	expect(planInstallation(input(next)).conflicts).toEqual([]);
-	edit(workflow, (content) => content.replace("ubuntu-latest", "self-hosted"));
+	edit(workflow, (content) => content.replace("ubuntu-24.04", "self-hosted"));
 	expect(planInstallation(input(next)).conflicts).toEqual([workflow]);
 });

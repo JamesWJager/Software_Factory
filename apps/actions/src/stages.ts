@@ -13,12 +13,14 @@ import { issueTracker } from "../../../adapters/github/src/issues.js";
 import { pullRequests } from "../../../adapters/github/src/pulls.js";
 import { stateStore } from "../../../adapters/github/src/state.js";
 import { ticketOrchestrator } from "../../../packages/claims/src/index.js";
-import { loadProjectConfig } from "../../../packages/config/src/index.js";
+import {
+	loadProjectConfig,
+	type ProjectConfig,
+} from "../../../packages/config/src/index.js";
 import {
 	defaultTimeouts,
-	entryPointSecrets,
+	entryPointOf,
 	readAdjustments,
-	readCompatibility,
 	workflowPath,
 } from "../../../packages/distribution/src/index.js";
 import {
@@ -50,6 +52,8 @@ const requestFile = "request.json";
 const minute = 60;
 /** Time an agent's job needs before and after the run itself. */
 const overhead = 15 * minute;
+/** Time GitHub may take to find machines for the jobs. */
+const waiting = 60 * minute;
 
 function required(environment: Environment, name: string) {
 	const value = environment[name];
@@ -104,38 +108,37 @@ async function prepare(options: {
 				config,
 			}),
 		base,
-		runtimeSeconds: runtimeOf(
-			factoryRoot,
-			factoryRevision,
-			readFileSync(join(projectRoot, workflowPath), "utf8"),
-			config,
-		),
+		...timesOf(factoryRoot, projectRoot, config, factoryRevision),
 	});
 	return { pipeline, config, base };
 }
 
-/** What the time limit of the agent's job leaves for the agent itself. */
-function runtimeOf(
+/** How long an agent may work, and how long its ticket is held for it. */
+function timesOf(
 	factoryRoot: string,
+	projectRoot: string,
+	config: ProjectConfig,
 	revision: string,
-	workflow: string,
-	config: Parameters<typeof entryPointSecrets>[0],
 ) {
-	const entryPoint = {
-		compatibility: readCompatibility(factoryRoot),
-		revision,
-		secrets: entryPointSecrets(config),
-	};
-	const read = readAdjustments(workflow, entryPoint);
+	const entryPoint = entryPointOf(factoryRoot, config, revision);
+	const read = readAdjustments(
+		readFileSync(join(projectRoot, workflowPath), "utf8"),
+		entryPoint,
+	);
 	if ("problem" in read) throw Error(`${workflowPath}: ${read.problem}`);
-	const minutes =
-		read.adjustments.timeouts.agent ?? defaultTimeouts(entryPoint).agent;
-	const seconds = (minutes ?? 0) * minute - overhead;
-	if (seconds < minute)
+	const { agent = 0, publish = 0 } = {
+		...defaultTimeouts(entryPoint),
+		...read.adjustments.timeouts,
+	};
+	const runtimeSeconds = agent * minute - overhead;
+	if (runtimeSeconds < minute)
 		throw Error(
 			`${workflowPath}: the agent's job needs more than ${overhead / minute} minutes`,
 		);
-	return seconds;
+	return {
+		runtimeSeconds,
+		holdSeconds: (agent + publish) * minute + waiting,
+	};
 }
 
 /**
@@ -153,8 +156,9 @@ function readHandoff(environment: Environment): Handoff {
 	return handoffSchema.parse(JSON.parse(text));
 }
 
+/** Every attempt of a workflow is a run of its own, and is paid for. */
 const runIdOf = (environment: Environment) =>
-	`actions-${required(environment, "GITHUB_RUN_ID")}`;
+	`actions-${required(environment, "GITHUB_RUN_ID")}-${required(environment, "GITHUB_RUN_ATTEMPT")}`;
 
 /** Decides what an event calls for and prepares a run of an agent if needed. */
 export async function decide(options: {
@@ -192,6 +196,10 @@ export async function runAgent(options: {
 }): Promise<string> {
 	const { environment, provider } = options;
 	const { request } = readHandoff(environment);
+	if (request.runId !== runIdOf(environment))
+		throw Error(
+			'This run has ended, and another one would not be counted. Use "Re-run all jobs" instead',
+		);
 	const output = required(environment, "FACTORY_RESULT");
 	mkdirSync(output, { recursive: true });
 	const report = await execute({

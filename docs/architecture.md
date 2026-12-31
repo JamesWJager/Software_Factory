@@ -9,6 +9,7 @@ Use strict TypeScript, native ES modules, and Node.js LTS. Keep production depen
 | Location | Responsibility |
 | --- | --- |
 | `apps/cli` | Local commands and wizard |
+| `apps/actions` | The stages that the workflow of a project runs |
 | `packages/` | Core decisions, orchestration, registries, policy, configuration, installation, reporting, and shared contracts |
 | `adapters/` | Git host, ticket tracker, execution, deployment, and observability integrations |
 | `agents/`, `skills/`, `teams/` | Versioned specialist definitions and guidance |

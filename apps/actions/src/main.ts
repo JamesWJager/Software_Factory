@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -9,8 +8,9 @@ import { authenticate } from "../../../adapters/github/src/auth.js";
 import { createClient } from "../../../adapters/github/src/client.js";
 import { fetchTransport } from "../../../adapters/github/src/http.js";
 import { loadProjectConfig } from "../../../packages/config/src/index.js";
-import { printable } from "../../../packages/contracts/src/index.js";
+import { loggable } from "../../../packages/contracts/src/index.js";
 import { configPath } from "../../../packages/installation/src/index.js";
+import { findFactoryRoot } from "../../../packages/registry/src/index.js";
 import { redact, Secret } from "../../../packages/secrets/src/index.js";
 import {
 	type Connect,
@@ -23,15 +23,8 @@ import {
 
 const environment = process.env;
 
-function factoryRoot() {
-	let directory = dirname(fileURLToPath(import.meta.url));
-	while (!existsSync(join(directory, "vendor/mattpocock/provenance.json"))) {
-		const parent = dirname(directory);
-		if (parent === directory) throw Error("Cannot find the factory registry");
-		directory = parent;
-	}
-	return directory;
-}
+const factoryRoot = () =>
+	findFactoryRoot(dirname(fileURLToPath(import.meta.url)));
 
 const connect: Connect = async (purpose) => {
 	const repository = environment.GITHUB_REPOSITORY ?? "";
@@ -74,7 +67,7 @@ function log(text: string) {
 	const secrets = [...trustedSecrets, providerSecret].flatMap((name) =>
 		environment[name] ? [new Secret(environment[name])] : [],
 	);
-	return redact(text, secrets).split("\n").map(printable).join("\n  ");
+	return loggable(redact(text, secrets));
 }
 
 try {

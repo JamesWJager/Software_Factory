@@ -1,6 +1,6 @@
 # Security and operating limits
 
-This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; only the path from a ticket to a pull request enforces them on GitHub so far. Owners choose a security profile independently of how much work they automate.
+This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, only budgets and role permissions are enforced so far, on the path from a ticket to a pull request. A human still has to judge and merge every change. Owners choose a security profile independently of how much work they automate.
 
 ## Profiles
 

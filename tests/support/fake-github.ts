@@ -93,6 +93,8 @@ export class FakeGitHub {
 	readonly rulesets: Ruleset[] = [];
 	readonly workflows: { path: string; state: string }[] = [];
 	actionsEnabled = true;
+	/** The clock on GitHub's side. */
+	now = new Date("2027-03-10T12:00:00Z");
 	readonly pulls = new Map<number, Pull>();
 	readonly checkRuns: CheckRun[] = [];
 	/** Messages that would start a workflow, in order. */
@@ -256,6 +258,7 @@ export class FakeGitHub {
 			{
 				id: this.id(),
 				event,
+				created_at: this.now.toISOString(),
 				actor,
 				label: { name },
 				performed_via_github_app: viaApp ? { slug: viaApp } : null,

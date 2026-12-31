@@ -27,8 +27,15 @@ export const ticketDocumentSchema = z.strictObject({
 	pending: z.array(pendingSchema),
 	/** The latest authorization seen, and the words it was given for. */
 	authorized: z
-		.strictObject({ grant: z.string().min(1), content: digest })
+		.strictObject({
+			grant: z.string().min(1),
+			content: digest,
+			/** GitHub reported these words with the approval. Otherwise they were the first that were seen after it. */
+			reported: z.literal(true).optional(),
+		})
 		.optional(),
+	/** The latest authorization a triage took into account. */
+	assessedGrant: z.string().min(1).optional(),
 	/** The words that were assessed and only lack an authorization. */
 	awaitingAuthorization: digest.optional(),
 	/** Work that was started and has not shown up yet. */

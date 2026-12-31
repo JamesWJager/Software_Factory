@@ -1,12 +1,10 @@
 import { z } from "zod";
+import { workEvent } from "../../../packages/distribution/src/index.js";
 import type { ScheduledWork } from "../../../packages/lifecycle/src/index.js";
 import type { FactoryEvent } from "../../../packages/pipeline/src/index.js";
 import type { GitHubClient } from "./client.js";
 import { authorizingLabel, contentDigest } from "./issues.js";
 import { ticketOfBranch } from "./pulls.js";
-
-/** The name of the message by which the factory starts its own work. */
-export const workEvent = "factory-work";
 
 const number = z.number().int().positive();
 const issueEvent = z.object({
@@ -15,6 +13,7 @@ const issueEvent = z.object({
 		number,
 		title: z.string(),
 		body: z.string().nullish(),
+		updated_at: z.iso.datetime(),
 		pull_request: z.unknown().optional(),
 	}),
 	label: z.object({ name: z.string() }).nullish(),
@@ -47,7 +46,10 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 				kind: "ticket",
 				ticket: issue.number,
 				...(isAuthorization && {
-					authorizedContent: contentDigest(issue.title, issue.body ?? ""),
+					authorized: {
+						contentDigest: contentDigest(issue.title, issue.body ?? ""),
+						at: new Date(issue.updated_at),
+					},
 				}),
 			};
 		}

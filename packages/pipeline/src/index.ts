@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { RunLimits } from "../../budget/src/index.js";
 import type {
 	RunResult,
 	TicketTracker,
@@ -27,7 +26,7 @@ export type FactoryEvent =
 			kind: "ticket";
 			ticket: number;
 			/** The words that somebody just added the authorizing label to. */
-			authorizedContent?: string | undefined;
+			authorized?: { contentDigest: string; at: Date } | undefined;
 	  }
 	/** The factory asked itself to do what a ticket needs next. */
 	| { kind: "work"; ticket: number }
@@ -51,6 +50,7 @@ type Assemble = (
 	>,
 ) => ReturnType<typeof assembleInstructions>;
 type Publisher = {
+	foreignBranch(record: TicketRecord): Promise<string | undefined>;
 	publish(input: {
 		record: TicketRecord;
 		runId: string;
@@ -88,6 +88,8 @@ export function ticketPipeline(options: {
 	base: string;
 	/** The most time the job that runs an agent leaves it. */
 	runtimeSeconds: number;
+	/** The most time all jobs of a run can take, waiting for machines included. */
+	holdSeconds: number;
 }) {
 	const { config, team, factory, tracker, pulls, assemble, base } = options;
 
@@ -118,10 +120,23 @@ export function ticketPipeline(options: {
 		ticket: number,
 		runId: string,
 	): Promise<{ handoff?: Handoff; note: string }> {
+		const { record: current } = await factory.read(ticket);
+		const branch = current && (await pulls.foreignBranch(current));
+		if (branch !== undefined) {
+			const reason = `The branch ${branch} has commits that are not the factory's. Move or delete it first`;
+			await factory.record(ticket, {
+				id: `foreign-branch:${runId}`,
+				type: "escalated",
+				reason,
+			});
+			return { note: `#${ticket}: ${reason}` };
+		}
+		const { runtimeSeconds, holdSeconds } = options;
 		const claim = await factory.claim({
 			ticket,
 			runId,
-			atMost: { runtimeSeconds: options.runtimeSeconds },
+			atMost: { runtimeSeconds },
+			holdSeconds,
 		});
 		if (!claim.claimed)
 			return { note: `#${ticket} was not claimed: ${claim.reason}` };
@@ -161,7 +176,10 @@ export function ticketPipeline(options: {
 					instructions,
 					prompt,
 					...(model && { model }),
-					limits: withRuntime(limits, options.runtimeSeconds),
+					limits: {
+						...limits,
+						runtimeSeconds: limits.runtimeSeconds ?? runtimeSeconds,
+					},
 				},
 				provenance,
 			});
@@ -178,12 +196,30 @@ export function ticketPipeline(options: {
 		}
 	}
 
+	/**
+	 * Ends what an earlier attempt of the same workflow left. GitHub starts
+	 * another attempt only when all jobs of the one before have ended.
+	 */
+	async function endEarlierAttempt(record: TicketRecord, runId: string) {
+		const { runId: held, ticket } = record;
+		const [, workflow, attempt] = /^(.*)-(\d+)$/.exec(runId) ?? [];
+		const [, other, before] = /^(.*)-(\d+)$/.exec(held ?? "") ?? [];
+		if (held && workflow === other && Number(before) < Number(attempt))
+			await factory.finish({
+				ticket,
+				runId: held,
+				usage: "unknown",
+				result: { type: "released" },
+			});
+	}
+
 	async function work(ticket: number, runId: string) {
-		const { record } = await factory.read(ticket);
-		if (!record) return { note: `#${ticket} is not open here` };
+		const { record: found } = await factory.read(ticket);
+		if (!found) return { note: `#${ticket} is not open here` };
+		await endEarlierAttempt(found, runId);
+		const { record = found } = await factory.read(ticket);
 		// The records decide. A message that asks for work can be old or forged.
-		const isMine = record.runId === runId;
-		const next = isMine ? "implement" : nextWork(config, record)?.task;
+		const next = nextWork(config, record)?.task;
 		if (next === "triage") return { note: await triage(ticket, runId) };
 		if (next === "implement") return implement(ticket, runId);
 		return { note: `#${ticket} needs nothing that has a job: ${record.state}` };
@@ -198,12 +234,8 @@ export function ticketPipeline(options: {
 			case "ignored":
 				return { note: event.reason };
 			case "ticket": {
-				const { ticket, authorizedContent } = event;
-				if (authorizedContent !== undefined)
-					await factory.authorize({
-						ticket,
-						contentDigest: authorizedContent,
-					});
+				const { ticket, authorized } = event;
+				if (authorized) await factory.authorize({ ticket, ...authorized });
 				await factory.sync(ticket);
 				return { note: `#${ticket} is up to date` };
 			}
@@ -239,7 +271,7 @@ export function ticketPipeline(options: {
 	 * change of the run that still holds the ticket is published.
 	 */
 	async function publish(
-		{ request: { runId, ticket } }: Handoff,
+		{ request: { runId, ticket }, provenance }: Handoff,
 		verdict: Verdict,
 	): Promise<string> {
 		const { usage, estimated } = verdict.settlement;
@@ -258,10 +290,22 @@ export function ticketPipeline(options: {
 				reason,
 			);
 
-		const { record } = await factory.read(ticket);
+		const { record, authorizedContent } = await factory.read(ticket);
 		if (record?.runId !== runId) {
 			await finish({ type: "released" });
 			return `${runId} no longer holds #${ticket}, so nothing was published`;
+		}
+		// The event that says what was approved can arrive after the work began.
+		if (authorizedContent !== provenance.ticket.contentDigest) {
+			await finish({ type: "released" });
+			const reason =
+				"The words this run worked on are not the ones that were approved";
+			await factory.record(ticket, {
+				id: `unapproved:${runId}`,
+				type: "escalated",
+				reason,
+			});
+			return `#${ticket}: ${reason}`;
 		}
 		switch (verdict.status) {
 			case "accepted": {
@@ -302,6 +346,7 @@ export function ticketPipeline(options: {
 				await finish({ type: "failed" });
 				return `The run for #${ticket} was rejected: ${verdict.reason}`;
 			case "infrastructure-failure":
+				await explain(`A run ended without a result: ${verdict.reason}`);
 				await finish({ type: "released" });
 				return `The run for #${ticket} failed: ${verdict.reason}`;
 		}
@@ -309,8 +354,3 @@ export function ticketPipeline(options: {
 
 	return { handle, publish };
 }
-
-const withRuntime = (limits: RunLimits, runtimeSeconds: number) => ({
-	...limits,
-	runtimeSeconds: limits.runtimeSeconds ?? runtimeSeconds,
-});

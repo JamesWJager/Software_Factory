@@ -188,6 +188,16 @@ export function pullRequests(
 	}
 
 	return {
+		/**
+		 * The branch for this ticket, if somebody else put commits on it. Work on
+		 * the ticket could not be published there.
+		 */
+		async foreignBranch(record: Subject & Pick<TicketRecord, "head">) {
+			const branch = branchOf(record);
+			const found = await readRef(client, `heads/${branch}`);
+			return found === undefined || found === record.head ? undefined : branch;
+		},
+
 		async publish(
 			input: Publication,
 		): Promise<{ pullRequest: number; head: string }> {

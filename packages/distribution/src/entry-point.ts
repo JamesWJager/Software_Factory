@@ -2,12 +2,14 @@ import { isDeepStrictEqual } from "node:util";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
-import type { Compatibility } from "./compatibility.js";
+import { type Compatibility, readCompatibility } from "./compatibility.js";
 
 /** Holds the App keys. Only trusted jobs, which run no agent's code, use it. */
 export const trustedEnvironment = "factory-trusted";
 /** Holds what agents need, which is never a GitHub credential. */
 export const agentEnvironment = "factory-agents";
+/** The message by which the factory starts its own work. */
+export const workEvent = "factory-work";
 export const workflowPath = ".github/workflows/software-factory.yml";
 
 /** Every credential the factory uses, and the one environment it belongs in. */
@@ -78,7 +80,8 @@ function workflow(
 	const secret = (name: string) => expression(`secrets.${name}`);
 	const job = (name: string, timeout: number, definition: object) => ({
 		[name]: {
-			"runs-on": "ubuntu-latest",
+			// Fixed, since an agent's sandbox depends on how the system is set up.
+			"runs-on": "ubuntu-24.04",
 			"timeout-minutes": timeouts[name] ?? timeout,
 			...definition,
 		},
@@ -106,7 +109,7 @@ function workflow(
 			issues: { types: ["opened", "edited", "labeled", "reopened", "closed"] },
 			issue_comment: { types: ["created"] },
 			pull_request_target: { types: ["synchronize", "closed"] },
-			repository_dispatch: { types: ["factory-work"] },
+			repository_dispatch: { types: [workEvent] },
 			schedule: [{ cron: "17 * * * *" }],
 			workflow_dispatch: {},
 		},
@@ -164,6 +167,17 @@ function workflow(
 		},
 	};
 }
+
+/** What the workflow of a project depends on, at one factory revision. */
+export const entryPointOf = (
+	factoryRoot: string,
+	config: ProjectConfig,
+	revision: string,
+): EntryPoint => ({
+	compatibility: readCompatibility(factoryRoot),
+	revision,
+	secrets: entryPointSecrets(config),
+});
 
 /** Every time limit setup writes, by the name of its job. */
 export const defaultTimeouts = (entryPoint: EntryPoint) =>
