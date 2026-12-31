@@ -13,7 +13,7 @@ export const executionRequestSchema = z.strictObject({
 	version: z.literal(1),
 	runId: text,
 	ticket: z.number().int().positive(),
-	task: z.enum(["implement", "review"]),
+	task: z.enum(["implement", "rework", "review"]),
 	/** The specialist that does the work. */
 	agent: text,
 	/** The commit the run works on. */
@@ -54,6 +54,21 @@ export const findingSchema = z.strictObject({
 });
 export type Finding = z.infer<typeof findingSchema>;
 
+/** Why the author of a change does not follow a finding. */
+const disputeSchema = z.strictObject({
+	/** The number that the finding has in the task. */
+	finding: z.number().int().positive(),
+	reason: text.max(2_000),
+});
+export type Dispute = z.infer<typeof disputeSchema>;
+
+const blockedAnswer = z.strictObject({
+	status: z.literal("blocked"),
+	/** The work needs these tickets first. */
+	by: z.array(z.number().int().positive()).min(1).max(20),
+	reason: text.max(2_000),
+});
+
 /** What an agent has to answer for each task. */
 export const answerSchemas = {
 	implement: z.discriminatedUnion("status", [
@@ -62,12 +77,21 @@ export const answerSchemas = {
 			title: text.max(200),
 			description: text.max(20_000),
 		}),
-		/** The work needs these tickets first. */
+		blockedAnswer,
+	]),
+	rework: z.discriminatedUnion("status", [
 		z.strictObject({
-			status: z.literal("blocked"),
-			by: z.array(z.number().int().positive()).min(1).max(20),
-			reason: text.max(2_000),
+			status: z.literal("completed"),
+			title: text.max(200),
+			description: text.max(20_000),
+			disputes: z.array(disputeSchema).max(50),
 		}),
+		/** The change stays as it is, because every blocking finding is wrong. */
+		z.strictObject({
+			status: z.literal("disputed"),
+			disputes: z.array(disputeSchema).min(1).max(50),
+		}),
+		blockedAnswer,
 	]),
 	review: z.strictObject({
 		status: z.literal("reviewed"),

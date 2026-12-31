@@ -6,6 +6,10 @@ import {
 	isBlocking,
 	severities,
 } from "../../execution/src/index.js";
+import type {
+	DisputedFinding,
+	NumberedFinding,
+} from "../../instructions/src/index.js";
 import type { TicketRecord } from "../../lifecycle/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
 import {
@@ -84,6 +88,36 @@ export function renderReview({ agent, head, result }: Done) {
 		parts.push(text);
 	}
 	return parts.join("\n\n");
+}
+
+/** The author's side, as people read it on the pull request. */
+export const renderDisputes = (disputes: DisputedFinding[]) =>
+	[
+		"The author does not follow these findings. The reviewers look at them again.",
+		...disputes.map(({ agent, path, line, problem, reason }, index) =>
+			[
+				`**${index + 1}.** ${code(line === undefined ? path : `${path}:${line}`)}, found by **${agent}**`,
+				problem,
+				`Answer: ${reason}`,
+			].join("\n\n"),
+		),
+	]
+		.join("\n\n")
+		.slice(0, longestReview);
+
+/**
+ * What reviewers found in a commit, in the order that gives each its number.
+ * The author's answer refers to these numbers, so nothing else may decide it.
+ */
+export function findingsOf(reviews: Review[], head: string): NumberedFinding[] {
+	const rank = ({ severity }: Finding) => severities.indexOf(severity);
+	return reviews
+		.filter(isDone)
+		.filter((review) => review.head === head && !review.answered)
+		.flatMap(({ agent, result }) =>
+			result.findings.map((finding) => ({ agent, ...finding })),
+		)
+		.sort((a, b) => rank(a) - rank(b));
 }
 
 /** The trusted steps around reviews of one commit. */
@@ -212,6 +246,7 @@ export function reviewSteps(options: {
 				review.head === head &&
 				review.content === content &&
 				isDone(review) &&
+				!review.answered &&
 				!workers.includes(review.agent),
 		);
 
@@ -220,7 +255,7 @@ export function reviewSteps(options: {
 		ticket: number,
 		runId: string,
 	): Promise<{ handoff?: Handoff; note: string }> {
-		const { record, workers, reviews, authorizedContent } =
+		const { record, workers, reviews, disputes, authorizedContent } =
 			await factory.read(ticket);
 		const change = record && (await subject(record));
 		if (!change) {
@@ -278,7 +313,12 @@ export function reviewSteps(options: {
 						agent,
 						task: "review",
 						ticket: { number: ticket, title, body, contentDigest },
-						change: { against, title: change.title, body: change.body },
+						change: {
+							against,
+							title: change.title,
+							body: change.body,
+							disputes: disputes.flatMap(({ findings }) => findings),
+						},
 					},
 					run: { runId, base: head, canEdit: false },
 				}),
@@ -359,5 +399,5 @@ export function reviewSteps(options: {
 		return notes.join("\n");
 	}
 
-	return { begin, end };
+	return { begin, end, subject };
 }

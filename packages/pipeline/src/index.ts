@@ -5,10 +5,12 @@ import type {
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { Change } from "../../contracts/src/index.js";
+import { type Dispute, isBlocking } from "../../execution/src/index.js";
 import { nextWork, type TicketRecord } from "../../lifecycle/src/index.js";
 import {
 	type Candidate,
 	routeTicket,
+	type TicketText,
 	triageTicket,
 } from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
@@ -23,7 +25,9 @@ import {
 } from "./handoff.js";
 import {
 	type ChangeReader,
+	findingsOf,
 	type ReviewPublisher,
+	renderDisputes,
 	reviewSteps,
 } from "./review.js";
 
@@ -60,6 +64,7 @@ type Publisher = ChangeReader & {
 export const runnableTasks: readonly string[] = [
 	"triage",
 	"implement",
+	"rework",
 	"review",
 ];
 
@@ -126,21 +131,88 @@ export function ticketPipeline(options: {
 			return { note: `#${ticket}: ${reason}` };
 		}
 		const words = await factory.read(ticket);
-		const routing = routeTicket(config, team, words);
-		if (routing.kind !== "assigned") {
-			const reason = "The rules no longer assign an agent to this ticket";
-			await factory.record(ticket, {
-				id: `unroutable:${runId}`,
-				type: "escalated",
-				reason,
-			});
-			return { note: `#${ticket}: ${reason}` };
+		const lead = leadBy(words);
+		if (lead === undefined) return withoutLead(ticket, runId);
+		return start({
+			runId,
+			ticket,
+			words,
+			base,
+			task: { agent: lead, task: "implement" },
+		});
+	}
+
+	/** Gives a change back to its author, with what the reviewers found. */
+	async function rework(
+		ticket: number,
+		runId: string,
+	): Promise<{ handoff?: Handoff; note: string }> {
+		const words = await factory.read(ticket);
+		const change = words.record && (await review.subject(words.record));
+		if (!change) {
+			await factory.sync(ticket);
+			return { note: `The pull request for #${ticket} changed meanwhile` };
 		}
-		const { lead } = routing;
+		const { head, title, body } = change;
+		const author = team.find(({ id }) => id === words.lead);
+		const lead = author?.tasks.includes("implement")
+			? author.id
+			: leadBy(words);
+		if (lead === undefined) return withoutLead(ticket, runId);
+		const { against } = await pulls.difference(head);
+		return start({
+			runId,
+			ticket,
+			words,
+			base: head,
+			task: {
+				agent: lead,
+				task: "rework",
+				change: {
+					against,
+					title,
+					body,
+					findings: findingsOf(words.reviews, head),
+					disputes: words.disputes.flatMap(({ findings }) => findings),
+				},
+			},
+		});
+	}
+
+	function leadBy(words: TicketText) {
+		const routing = routeTicket(config, team, words);
+		return routing.kind === "assigned" ? routing.lead : undefined;
+	}
+	async function withoutLead(ticket: number, runId: string) {
+		const reason = "The rules no longer assign an agent to this ticket";
+		await factory.record(ticket, {
+			id: `unroutable:${runId}`,
+			type: "escalated",
+			reason,
+		});
+		return { note: `#${ticket}: ${reason}` };
+	}
+
+	/** Claims a ticket for a run that writes, and describes that run. */
+	async function start({
+		ticket,
+		runId,
+		words,
+		base,
+		task,
+	}: {
+		ticket: number;
+		runId: string;
+		/** The ticket that the run was prepared for. */
+		words: { contentDigest: string };
+		base: string;
+		task: Omit<Parameters<Assemble>[0], "ticket">;
+	}): Promise<{ handoff?: Handoff; note: string }> {
+		const { agent } = task;
 		const claim = await factory.claim({
 			ticket,
 			runId,
-			agent: lead,
+			agent,
 			atMost: { runtimeSeconds: times.runtimeSeconds },
 			holdSeconds: times.holdSeconds,
 		});
@@ -150,21 +222,22 @@ export function ticketPipeline(options: {
 		try {
 			if (contentDigest !== words.contentDigest)
 				throw Error(`#${ticket} changed while its work was prepared`);
+			if (record.head !== undefined && record.head !== base)
+				throw Error(`#${ticket} got a new commit while it was prepared`);
 			const run = handRun({
 				config,
 				assemble,
 				times,
 				limits,
 				task: {
-					agent: lead,
-					task: "implement",
+					...task,
 					ticket: { number: ticket, title, body, contentDigest },
 				},
-				run: { runId, base: record.head ?? base, canEdit: true },
+				run: { runId, base, canEdit: true },
 			});
 			return {
 				handoff: { version: 1, runs: [run] },
-				note: `#${ticket} goes to ${lead}`,
+				note: `#${ticket} goes to ${agent}`,
 			};
 		} catch (error) {
 			// Nothing ran, so the ticket must not wait until the claim expires.
@@ -213,6 +286,7 @@ export function ticketPipeline(options: {
 		const next = nextWork(config, record)?.task;
 		if (next === "triage") return { note: await triage(ticket, runId) };
 		if (next === "implement") return implement(ticket, runId);
+		if (next === "rework") return rework(ticket, runId);
 		if (next === "review") return review.begin(ticket, runId);
 		return { note: `#${ticket} needs nothing that has a job: ${record.state}` };
 	}
@@ -274,7 +348,7 @@ export function ticketPipeline(options: {
 
 	/** Publishes only an accepted change of the run that still holds the ticket. */
 	async function publishChange(
-		{ request: { runId, ticket }, provenance }: HandedRun,
+		{ request: { runId, ticket, base }, provenance }: HandedRun,
 		verdict: Verdict,
 	): Promise<string> {
 		const { usage, estimated } = verdict.settlement;
@@ -293,7 +367,7 @@ export function ticketPipeline(options: {
 				reason,
 			);
 
-		const { record, authorizedContent } = await factory.read(ticket);
+		const { record, reviews, authorizedContent } = await factory.read(ticket);
 		if (record?.runId !== runId) {
 			await finish({ type: "released" });
 			return `${runId} no longer holds #${ticket}, so nothing was published`;
@@ -310,9 +384,32 @@ export function ticketPipeline(options: {
 			});
 			return `#${ticket}: ${reason}`;
 		}
+		const findings = findingsOf(reviews, base);
+		/** Numbers that belong to no finding say nothing. */
+		const disputed = (disputes: Dispute[]) =>
+			disputes.flatMap(({ finding, reason }) => {
+				const found = findings[finding - 1];
+				if (!found) return [];
+				const { agent, path, line, problem } = found;
+				const place = { path, ...(line !== undefined && { line }) };
+				return [{ agent, ...place, problem, reason }];
+			});
+		/** Puts the author's side beside the reviews, before they start again. */
+		const answer = async (
+			pullRequest: number,
+			disputes: ReturnType<typeof disputed>,
+		) => {
+			if (disputes.length)
+				await tracker.commentOnce(
+					pullRequest,
+					`disputes-${runId}`,
+					renderDisputes(disputes),
+				);
+		};
 		switch (verdict.status) {
 			case "accepted": {
 				const { change, title, description } = verdict;
+				const disputes = disputed(verdict.disputes);
 				const published = await pulls.publish({
 					record,
 					runId,
@@ -320,12 +417,32 @@ export function ticketPipeline(options: {
 					title,
 					description,
 				});
+				await answer(published.pullRequest, disputes);
 				await finish({
 					type: "published",
 					...published,
 					previous: record.head,
+					disputes,
 				});
 				return `Published #${published.pullRequest} for #${ticket}`;
+			}
+			case "disputed": {
+				const open = findings.filter(
+					(finding, index) =>
+						isBlocking(finding) &&
+						!verdict.disputes.some((dispute) => dispute.finding === index + 1),
+				);
+				if (open.length || record.pullRequest === undefined) {
+					await explain(
+						"A run changed nothing, although it left blocking findings without an answer.",
+					);
+					await finish({ type: "failed" });
+					return `The run for #${ticket} left ${open.length} blocking findings open`;
+				}
+				const disputes = disputed(verdict.disputes);
+				await answer(record.pullRequest, disputes);
+				await finish({ type: "disputed", disputes });
+				return `The author of #${record.pullRequest} disputes what the reviews found`;
 			}
 			case "blocked": {
 				const by = await realBlockers(verdict.by);

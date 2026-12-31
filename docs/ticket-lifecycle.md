@@ -1,6 +1,6 @@
 # From request to verified change
 
-This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions. The workflow uses it [from a ticket to its pull request](#from-a-ticket-to-a-pull-request). Rework, approval and verification have no job yet.
+This document describes the agreed design. The runtime decides how events move a ticket between states. The orchestrator in `packages/claims` saves and carries out those decisions. The workflow uses it [from a ticket to a reviewed pull request](#from-a-ticket-to-a-pull-request). Approval and verification have no job yet.
 
 ## Planning and eligibility
 
@@ -112,6 +112,16 @@ Each agent reviews once, whatever it was chosen for. When nobody but the author 
 - A review that comes to nothing is repeated. After three in a row by the same reviewer, a human has to look.
 
 Each review appears as a comment on the pull request as soon as it ends, with the worst findings first. A closed pull request gets no reviews. The check `Factory / review` on the commit carries the decision. The comments neither approve nor block, because GitHub cannot tell the agents behind one App apart.
+
+### Corrections after a review
+
+Critical and major findings go back to the agent that wrote the change. It works on the same branch and pull request, and gets the ticket, its own description, all findings with their numbers and its earlier answers. If it left the team, the rules choose another agent.
+
+- The author corrects each blocking finding or disputes it with a reason. It cannot pass over one and leave the change as it is.
+- Its answers appear on the pull request, and the reviewers get them with their next task. If nothing changed, only those who found something blocking look again.
+- A corrected commit needs all its reviews again.
+- Each change that a review returns uses up one of the ticket's `maxAttempts`. `maxDisagreementRounds` can end a dispute earlier: that many answers that did not convince the reviewers, and a human decides.
+- Handing the ticket back starts both counts again.
 
 ### Pull requests and checks
 

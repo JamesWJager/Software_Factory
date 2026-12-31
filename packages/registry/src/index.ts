@@ -437,6 +437,7 @@ function loadProjectTeam(
 /** The shipped bundles that help with each task a run can do. */
 const taskBundles = {
 	implement: ["implementation", "review"],
+	rework: ["implementation", "review"],
 	review: ["review", "improvement"],
 };
 export type RunTask = keyof typeof taskBundles;
@@ -459,7 +460,10 @@ export function guidanceFor(
 	);
 	const member = resolved.agents.find(({ id }) => id === agent);
 	if (!member) throw Error(`Unknown agent: ${agent}`);
-	if (!member.tasks.includes(task)) throw Error(`${agent} does not ${task}`);
+	// Whoever may write a change may also correct it.
+	const needed = task === "rework" ? "implement" : task;
+	if (!member.tasks.includes(needed))
+		throw Error(`${agent} does not ${needed}`);
 
 	const localAgents = new Map(localDefinitions.map((a) => [a.id, a]));
 	const localSkills = new Set(resolved.localSkills.map(({ name }) => name));

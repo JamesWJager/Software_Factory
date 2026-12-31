@@ -11,6 +11,7 @@ import {
 	ticketUsage,
 } from "../../budget/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
+import { isBlocking } from "../../execution/src/index.js";
 import {
 	newTicket,
 	nextWork,
@@ -23,6 +24,7 @@ import {
 import type { TriageDecision } from "../../routing/src/index.js";
 import {
 	change,
+	type DisputeRound,
 	load,
 	type Pending,
 	type Review,
@@ -39,7 +41,7 @@ import type {
 	TicketTracker,
 } from "./ports.js";
 
-export type { Review } from "./documents.js";
+export type { DisputeRound, Review } from "./documents.js";
 export type * from "./ports.js";
 
 type Of<T extends TicketEvent["type"]> = Extract<TicketEvent, { type: T }>;
@@ -82,7 +84,11 @@ export type RunResult =
 			head: string;
 			/** The commit the run started from, when there was a pull request. */
 			previous?: string | undefined;
+			/** Findings of the last review that the run did not follow. */
+			disputes?: DisputeRound["findings"];
 	  }
+	/** The run changed nothing, because it stands by the reviewed commit. */
+	| { type: "disputed"; disputes: DisputeRound["findings"] }
 	/** The run worked, but did not deliver an acceptable change. */
 	| { type: "failed" }
 	/** The run was stopped by an outage or a crash. It uses up no attempt. */
@@ -100,6 +106,7 @@ const patience = hour;
 
 const outcomes = {
 	published: "succeeded",
+	disputed: "succeeded",
 	failed: "rejected",
 	released: "infrastructure-failure",
 	blocked: "succeeded",
@@ -115,6 +122,27 @@ const usedUp: DenialReason[] = [
 	"ticket-requests",
 	"ticket-cost",
 ];
+
+/** Keeps what a run answered to its reviewers, who then have to look again. */
+function withDisputes(
+	document: TicketDocument,
+	runId: string,
+	findings: DisputeRound["findings"],
+): TicketDocument {
+	const { head } = document.record;
+	if (!findings.length || head === undefined) return document;
+	return {
+		...document,
+		disputes: [...(document.disputes ?? []), { runId, head, findings }],
+		...(document.reviews && {
+			reviews: document.reviews.map((review) =>
+				review.head === head && review.result?.findings.some(isBlocking)
+					? { ...review, answered: true }
+					: review,
+			),
+		}),
+	};
+}
 
 /** Says what a ticket used up, if waiting cannot change that. */
 function whatIsUsedUp(
@@ -199,6 +227,7 @@ export function ticketOrchestrator(options: {
 			...(event.type === "returned" &&
 				next.result.kind === "applied" && {
 					ledger: renewAttempts(state.ledger, ticket),
+					document: { ...next.document, disputes: [] },
 				}),
 		};
 	}
@@ -329,6 +358,14 @@ export function ticketOrchestrator(options: {
 			authorizedContent: document?.authorized?.content,
 			workers: document?.workers ?? [],
 			reviews: document?.reviews ?? [],
+			disputes: document?.disputes ?? [],
+			/** Who wrote the change that was published last. */
+			lead: ledger.runs.findLast(
+				(run) =>
+					run.ticket === ticket &&
+					run.role === "implementer" &&
+					run.settled?.outcome === "succeeded",
+			)?.agent,
 			ledger,
 			usage: ticketUsage(ledger, ticket),
 		};
@@ -525,6 +562,7 @@ export function ticketOrchestrator(options: {
 				runId,
 				ticket,
 				role: "implementer",
+				agent: input.agent,
 				at: now().toISOString(),
 				...until(holdSeconds),
 				...(input.atMost && { atMost: input.atMost }),
@@ -581,10 +619,11 @@ export function ticketOrchestrator(options: {
 		});
 		const attemptsLeft =
 			ticketUsage(ledger, ticket).attempts < config.budgets.maxAttempts;
+		const { disputes = [], ...outcome } = { disputes: undefined, ...result };
 		const event =
-			result.type === "failed"
-				? { ...result, id, runId, attemptsLeft }
-				: { ...result, id, runId };
+			outcome.type === "failed"
+				? { ...outcome, id, runId, attemptsLeft }
+				: { ...outcome, id, runId };
 		const next = advance(current, clean(event));
 		// Trying forever would cost money and hide what is wrong.
 		if (
@@ -604,7 +643,13 @@ export function ticketOrchestrator(options: {
 				}).document,
 			};
 		}
-		if (next.result.kind === "applied") return { message, ledger, ...next };
+		if (next.result.kind === "applied")
+			return {
+				message,
+				ledger,
+				result: next.result,
+				document: withDisputes(next.document, runId, disputes),
+			};
 		// What the run used is charged even when its result does not count. If it
 		// still holds the ticket, it has to let go, because it is over.
 		const released = advance(current, {
@@ -834,10 +879,27 @@ export function ticketOrchestrator(options: {
 				type: "reviewed",
 				attemptsLeft,
 			});
+			const message = `Review #${ticket}`;
+			if (next.result.kind !== "applied") return { message, ...next };
+			// More rounds between the same two opinions settle nothing.
+			const rounds = current.disputes ?? [];
+			const { maxDisagreementRounds: most } = config.budgets;
+			const isUnresolved =
+				next.document.record.state === "needs-rework" &&
+				most !== undefined &&
+				rounds.length >= most &&
+				rounds.at(-1)?.head === verdict.head;
 			return {
-				message: `Review #${ticket}`,
-				...next,
-				...(next.result.kind === "applied" && { ledger }),
+				message,
+				ledger,
+				result: next.result,
+				document: isUnresolved
+					? advance(next.document, {
+							id: `${verdict.id}:unresolved`,
+							type: "escalated",
+							reason: `The author and the reviewers still disagree after ${rounds.length} round${rounds.length === 1 ? "" : "s"}. The pull request has both sides`,
+						}).document
+					: next.document,
 			};
 		});
 		await carryOut(ticket);
@@ -1053,7 +1115,7 @@ function failuresInARow(
 		(run) =>
 			run.ticket === ticket &&
 			run.role === role &&
-			run.agent === agent &&
+			(agent === undefined || run.agent === agent) &&
 			run.settled,
 	);
 	const useful =

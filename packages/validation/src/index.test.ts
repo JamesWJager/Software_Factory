@@ -154,6 +154,7 @@ it("accepts a change and says exactly what it contains", async () => {
 	const verdict = await validate();
 	expect(verdict).toEqual({
 		status: "accepted",
+		disputes: [],
 		settlement: { runId: "run-1", outcome: "succeeded", usage },
 		title: "Fix rounding",
 		description: "Rounds once.",
@@ -710,4 +711,28 @@ it("runs nothing that a change brings along", async () => {
 	git(source, "config", "filter.x.smudge", `touch ${proof};`);
 	expect((await validate()).status).toBe("accepted");
 	expect(existsSync(proof)).toBe(false);
+});
+
+it("accepts what an author answers to its reviewers", async () => {
+	const { propose, leave, validate } = setup();
+	const request = { task: "rework" } as const;
+	const disputes = [{ finding: 1, reason: "The ticket asks for it." }];
+	const standing = { status: "disputed", disputes };
+	leave({ ...report, hasChange: false, answer: standing });
+	expect(await validate({ request })).toMatchObject(standing);
+	expect(await validate()).toMatchObject({
+		status: "rejected",
+		reason: "The answer belongs to another task",
+	});
+	propose((root) => write(root, "src/a.ts", "b\n"));
+	leave({ ...report, answer: standing });
+	expect(await validate({ request })).toMatchObject({
+		status: "rejected",
+		reason: "The run disputes all findings but left a change",
+	});
+	leave({ ...report, answer: { ...answer, disputes } });
+	expect(await validate({ request })).toMatchObject({
+		status: "accepted",
+		disputes,
+	});
 });
