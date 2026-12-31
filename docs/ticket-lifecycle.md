@@ -92,14 +92,24 @@ The factory starts its own work by sending the workflow a message with a ticket 
 
 ### Reviews by agents
 
-From autonomy level 3, the factory reviews each commit of its pull requests. The agents listed under `required` in the team review every change. For now nobody else does.
+From autonomy level 3, the factory reviews each commit of its pull requests. The files and lines that really changed decide who reviews, not what the ticket expected:
+
+| Who | When |
+| --- | --- |
+| General reviewer, and the agents listed under `required` in the team | Always |
+| A specialist for each kind of file | From medium size. In smaller changes, only for files that the author does not specialize in. While a change is small, the general review is enough for plain code such as TypeScript or Python |
+| Security | Security controls, migrations and delivery logic, or a list of files that GitHub cut short |
+| Architect | Large changes, code whose lines GitHub did not count, or three or more kinds of files |
+| QA | Code changed or added without any test, from medium size |
+
+Each agent reviews once, whatever it was chosen for. When nobody but the author has the expertise, a human has to approve. The check lists who reviewed and why. The kind of a file comes from its name. A project can add specialists with capabilities such as `python`, `go`, `rust`, `ruby`, `php`, `jvm`, `dotnet`, `swift`, `cpp`, `shell` or `frontend`.
 
 - An agent that worked on the change never reviews it. Reviews are published by the review App, which writes no code.
 - Each reviewer runs on its own machine with a copy of the exact commit and the commit it started from. Whatever it changes there is thrown away.
 - A finding names its severity, the place, what goes wrong, the evidence and what should happen instead. An answer that lacks any of these does not count.
 - Critical and major findings return the change. Minor findings and suggestions do not.
 - A review counts only for its commit and for the words of the ticket that were approved when it started. After a push or a new approval, new reviews start and the old ones decide nothing.
-- A review that comes to nothing is repeated. After three in a row, a human has to look.
+- A review that comes to nothing is repeated. After three in a row by the same reviewer, a human has to look.
 
 Each review appears as a comment on the pull request as soon as it ends, with the worst findings first. A closed pull request gets no reviews. The check `Factory / review` on the commit carries the decision. The comments neither approve nor block, because GitHub cannot tell the agents behind one App apart.
 

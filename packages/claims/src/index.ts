@@ -685,11 +685,17 @@ export function ticketOrchestrator(options: {
 			const admitted: Extract<ReviewClaim, { claimed: true }>["runs"] = [];
 			for (const [index, { runId, agent }] of runs.entries()) {
 				// A run reserves all that is left, so each may have only its share.
-				const probe = admitRun(config, ledger, { ...request, runId, atMost });
+				const probe = admitRun(config, ledger, {
+					...request,
+					runId,
+					agent,
+					atMost,
+				});
 				const admission = probe.admitted
 					? admitRun(config, ledger, {
 							...request,
 							runId,
+							agent,
 							atMost: share(probe.limits, runs.length - index),
 						})
 					: probe;
@@ -781,7 +787,8 @@ export function ticketOrchestrator(options: {
 			const document = { ...current, reviews };
 			const isHopeless =
 				!result &&
-				failuresInARow(ledger, ticket, "reviewer") >= patienceWithFailures;
+				failuresInARow(ledger, ticket, "reviewer", entry.agent) >=
+					patienceWithFailures;
 			return {
 				message,
 				result: undefined,
@@ -790,7 +797,7 @@ export function ticketOrchestrator(options: {
 					? advance(document, {
 							id: `run:${runId}:escalated`,
 							type: "escalated",
-							reason: `${patienceWithFailures} reviews in a row ended without a result. Their logs say why`,
+							reason: `${patienceWithFailures} reviews in a row${entry.agent === undefined ? "" : ` by ${entry.agent}`} ended without a result. Their logs say why`,
 						}).document
 					: document,
 			};
@@ -1039,9 +1046,15 @@ function failuresInARow(
 	{ runs }: Ledger,
 	ticket: number,
 	role: "implementer" | "reviewer",
+	/** Reviews run side by side, so each reviewer has a row of its own. */
+	agent?: string,
 ) {
 	const settled = runs.filter(
-		(run) => run.ticket === ticket && run.role === role && run.settled,
+		(run) =>
+			run.ticket === ticket &&
+			run.role === role &&
+			run.agent === agent &&
+			run.settled,
 	);
 	const useful =
 		role === "reviewer" ? ["succeeded"] : ["succeeded", "rejected"];

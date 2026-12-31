@@ -8,7 +8,11 @@ import {
 } from "../../execution/src/index.js";
 import type { TicketRecord } from "../../lifecycle/src/index.js";
 import { assessChange } from "../../policy/src/index.js";
-import type { Candidate } from "../../routing/src/index.js";
+import {
+	type Candidate,
+	type ChangeOverview,
+	selectReviewers,
+} from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
 import {
 	type Assemble,
@@ -24,12 +28,7 @@ export type ChangeReader = {
 	read(
 		pullRequest: number,
 	): Promise<{ head: string; open: boolean; title: string; body: string }>;
-	difference(head: string): Promise<{
-		against: string;
-		paths: string[];
-		/** Whether all paths are listed. */
-		complete: boolean;
-	}>;
+	difference(head: string): Promise<ChangeOverview & { against: string }>;
 };
 
 /** Shows reviews and decisions, as an identity that writes no code. */
@@ -105,13 +104,19 @@ export function reviewSteps(options: {
 	const escalate = (ticket: number, id: string, reason: string) =>
 		factory.record(ticket, { id, type: "escalated", reason });
 
-	/** Who has to review a change, without anybody who worked on it. */
-	function reviewersOf(workers: string[]) {
-		const able = new Set(
-			team.filter((a) => a.tasks.includes("review")).map((a) => a.id),
-		);
-		return required.filter((id) => able.has(id) && !workers.includes(id));
+	/** Who has to review a commit, going by what it changes and who wrote it. */
+	async function planFor(head: string, workers: string[]) {
+		const change = await pulls.difference(head);
+		return {
+			change,
+			...selectReviewers({ config, team, required, workers, change }),
+		};
 	}
+	type Plan = Awaited<ReturnType<typeof planFor>>;
+	const missingFrom = ({ reviewers }: Plan, done: Done[]) =>
+		reviewers
+			.map(({ agent }) => agent)
+			.filter((id) => !done.some(({ agent }) => agent === id));
 
 	/** Compares what is recorded with the pull request, which can move on. */
 	async function subject(record: TicketRecord) {
@@ -127,13 +132,13 @@ export function reviewSteps(options: {
 	async function conclude(
 		ticket: number,
 		{ pullRequest, head }: { pullRequest: number; head: string },
+		{ change, reviewers, uncovered }: Plan,
 		done: Done[],
 		/** Tells this decision from an earlier one on the same commit. */
 		entry: number,
 	): Promise<string> {
 		const { reviews } = options;
 		if (!reviews) throw Error("No App for reviews is configured");
-		const { paths, complete } = await pulls.difference(head);
 		const blocking = done.flatMap(({ result }) =>
 			result.findings.filter(isBlocking),
 		);
@@ -162,7 +167,23 @@ export function reviewSteps(options: {
 			title: isApproved
 				? "No blocking findings"
 				: `${blocking.length} blocking finding${blocking.length === 1 ? "" : "s"}`,
-			summary: `Reviewed by ${done.map(({ agent }) => agent).join(", ")}.`,
+			summary: [
+				...reviewers.map(
+					({ agent, reasons }) => `- **${agent}**: ${reasons.join("; ")}`,
+				),
+				...done
+					.filter(
+						(review) => !reviewers.some(({ agent }) => agent === review.agent),
+					)
+					.map(
+						({ agent }) =>
+							`- **${agent}**: chosen before the team or its settings changed`,
+					),
+				...uncovered.map(
+					({ capability, reason }) =>
+						`- Nobody else on the team knows about **${capability}**, so a human has to look: ${reason}`,
+				),
+			].join("\n"),
 		});
 		const { kind } = await factory.review({
 			ticket,
@@ -171,7 +192,10 @@ export function reviewSteps(options: {
 			verdict: isApproved ? "approved" : "changes-requested",
 			// A list that is not complete can hide a protected file.
 			humanApprovalRequired:
-				!complete || assessChange(config, paths).approvalRequired,
+				!change.complete ||
+				!change.paths.length ||
+				uncovered.length > 0 ||
+				assessChange(config, change.paths).approvalRequired,
 		});
 		return `Review of #${ticket}: ${isApproved ? "no blocking findings" : "changes requested"} (${kind})`;
 	}
@@ -181,14 +205,14 @@ export function reviewSteps(options: {
 		reviews: Review[],
 		head: string,
 		content: string | undefined,
-		needed: string[],
+		workers: string[],
 	) =>
 		reviews.filter(
 			(review): review is Done =>
 				review.head === head &&
 				review.content === content &&
 				isDone(review) &&
-				needed.includes(review.agent),
+				!workers.includes(review.agent),
 		);
 
 	/** Starts the reviews a commit still lacks, or decides if it lacks none. */
@@ -210,17 +234,23 @@ export function reviewSteps(options: {
 			await escalate(ticket, `no-review-app:${runId}`, reason);
 			return { note: `#${ticket}: ${reason}` };
 		}
-		const needed = reviewersOf(workers);
-		if (!needed.length) {
+		const plan = await planFor(head, workers);
+		const { paths, complete } = plan.change;
+		if (!paths.length && complete) {
+			const reason = "The pull request changes nothing any more";
+			await escalate(ticket, `nothing-changed:${runId}`, reason);
+			return { note: `#${ticket}: ${reason}` };
+		}
+		if (!plan.independent) {
 			const reason = "Nobody on the team can review this independently";
 			await escalate(ticket, `no-reviewer:${head}`, reason);
 			return { note: `#${ticket}: ${reason}` };
 		}
-		const done = finished(reviews, head, authorizedContent, needed);
-		const missing = needed.filter((id) => !done.some((r) => r.agent === id));
+		const done = finished(reviews, head, authorizedContent, workers);
+		const missing = missingFrom(plan, done);
 		if (record && !missing.length)
 			return {
-				note: await conclude(ticket, change, done, record.handled.length),
+				note: await conclude(ticket, change, plan, done, record.handled.length),
 			};
 
 		const claim = await factory.claimReviews({
@@ -237,7 +267,7 @@ export function reviewSteps(options: {
 			return { note: `#${ticket} is not reviewed now: ${claim.reason}` };
 		const { title, body, contentDigest, runs } = claim;
 		try {
-			const { against } = await pulls.difference(head);
+			const { against } = plan.change;
 			const handed = runs.map(({ runId, agent, limits }) =>
 				handRun({
 					config,
@@ -319,10 +349,12 @@ export function reviewSteps(options: {
 			await factory.sync(ticket);
 			return [...notes, `#${ticket} has a new commit`].join("\n");
 		}
-		const needed = reviewersOf(workers);
-		const done = finished(reviews, change.head, authorizedContent, needed);
-		if (needed.every((id) => done.some((review) => review.agent === id)))
-			notes.push(await conclude(ticket, change, done, record.handled.length));
+		const plan = await planFor(change.head, workers);
+		const done = finished(reviews, change.head, authorizedContent, workers);
+		if (!missingFrom(plan, done).length)
+			notes.push(
+				await conclude(ticket, change, plan, done, record.handled.length),
+			);
 		else await factory.resume(ticket);
 		return notes.join("\n");
 	}

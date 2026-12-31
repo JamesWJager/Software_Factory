@@ -4,8 +4,14 @@ import {
 	approvalCategories,
 	assessChange,
 	categorize,
-	type ProtectedCategory,
 } from "../../policy/src/index.js";
+import {
+	type Complexity,
+	expertiseFor,
+	isCritical,
+	sizeOf,
+	sizes,
+} from "./change.js";
 
 /** What routing needs to know about a specialist on the project's team. */
 export type Candidate = { id: string; tasks: string[]; capabilities: string[] };
@@ -15,8 +21,6 @@ export type TicketText = {
 	author: string;
 };
 
-const sizes = ["trivial", "small", "medium", "large"] as const;
-export type Complexity = (typeof sizes)[number];
 const risks = ["low", "elevated", "critical"] as const;
 export type Risk = (typeof risks)[number];
 
@@ -49,7 +53,13 @@ const recommendationSchema = z.strictObject({
 });
 export type Recommendation = z.infer<typeof recommendationSchema>;
 
-export { coverReview } from "./reviewers.js";
+export { type Complexity, expertiseFor } from "./change.js";
+export {
+	type ChangeOverview,
+	coverReview,
+	reviewNeeds,
+	selectReviewers,
+} from "./reviewers.js";
 export {
 	prerequisiteName,
 	type TriageDecision,
@@ -84,35 +94,6 @@ export type Routing = { assessed: boolean } & (
 const largest = <T extends string>(order: readonly T[], values: T[]) =>
 	order[Math.max(...values.map((value) => order.indexOf(value)))] as T;
 
-/** Most specific first: a React file needs React expertise, not just types. */
-const pathExpertise: [RegExp, string][] = [
-	[/\.(sql|prisma)$/, "database"],
-	[/(^|\/)next\.config\.[a-z]+$/, "nextjs"],
-	[/\.[jt]sx$/, "react"],
-	[
-		/\.(controller|module|service|guard|interceptor|resolver|gateway|pipe)\.ts$/,
-		"nestjs",
-	],
-	[/\.(css|scss|sass|less)$/, "css"],
-	[/\.[cm]?ts$/, "typescript"],
-];
-/** The capability a change to this file calls for, judged by its name. */
-export function expertiseFor(path: string): string[] {
-	if (categorize(path).includes("database-migration")) return ["database"];
-	const match = pathExpertise.find(([pattern]) =>
-		pattern.test(path.toLowerCase()),
-	);
-	return match ? [match[1]] : [];
-}
-
-/** Categories where a mistake can expose data, lose it or stop a release. */
-const criticalCategories: ProtectedCategory[] = [
-	"security-control",
-	"database-migration",
-	"delivery",
-	"unverifiable-path",
-];
-
 function assessRisk(
 	config: ProjectConfig,
 	files: string[],
@@ -124,7 +105,7 @@ function assessRisk(
 	);
 	const risk = largest(risks, [
 		suggested,
-		categories.some((category) => criticalCategories.includes(category))
+		files.some(isCritical)
 			? "critical"
 			: categories.length
 				? "elevated"
@@ -141,19 +122,16 @@ function assessRisk(
 }
 
 function assessComplexity(
-	{ complexity, budgets }: ProjectConfig,
+	config: ProjectConfig,
 	{ linesChanged, reach, tests, tokens = 0 }: Recommendation["estimate"],
 	files: string[],
 	expertise: string[],
 ): { complexity: Complexity; reasons: string[] } {
-	const bySize =
-		(["trivial", "small", "medium"] as const).find(
-			(size) =>
-				files.length <= complexity[size].files &&
-				linesChanged <= complexity[size].lines,
-		) ?? "large";
 	const factors: [Complexity, string][] = [
-		[bySize, `About ${linesChanged} lines in ${files.length} files`],
+		[
+			sizeOf(config, files.length, linesChanged),
+			`About ${linesChanged} lines in ${files.length} files`,
+		],
 	];
 	if (reach === "module") factors.push(["small", "Affects a whole module"]);
 	if (reach === "system") factors.push(["medium", "Affects several parts"]);
@@ -161,7 +139,7 @@ function assessComplexity(
 		factors.push(["small", "Needs integration tests"]);
 	if (expertise.length > 2)
 		factors.push(["medium", `Needs ${expertise.join(", ")}`]);
-	if (tokens > (budgets.maxTokensPerTicket ?? Number.POSITIVE_INFINITY))
+	if (tokens > (config.budgets.maxTokensPerTicket ?? Number.POSITIVE_INFINITY))
 		factors.push(["large", "Needs more tokens than a ticket may use"]);
 	return {
 		complexity: largest(

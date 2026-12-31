@@ -40,7 +40,7 @@ it("projects the whole path of a ticket without doing any of it", async () => {
 	expect(report).toMatchObject({
 		assessment: "rules",
 		routing: { kind: "assigned", lead: "react", complexity: "medium" },
-		reviewers: ["reviewer", "nextjs"],
+		reviewers: ["reviewer", "security", "nextjs"],
 		checks: ["npm run test"],
 		uncoveredExpertise: [],
 		humanActions: ["Merge the pull request"],
@@ -109,14 +109,14 @@ it("applies budgets to the usage a scenario supplies", async () => {
 	expect(await run({ usage }, yaml)).toMatchObject({
 		outcome: "completed",
 		usageSimulated: true,
-		// One implementation and two reviewers.
-		usage: { aiCost: 3 },
+		// One implementation and three reviewers.
+		usage: { aiCost: 3.5 },
 	});
 	expect(
 		await run({ usage, reviews: ["changes-requested"] }, yaml),
 	).toMatchObject({
 		outcome: "in-review",
-		usage: { aiCost: 5 },
+		usage: { aiCost: 5.5 },
 		stoppedBecause: "Over budget: ticket-cost",
 		humanActions: ["Raise the budget or take over"],
 	});
@@ -126,8 +126,9 @@ it("reports expertise nobody else on the team can review", async () => {
 	const body = ticket().body.replace("list.tsx", "report.sql");
 	expect(await run({}, undefined, { body })).toMatchObject({
 		routing: { lead: "database" },
-		reviewers: ["reviewer"],
+		reviewers: ["reviewer", "security"],
 		uncoveredExpertise: ["database"],
+		humanActions: ["Approve the change", "Merge the pull request"],
 	});
 });
 
@@ -204,7 +205,7 @@ it("uses a supplied assessment and still applies the rules to it", async () => {
 	).toMatchObject({
 		assessment: "supplied",
 		routing: { complexity: "trivial" },
-		reviewers: ["reviewer"],
+		reviewers: ["reviewer", "security"],
 	});
 	expect(
 		await run(

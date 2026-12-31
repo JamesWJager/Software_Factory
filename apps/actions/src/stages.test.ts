@@ -722,8 +722,12 @@ const finding = {
 };
 const reviewing = { autonomyLevel: 3 };
 /** A ticket whose change is published and waits for its reviews. */
-async function published(steps: FakeStep[], settings: object = reviewing) {
-	const world = setup([works, ...steps], settings);
+async function published(
+	steps: FakeStep[],
+	settings: object = reviewing,
+	work = works,
+) {
+	const world = setup([work, ...steps], settings);
 	world.github.addIssue(7, ticket);
 	await world.run(world.authorize());
 	await world.run(world.nextWork());
@@ -987,5 +991,66 @@ it("does not review a pull request that was closed", async () => {
 	Object.assign(world.pull, { state: "closed" });
 	await world.settle();
 	expect(world.given).toHaveLength(1);
+	expect(world.labels()).toEqual(["ready-for-human"]);
+});
+
+it("chooses reviewers by what the change really contains", async () => {
+	const edit = { ...works.edit, "db/report.sql": "select 1;\n" };
+	const world = await published(Array(3).fill(reviewed()), reviewing, {
+		...works,
+		edit,
+	});
+	await world.settle();
+	const head = world.head();
+	expect(world.given.slice(1)).toEqual([
+		`reviewer review ${head}`,
+		`security review ${head}`,
+		`database review ${head}`,
+	]);
+	expect(world.github.checkRuns[0]?.output.summary).toMatch(
+		/\*\*database\*\*: database files changed/,
+	);
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("asks a human when nobody else has the expertise a change needs", async () => {
+	const world = await published(Array(3).fill(reviewed()), reviewing, {
+		...works,
+		edit: { "src/a.ts": "export const a = 2;\n".repeat(600) },
+	});
+	await world.settle();
+	expect(world.github.checkRuns[0]?.output.summary).toContain(
+		"Nobody else on the team knows about **typescript**",
+	);
+	expect(world.labels()).toEqual(["needs-approval"]);
+});
+
+it("repeats reviews after one outage, however many were running", async () => {
+	const edit = { ...works.edit, "db/report.sql": "select 1;\n" };
+	const outage: FakeStep = { fail: "outage" };
+	const world = await published(
+		[outage, outage, outage, ...Array(3).fill(reviewed())],
+		reviewing,
+		{ ...works, edit },
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("asks a human when a pull request changes nothing any more", async () => {
+	const world = await published([]);
+	const { github, head, base } = world;
+	const start = github.commits.get(base);
+	if (!start) throw Error("The first commit is missing");
+	const reverted = "d".repeat(40);
+	github.commits.set(reverted, { ...start, sha: reverted, parents: [head()] });
+	github.refs.set("refs/heads/factory/ticket-7", reverted);
+	await world.settle();
+	await world.run(
+		world.workflow("pull_request_target", {
+			pull_request: { head: { ref: "factory/ticket-7" } },
+		}),
+	);
+	await world.settle();
 	expect(world.labels()).toEqual(["ready-for-human"]);
 });
