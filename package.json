@@ -6,6 +6,7 @@
   "engines": {"node": ">=24"},
   "scripts": {
     "build": "nx run cli:build",
+    "guide": "pnpm build && node dist/apps/cli/src/main.js guide",
     "test": "vitest run",
     "lint": "biome check adapters apps packages tests",
     "check": "pnpm lint && pnpm build && pnpm test && node dist/apps/cli/src/main.js validate"

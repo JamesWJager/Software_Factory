@@ -1,13 +1,16 @@
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
+import { z } from "zod";
 import {
 	type ProjectConfig,
 	parseProjectConfig,
 } from "../../config/src/index.js";
+import { printable } from "../../contracts/src/index.js";
 import {
 	detectableTechnologies,
 	discoverRepository,
 	unreadableManifest,
 } from "../../discovery/src/index.js";
+import { workflowPath } from "../../distribution/src/index.js";
 import { configPath, readProjectFile } from "../../installation/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 
@@ -95,9 +98,17 @@ export const settings = {
 		parse: yesOrNo,
 		unset: "no",
 	},
+	"ci-workflows": {
+		question:
+			"Names of the CI workflows whose end the factory waits for, separated by commas. Without them it looks once an hour",
+		path: ["checks", "workflows"],
+		parse: list,
+		optional: true,
+	},
 } satisfies Record<string, Setting>;
 export type SettingName = keyof typeof settings;
 const entries = Object.entries(settings) as [SettingName, Setting][];
+export const settingNames = entries.map(([name]) => name);
 
 type Section = Record<string, unknown>;
 const lookUp = (config: Section, path: string[]) =>
@@ -137,6 +148,16 @@ export function configure(
 	return parseProjectConfig(stringify(next));
 }
 
+/** The lines of a configuration that hold only these choices. */
+export function linesFor(config: ProjectConfig, names: SettingName[]) {
+	const lines: Section = {};
+	for (const name of names) {
+		const { path }: Setting = settings[name];
+		put(lines, path, lookUp(config, path));
+	}
+	return stringify(lines).trimEnd();
+}
+
 /**
  * Asks for each choice in turn, showing the current one as the default. An
  * answer that `check` refuses is asked for again.
@@ -146,13 +167,16 @@ export async function askChoices(
 	ask: (question: string) => Promise<string>,
 	tell: (message: string) => void,
 	check: (config: ProjectConfig) => void = () => {},
+	/** Leaves out the questions somebody else asks. */
+	names: readonly SettingName[] = settingNames,
 ): Promise<ProjectConfig> {
 	let config = base;
 	for (const [name, { question, path, optional, unset }] of entries) {
+		if (!names.includes(name)) continue;
 		for (;;) {
 			const current = lookUp(config, path);
 			const shown = Array.isArray(current)
-				? current.join(", ")
+				? printable(current.join(", "))
 				: typeof current === "boolean"
 					? { true: "yes", false: "no" }[`${current}`]
 					: current;
@@ -173,9 +197,36 @@ export async function askChoices(
 	return config;
 }
 
+const named = z.object({ name: z.string().trim().min(1).max(200) });
+const triggers = z.union([
+	z.string().transform((event) => [event]),
+	z.array(z.string()),
+	z.record(z.string(), z.unknown()).transform(Object.keys),
+]);
+
+/** Names of the project's workflows that check a push or a pull request. */
+function checkingWorkflows(root: string, files: string[]) {
+	const names = files.flatMap((path) => {
+		if (!path.startsWith(".github/") || path === workflowPath) return [];
+		try {
+			const workflow: unknown = parse(readProjectFile(root, path) ?? "");
+			const { name } = named.parse(workflow);
+			const { on } = z.object({ on: triggers }).parse(workflow);
+			const checks = on.some((e) => e === "push" || e === "pull_request");
+			// An answer with a comma would be read as two names.
+			return checks && !name.includes(",") ? [name] : [];
+		} catch {
+			// One without a name, or that nobody can read, is left to the owner.
+			return [];
+		}
+	});
+	return [...new Set(names)].slice(0, 50);
+}
+
 /**
  * The choices setup starts from: the project's own configuration, or the
- * defaults without the specialists for technology the project does not use.
+ * defaults with what the project's files suggest. It leaves out specialists for
+ * technology the project does not use, and waits for the project's own checks.
  */
 export function proposeChoices(
 	factoryRoot: string,
@@ -183,8 +234,13 @@ export function proposeChoices(
 ): ProjectConfig {
 	const existing = readProjectFile(projectRoot, configPath);
 	if (existing !== undefined) return parseProjectConfig(existing);
-	const defaults = parseProjectConfig("{}");
-	const { manifests, technologies, unknowns } = discoverRepository(projectRoot);
+	const { manifests, technologies, unknowns, ciWorkflows } =
+		discoverRepository(projectRoot);
+	const workflows = checkingWorkflows(projectRoot, ciWorkflows);
+	const defaults = {
+		...parseProjectConfig("{}"),
+		...(workflows.length && { checks: { workflows } }),
+	};
 	const unreadable = unknowns.some(
 		({ reason }) => reason === unreadableManifest,
 	);
