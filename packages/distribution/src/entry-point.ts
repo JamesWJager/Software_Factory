@@ -229,27 +229,56 @@ const writtenJobs = z.object({
 		z.string(),
 		z.object({
 			steps: z.array(
-				z.object({ with: z.record(z.string(), z.unknown()).optional() }),
+				z.object({
+					uses: z.string().optional(),
+					with: z.record(z.string(), z.unknown()).optional(),
+				}),
 			),
 		}),
 	),
 });
-/** The factory commit a workflow runs. A comment can name others. */
-export const pinnedRevision = (text: string) =>
-	/^[\s-]*uses: *["']?[^\s#"']*\/actions\/runtime@([a-f0-9]{40})\b/m.exec(
-		text,
-	)?.[1];
+/**
+ * What a workflow names as the factory's runtime: a commit, or anything else
+ * that the project put there. Nothing when it does not run the factory.
+ */
+export function runtimeOf(text: string): string | undefined {
+	const { data } = writtenJobs.safeParse(parseOrNothing(text));
+	return Object.values(data?.jobs ?? {})
+		.flatMap(({ steps }) => steps)
+		.flatMap(
+			({ uses }) => /\/actions\/runtime@(.+)$/.exec(uses ?? "")?.[1] ?? [],
+		)
+		.at(0);
+}
+
+/** The factory commit a workflow is pinned to. */
+export function pinnedRevision(text: string): string | undefined {
+	const found = runtimeOf(text);
+	return found && /^[a-f0-9]{40}$/.test(found) ? found : undefined;
+}
 
 /**
  * What a workflow says apart from what the project may adjust, or nothing when
- * it is no workflow with such limits. Comments and formatting do not count.
+ * it is no workflow with such limits. Comments, formatting and the order of keys
+ * do not count.
  */
 export function withoutAdjustments(text: string): string | undefined {
 	const { data } = adjustable.safeParse(parseOrNothing(text));
 	if (!data) return undefined;
 	for (const job of Object.values(data.jobs))
 		delete (job as Record<string, unknown>)["timeout-minutes"];
-	return JSON.stringify(data);
+	const sorted = (_: string, value: unknown) =>
+		typeof value === "object" && value !== null && !Array.isArray(value)
+			? Object.fromEntries(
+					Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)),
+				)
+			: value;
+	try {
+		return JSON.stringify(data, sorted);
+	} catch {
+		// It refers to itself, which setup never writes.
+		return undefined;
+	}
 }
 
 /** The secrets a workflow uses, whatever the configuration names today. */
@@ -314,28 +343,6 @@ export function readAdjustments(
 	return place === undefined
 		? { adjustments: { timeouts } }
 		: { problem: `${place} is not what setup writes for this revision` };
-}
-
-const waiting = z.object({
-	on: z.object({
-		workflow_run: z.object({ workflows: z.array(z.string()) }).optional(),
-	}),
-});
-/**
- * Whether a workflow is one that setup writes today, for whatever revision,
- * secrets and checks, apart from what the project may adjust.
- */
-export function isFromSetup(factoryRoot: string, text: string): boolean {
-	const revision = pinnedRevision(text);
-	if (revision === undefined) return false;
-	const read = readAdjustments(text, {
-		compatibility: readCompatibility(factoryRoot),
-		revision,
-		secrets: writtenSecrets(text),
-		waitsFor: waiting.safeParse(parseOrNothing(text)).data?.on.workflow_run
-			?.workflows,
-	});
-	return !("problem" in read);
 }
 
 function firstDifference(

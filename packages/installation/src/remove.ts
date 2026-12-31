@@ -1,10 +1,7 @@
 import { lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import {
-	isFromSetup,
-	pinnedRevision,
-	workflowPath,
-} from "../../distribution/src/index.js";
+import { parseProjectConfig } from "../../config/src/index.js";
+import { runtimeOf, workflowPath } from "../../distribution/src/index.js";
 import {
 	digest,
 	readProjectFile,
@@ -12,6 +9,7 @@ import {
 	writeProjectFile,
 } from "./files.js";
 import {
+	configPath,
 	isAsWritten,
 	manifestPath,
 	type RecordedFile,
@@ -19,6 +17,7 @@ import {
 	recordOf,
 } from "./manifest.js";
 import { rulesetName } from "./resources.js";
+import { isWrittenBySetup } from "./workflow.js";
 
 export type Removal = {
 	path: string;
@@ -33,17 +32,20 @@ export type Removal = {
  * workflow. One that stayed for that would go on starting the factory.
  */
 function isOwnFile(
-	factoryRoot: string,
 	recorded: RecordedFile,
 	path: string,
 	content: string,
+	isAsProposed: (workflow: string) => boolean,
 ) {
 	if (isAsWritten(recorded, content)) return true;
 	if (path !== workflowPath) return false;
-	return recorded.unadjusted === undefined
-		? // An earlier factory did not record this.
-			isFromSetup(factoryRoot, content)
-		: recordOf(path, content).unadjusted === recorded.unadjusted;
+	const { unadjusted } = recordOf(path, content);
+	return (
+		(unadjusted !== undefined && unadjusted === recorded.unadjusted) ||
+		// An earlier factory did not record that, or a crash kept it from being
+		// recorded. Setup would write the same for the project as it is.
+		isAsProposed(content)
+	);
 }
 
 /** Proposes how to undo an installation without losing anyone's edits. */
@@ -51,6 +53,19 @@ export function planRemoval(factoryRoot: string, projectRoot: string) {
 	const source = readProjectFile(projectRoot, manifestPath);
 	if (source === undefined) throw Error("No installation manifest");
 	const current: (string | null)[] = [];
+	const isAsProposed = (workflow: string) => {
+		const config = readProjectFile(projectRoot, configPath);
+		if (config === undefined) return false;
+		try {
+			return isWrittenBySetup(
+				factoryRoot,
+				parseProjectConfig(config),
+				workflow,
+			);
+		} catch {
+			return false;
+		}
+	};
 	const files = [...readManifest(projectRoot)].map(
 		([path, recorded]): Removal => {
 			const found = lstatSync(join(projectRoot, path), {
@@ -61,12 +76,11 @@ export function planRemoval(factoryRoot: string, projectRoot: string) {
 			const content = readProjectFile(projectRoot, path);
 			current.push(content === undefined ? null : digest(content));
 			if (content === undefined) return { path, action: "gone" };
-			const starts =
-				path === workflowPath && pinnedRevision(content) !== undefined;
-			if (!isOwnFile(factoryRoot, recorded, path, content))
+			const starts = path === workflowPath && runtimeOf(content) !== undefined;
+			if (!isOwnFile(recorded, path, content, isAsProposed))
 				return { path, action: "keep", ...(starts && { starts }) };
 			// Setup found one of the factory's own there, whose record was lost.
-			if (path === workflowPath && pinnedRevision(recorded.previous ?? ""))
+			if (path === workflowPath && runtimeOf(recorded.previous ?? ""))
 				return { path, action: "delete" };
 			return {
 				path,
@@ -122,7 +136,7 @@ export function renderRemoval(plan: ReturnType<typeof planRemoval>) {
 			({ path, action, starts }) =>
 				`${action.padEnd(10)}${path}: ${explanations[action]}${
 					starts
-						? " and goes on starting the factory. Delete it yourself to stop that"
+						? " and can go on starting the factory. Delete it yourself to stop that"
 						: ""
 				}`,
 		),

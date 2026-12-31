@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { parse } from "yaml";
 import { parseProjectConfig } from "../../config/src/index.js";
 import {
 	applyInstallation,
@@ -230,8 +231,12 @@ it.each([
 		install(root, yaml, "b");
 		if (isOld) forgetLimits(root);
 		write(root, workflowPath, shorter(read(root, workflowPath)));
-		// Whatever the configuration says by now.
-		write(root, configPath, "autonomyLevel: 1 # ours");
+		// A record of the workflow counts, whatever the configuration says by now.
+		write(
+			root,
+			configPath,
+			isOld ? `${read(root, configPath)}# ours` : "autonomyLevel: 1 # ours",
+		);
 		expect(actions(planRemoval(process.cwd(), root).files)).toMatchObject({
 			[configPath]: "keep",
 			[workflowPath]: "delete",
@@ -278,6 +283,7 @@ it("keeps a workflow with other edits, and warns if it still runs", () => {
 	const root = project();
 	install(root, complete);
 	const before = read(root, workflowPath);
+	const record = read(root, manifestPath);
 	const says = (edited: string) => {
 		write(root, workflowPath, edited);
 		const plan = planRemoval(process.cwd(), root);
@@ -289,12 +295,18 @@ it("keeps a workflow with other edits, and warns if it still runs", () => {
 		`${before}  ours:\n    runs-on: ubuntu-latest\n    steps: []\n`,
 		before.replace("      - CI", "      - CI\n      - Ours"),
 		before.replace("timeout-minutes: 90", "timeout-minutes: 900"),
-	]) {
-		expect(edited).not.toBe(before);
-		expect(says(edited)).toContain(
-			"software-factory.yml: You edited it, so it stays and goes on starting the factory. Delete it yourself",
-		);
-	}
+		before.replaceAll("CLAUDE_KEY", "OTHER_KEY"),
+		before.replaceAll(/runtime@\w+/g, "runtime@main"),
+		`${before}x: &a\n  b: *a\n`,
+	])
+		for (const isOld of [false, true]) {
+			write(root, manifestPath, record);
+			if (isOld) forgetLimits(root);
+			expect(edited).not.toBe(before);
+			expect(says(edited)).toContain(
+				"software-factory.yml: You edited it, so it stays and can go on starting the factory. Delete it yourself",
+			);
+		}
 	const odd = `on: push\njobs: {a: {steps: [{with: {engineering-key: {toString: x}}}]}}`;
 	for (const edited of ["on: push", "{", "", odd])
 		expect(says(edited)).toContain(
@@ -302,6 +314,41 @@ it("keeps a workflow with other edits, and warns if it still runs", () => {
 		);
 	uninstall(root);
 	expect(read(root, workflowPath)).toBe(odd);
+});
+
+it("accepts every way to write the same workflow", () => {
+	const root = project();
+	install(root, complete, "b");
+	const before = read(root, workflowPath);
+	const record = read(root, manifestPath);
+	const same = parse(before);
+	const reversed = (value: unknown): unknown =>
+		Array.isArray(value)
+			? value.map(reversed)
+			: value && typeof value === "object"
+				? Object.fromEntries(
+						Object.entries(value)
+							.reverse()
+							.map(([key, part]) => [key, reversed(part)]),
+					)
+				: value;
+	for (const text of [
+		before.replaceAll(/uses: (.*)/g, '"uses" : "$1"'),
+		before.replaceAll(/uses: (.*)/g, "uses: >-\n          $1"),
+		JSON.stringify(same),
+		JSON.stringify(reversed(same)),
+	]) {
+		write(root, workflowPath, text);
+		const plan = planInstallation(input(root, complete, "c"));
+		expect(actions(plan.files)[workflowPath]).toBe("update");
+		for (const isOld of [false, true]) {
+			write(root, manifestPath, record);
+			if (isOld) forgetLimits(root);
+			expect(
+				actions(planRemoval(process.cwd(), root).files)[workflowPath],
+			).toBe("delete");
+		}
+	}
 });
 
 it("does not bring a workflow of the factory back", () => {
