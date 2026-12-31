@@ -26,7 +26,7 @@ Each phase builds on the preceding milestone. Individual tickets may run in para
 
 ## Certification checklist
 
-Use an unrelated disposable GitHub repository with explicit live-test authorization. Record redacted evidence for each result.
+Use an unrelated disposable GitHub repository with explicit live-test authorization. Record redacted evidence for each result. The [runbook](certification.md) says how to demonstrate each one.
 
 - [ ] Clean installation
 - [ ] Repository discovery
