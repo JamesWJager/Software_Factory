@@ -70,6 +70,8 @@ type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader &
 	HistoryReader & {
 		ticketOf(pullRequest: number): Promise<number | undefined>;
+		/** Comments on a pull request, once for each key. */
+		commentOnce(pullRequest: number, key: string, text: string): Promise<void>;
 		foreignBranch(record: TicketRecord): Promise<string | undefined>;
 		publish(input: {
 			record: TicketRecord;
@@ -497,7 +499,7 @@ export function ticketPipeline(options: {
 		const save = (said: Said) => factory.answer({ ticket, runId, ...said });
 		/** Puts it beside the reviews, before they start again. */
 		const show = (pullRequest: number, head: string, said: Said) =>
-			tracker.commentOnce(
+			pulls.commentOnce(
 				pullRequest,
 				`answer-${runId}`,
 				renderAnswer({ agent, head, ...said }, nameOf),

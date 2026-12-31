@@ -30,6 +30,7 @@ import {
 	planInstallation,
 } from "../../packages/installation/src/index.js";
 import { app, FakeGitHub, reviewApp } from "./fake-github.js";
+import { permitted } from "./permitted.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -125,7 +126,7 @@ export function setup(steps: FakeStep[] = [], settings: object = {}) {
 
 	const connect: Connect = async (purpose) => ({
 		client: createClient({
-			transport: github.transport,
+			transport: permitted(github, purpose),
 			repository: github.repository,
 			wait: async () => {},
 		}),

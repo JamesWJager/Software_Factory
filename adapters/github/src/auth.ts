@@ -17,7 +17,7 @@ type IdentityName = keyof ProjectConfig["identities"];
  * Implementation and review act as different Apps, because GitHub does not let
  * the author of a pull request approve it.
  */
-const purposes = {
+export const purposes = {
 	"manage-tickets": {
 		identity: "engineering",
 		// Ticket records are kept on a Git reference, hence `contents`.
