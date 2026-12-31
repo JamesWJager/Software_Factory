@@ -17,8 +17,14 @@ import type { TicketState } from "../../../../packages/lifecycle/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
 import { connectApp } from "./apps.js";
 import { type Choices, openChoices, settleChoices } from "./choices.js";
-import { isOnGitHub, type Project, pages } from "./project.js";
-import { publish } from "./publish.js";
+import {
+	checkFolder,
+	ignoredFiles,
+	isOnGitHub,
+	type Project,
+	pages,
+} from "./project.js";
+import { publish, unpublished } from "./publish.js";
 import {
 	hasSecret,
 	prepareGitHub,
@@ -182,13 +188,27 @@ async function writeFiles(
 			: undefined;
 	});
 	const plan = planInstallation(input());
-	const isComplete = plan.files.every(({ action }) => action === "unchanged");
-	if (!isComplete || plan.mode !== "installed") {
+	const paths = [...plan.files.map(({ path }) => path), manifestPath];
+	await walk.untilFixed(async () => {
+		const ignored = await ignoredFiles(project, paths);
+		return ignored.length
+			? {
+					text: `Git ignores ${ignored.join(", ")}, so the factory would arrive incomplete. Change your .gitignore so that Git takes these files, then commit and push that.`,
+				}
+			: undefined;
+	});
+	await checkFolder(walk, project);
+	const isWritten =
+		plan.mode === "installed" &&
+		plan.files.every(({ action }) => action === "unchanged");
+	const left = await unpublished(project);
+	if (!isWritten) {
 		walk.say("These files go into your project:");
 		walk.show(
 			[
 				...plan.files.map(
-					({ path, action }) => `${actionNames[action].padEnd(9)}${path}`,
+					({ path, action }) =>
+						`${actionNames[action].padEnd(9)}${path}${action === "unchanged" && left.files.includes(path) ? ", with your latest change" : ""}`,
 				),
 				`${"".padEnd(9)}${manifestPath}, which records them for a removal`,
 			].join("\n"),
@@ -199,9 +219,28 @@ async function writeFiles(
 		if (!(await walk.approve("Should I do that?", () => renderPlan(plan))))
 			walk.stop("Nothing was written to your project.");
 		applyInstallation(input(), plan.digest);
+	} else if (left.files.length || left.ahead) {
+		walk.say(
+			"The factory's files are here, but not all of this is on GitHub yet:",
+		);
+		walk.list([
+			...left.files,
+			...(left.ahead ? ["A commit with the factory's files"] : []),
+		]);
+		if (
+			!(await walk.confirm(
+				`Should I commit this and push it to ${project.branch}?`,
+			))
+		)
+			walk.stop("Nothing was pushed.");
 	}
-	choices.forgetDraft();
 	await publish(walk, project, "Set up Software Factory");
+	for (const path of paths)
+		if (!(await isOnGitHub(project, path)))
+			throw Error(
+				`${path} did not arrive on ${project.branch}. The factory needs it there.`,
+			);
+	choices.forgetDraft();
 	walk.done(`The factory's files are on ${project.branch}`);
 }
 

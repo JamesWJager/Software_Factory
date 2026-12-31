@@ -10,6 +10,9 @@ import { ticketStates } from "../../lifecycle/src/index.js";
 import { digest } from "./files.js";
 
 export const rulesetName = "Software Factory";
+/** What is left to do for a ruleset that is as it should be. */
+export const turnRulesetOn =
+	"Turn on this ruleset once the factory works on a test ticket. From then on it also holds back pull requests by people";
 
 /** The project's current GitHub settings, as read by an adapter. */
 export type CurrentResources = {
@@ -283,9 +286,7 @@ function planRuleset(
 		);
 	return ruleset.isActive
 		? { ...change, action: "unchanged" }
-		: manual(
-				"Turn on this ruleset once the factory works on a test ticket. From then on it also holds back pull requests by people",
-			);
+		: manual(turnRulesetOn);
 }
 
 function planWorkflow(current: CurrentResources | undefined): ResourceChange {

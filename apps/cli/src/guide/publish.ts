@@ -1,7 +1,15 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { manifestPath } from "../../../../packages/installation/src/index.js";
 import {
 	changedFiles,
+	checkFolder,
+	currentBranch,
 	distance,
 	factoryFiles,
+	fetchBranch,
+	isOnGitHub,
 	type Project,
 	pages,
 	reasonOf,
@@ -11,44 +19,61 @@ import type { Walk } from "./walk.js";
 /** Branches of the guide itself, for projects that take only pull requests. */
 const ownBranch = /^software-factory-files-[a-f0-9]{7,40}$/;
 
-async function currentBranch({ git }: Project) {
-	return (await git.run("symbolic-ref", "--short", "-q", "HEAD")).stdout.trim();
+/** What became of the pull request for a branch, by GitHub's own account. */
+async function pullRequestState({ client }: Project, branch: string) {
+	const found = await client.list(
+		`/pulls?state=all&head=${client.owner}:${branch}`,
+		z.object({ state: z.string(), merged_at: z.string().nullable() }),
+	);
+	if (found.some(({ merged_at }) => merged_at)) return "merged";
+	if (found.some(({ state }) => state === "open")) return "open";
+	return found.length ? "closed" : "none";
 }
+const waiting = {
+	open: "The pull request with the factory's files is not merged yet.",
+	closed: "Somebody closed the pull request without merging it.",
+	none: "There is no pull request for the factory's files yet.",
+};
 
-/** Waits for the pull request with the factory's files, then goes back. */
+/** Waits for the pull request, then goes back to the default branch. */
 async function waitForMerge(walk: Walk, project: Project, proposed: string) {
 	const { git, branch } = project;
-	await walk.untilFixed(async () => {
-		const fetched = await git.run("fetch", "--quiet", "origin", branch);
-		if (fetched.code !== 0)
-			return { text: `Git could not ask GitHub: ${reasonOf(fetched)}` };
-		await git.read("update-ref", `refs/remotes/origin/${branch}`, "FETCH_HEAD");
-		// However it was merged, the files are what counts.
-		const { code } = await git.run(
-			"diff",
-			"--quiet",
-			`origin/${branch}`,
-			proposed,
-			"--",
-			...(await factoryFiles(project)),
-		);
-		return code === 0
-			? undefined
-			: {
-					text: "The pull request with the factory's files is not merged yet.",
-					steps: ["Open the pull request on GitHub.", "Merge it."],
-					page: pages(project).compare(branch, proposed),
-				};
-	});
-	await git.read("switch", "--quiet", branch);
-	await git.read("merge", "--ff-only", "--quiet", `origin/${branch}`);
-	walk.done(`The files are on ${branch} now`);
+	let isMerged = true;
+	for (;;) {
+		const state = await pullRequestState(project, proposed);
+		if (state === "merged") break;
+		walk.warn(waiting[state]);
+		walk.show(pages(project).compare(branch, proposed));
+		const answer = await walk.choose("How do you want to go on?", [
+			"I merged it. Look again",
+			`Forget it, and go back to ${branch}. The files stay on the branch ${proposed}`,
+		]);
+		if (answer === 1) {
+			isMerged = false;
+			break;
+		}
+	}
+	await fetchBranch(project);
+	const switched = await git.run("switch", "--quiet", branch);
+	if (switched.code !== 0)
+		throw Error(`Git could not go back to ${branch}: ${reasonOf(switched)}`);
+	if (isMerged) {
+		await git.read("merge", "--ff-only", "--quiet", `origin/${branch}`);
+		walk.done(`The pull request is merged, and your folder has it`);
+	}
+	return isMerged;
 }
 
-/** Goes on where an earlier walk waited for its pull request. */
+/**
+ * Goes on where an earlier walk waited for its pull request. The answer is true
+ * if that one took the factory out.
+ */
 export async function finishPullRequest(walk: Walk, project: Project) {
 	const current = await currentBranch(project);
-	if (ownBranch.test(current)) await waitForMerge(walk, project, current);
+	if (!ownBranch.test(current)) return false;
+	const wasRemoval = !existsSync(join(project.root, manifestPath));
+	const isMerged = await waitForMerge(walk, project, current);
+	return isMerged && wasRemoval && !(await isOnGitHub(project));
 }
 
 /** Moves the commit to a branch of its own, and asks for a merge on GitHub. */
@@ -77,22 +102,31 @@ async function proposePullRequest(walk: Walk, project: Project) {
 		"Here you can open the pull request",
 	);
 	await walk.pause("Press Enter once it is merged.");
-	await waitForMerge(walk, project, proposed);
+	if (!(await waitForMerge(walk, project, proposed)))
+		walk.stop("The default branch stays as it was.");
 	return true;
 }
 
-/**
- * Commits the factory's own files and nothing else, and brings them to the
- * default branch. It never forces a push. Finishing a half-done attempt and
- * starting a new one are the same thing.
- */
-export async function publish(walk: Walk, project: Project, message: string) {
-	const { git, branch } = project;
+/** What the factory's files here have that GitHub does not. */
+export async function unpublished(project: Project) {
+	const files = await changedFiles(project, await factoryFiles(project));
+	const { ahead } = await distance(project);
+	return { files, ahead };
+}
+
+/** Commits these files and nothing else, also when some of them are gone. */
+async function commit(
+	walk: Walk,
+	project: Project,
+	message: string,
+	files: string[],
+) {
+	const { git, root } = project;
 	await walk.untilFixed(async () => {
-		const files = await changedFiles(project, await factoryFiles(project));
-		if (!files.length) return undefined;
+		// Git no longer knows a deleted file that an earlier attempt staged.
+		const present = files.filter((file) => existsSync(join(root, file)));
 		for (const args of [
-			["add", "--all", "--", ...files],
+			...(present.length ? [["add", "--", ...present]] : []),
 			["commit", "--quiet", "--message", message, "--", ...files],
 		]) {
 			const output = await git.run(...args);
@@ -101,8 +135,22 @@ export async function publish(walk: Walk, project: Project, message: string) {
 		}
 		return undefined;
 	});
+}
+
+/**
+ * Commits the factory's own files, which the person said yes to, and brings them
+ * to the default branch. It never forces a push. The person may have worked on in
+ * this folder while the guide waited, so it looks again before each push.
+ */
+export async function publish(walk: Walk, project: Project, message: string) {
+	const { git, branch } = project;
 	for (;;) {
-		if ((await distance(project)).ahead === 0) return;
+		await checkFolder(walk, project);
+		const { files, ahead } = await unpublished(project);
+		if (files.length) await commit(walk, project, message, files);
+		else if (!ahead) return;
+		// A hook could have added to the commit.
+		await checkFolder(walk, project);
 		const pushed = await git.run(
 			"push",
 			"--quiet",
@@ -110,8 +158,11 @@ export async function publish(walk: Walk, project: Project, message: string) {
 			`HEAD:refs/heads/${branch}`,
 		);
 		if (pushed.code === 0) {
-			// Not every setup of Git keeps track of what it pushed.
-			await git.read("update-ref", `refs/remotes/origin/${branch}`, "HEAD");
+			await fetchBranch(project);
+			if ((await distance(project)).ahead)
+				throw Error(
+					`Git pushed the files, but they are not on ${branch} at GitHub. Look at where your remote "origin" pushes to.`,
+				);
 			walk.done(`Committed, and pushed to ${branch}`);
 			return;
 		}
@@ -121,11 +172,11 @@ export async function publish(walk: Walk, project: Project, message: string) {
 		);
 		if (/workflow.{0,3} scope/i.test(reason)) {
 			walk.say(
-				"Your sign-in may not change workflow files yet. Run this in another window:",
+				"Git's sign-in may not change workflow files yet. These two commands give it that right, in another window:",
 			);
-			walk.show("gh auth refresh --hostname github.com --scopes workflow");
-			await walk.pause("Press Enter when that is done, and I'll try again.");
-			continue;
+			walk.show(
+				"gh auth refresh --hostname github.com --scopes workflow\ngh auth setup-git --hostname github.com",
+			);
 		}
 		const answer = await walk.choose("What should I do?", [
 			"Try again",

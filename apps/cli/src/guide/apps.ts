@@ -223,7 +223,8 @@ export async function connectApp(
 	const otherId = choices.config.identities[other]?.appId;
 	const known = identity()?.appId;
 
-	if (known && (await hasSecret(project, trustedEnvironment, secretName()))) {
+	const hasKey = await hasSecret(project, trustedEnvironment, secretName());
+	if (known && hasKey) {
 		walk.done(`App ${known} is chosen, and GitHub has a key for it`);
 		walk.say(
 			"GitHub shows nobody a saved key, so I can't look at it. The test at the end tries it.",
@@ -250,11 +251,17 @@ export async function connectApp(
 			'Leave everything else as it is, and press "Create GitHub App" at the bottom.',
 			'On the page that follows, copy the number next to "App ID".',
 		]);
+		if (project.owner.isOrganization)
+			walk.say(
+				`Only an owner of ${project.owner.login}, or somebody they let manage its Apps, can create one. If GitHub shows you no form, ask one of them.`,
+			);
 		await walk.openPage(newAppPage(project, role), "The form");
 	}
 	while (appId === undefined)
 		appId = await askAppId(walk, "Type the App ID:", otherId);
-	await choices.set({ [setting]: String(appId) });
+	const answers = { [setting]: String(appId) };
+	// A saved key belongs to the App before, until the new one takes its place.
+	if (!hasKey) await choices.set(answers);
 	walk.say(
 		isNew
 			? "Now two more things, on the same page:"
@@ -276,6 +283,7 @@ export async function connectApp(
 		name: secretName(),
 		value: key,
 	});
+	await choices.set(answers);
 	walk.say(
 		"Nobody needs the file any more. You can always make a new key on the page of the App.",
 	);

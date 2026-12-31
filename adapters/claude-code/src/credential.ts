@@ -6,9 +6,9 @@ export type CredentialCheck = "works" | "refused" | "unknown";
 export function credentialKind(
 	text: string,
 ): "api-key" | "subscription" | undefined {
-	if (/^sk-ant-oat[\w-]{60,}$/.test(text)) return "subscription";
+	if (/^sk-ant-oat[\w-]{80,}$/.test(text)) return "subscription";
 	// The keys of an organization's administrator cannot run a model.
-	return /^sk-ant-(?!admin)[\w-]{40,}$/.test(text) ? "api-key" : undefined;
+	return /^sk-ant-(?!admin)[\w-]{80,}$/.test(text) ? "api-key" : undefined;
 }
 
 /**

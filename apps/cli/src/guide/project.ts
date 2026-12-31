@@ -15,6 +15,7 @@ import {
 	configPath,
 	lockPath,
 	manifestPath,
+	readProjectFile,
 } from "../../../../packages/installation/src/index.js";
 import { redact, Secret } from "../../../../packages/secrets/src/index.js";
 import type { Machine } from "./machine.js";
@@ -104,32 +105,33 @@ async function findFolder(walk: Walk, given: string | undefined) {
 	}
 }
 
+const signIn = "gh auth login --hostname github.com --web";
+
 /** Uses the sign-in of the GitHub CLI, so nobody has to make or copy a token. */
-async function signIn(walk: Walk) {
-	const { machine } = walk;
-	let token = "";
-	await walk.untilFixed(async (): Promise<Problem | undefined> => {
-		const { code } = await machine.run("gh", ["--version"]);
-		if (code === undefined)
-			return {
-				text: "This needs the GitHub CLI, a small program by GitHub. It saves your keys on GitHub, encrypted.",
-				page: "https://cli.github.com",
-			};
-		const found = await machine.run("gh", [
-			"auth",
-			"token",
-			"--hostname",
-			"github.com",
-		]);
-		token = found.stdout.trim();
-		if (found.code !== 0 || !token)
-			return {
+async function readToken({ machine }: Walk): Promise<Problem | Secret> {
+	const { code } = await machine.run("gh", ["--version"]);
+	if (code === undefined)
+		return {
+			text: "This needs the GitHub CLI, a small program by GitHub. It saves your keys on GitHub, encrypted.",
+			steps: [
+				"Install it.",
+				"Then close this window, open a new one and start the guide again, so that the new program is found.",
+			],
+			page: "https://cli.github.com",
+		};
+	const found = await machine.run("gh", [
+		"auth",
+		"token",
+		"--hostname",
+		"github.com",
+	]);
+	const token = found.stdout.trim();
+	return found.code === 0 && token
+		? new Secret(token)
+		: {
 				text: "The GitHub CLI is not signed in yet. Sign in with the account that owns the project.",
-				commands: ["gh auth login --hostname github.com --web"],
+				commands: [signIn],
 			};
-		return undefined;
-	});
-	return new Secret(token);
 }
 
 const repositorySchema = z.object({
@@ -157,8 +159,7 @@ export async function findProject(
 			"This is the factory's own folder. Start again with the folder of the project you want to set up.",
 		);
 	const git = gitIn(machine, root);
-	const token = await signIn(walk);
-	const connect = (repository: string) =>
+	const connect = (repository: string, token: Secret) =>
 		createClient({
 			transport: machine.github,
 			repository,
@@ -167,49 +168,79 @@ export async function findProject(
 			now: machine.now,
 		});
 
-	let project: Project | undefined;
+	let result: { project: Project; token: Secret } | undefined;
 	await walk.untilFixed(async () => {
+		// Read each time, because the person may have signed in again meanwhile.
+		const token = await readToken(walk);
+		if (!(token instanceof Secret)) return token;
 		// The address as written, not as other settings of Git may change it.
 		const { stdout } = await git.run("config", "--get", "remote.origin.url");
 		const name = repositoryOf(stdout);
+		const remote = (action: string) =>
+			`git remote ${action} origin https://github.com/<owner>/<name>.git`;
 		if (!name)
+			return stdout.trim()
+				? {
+						text: "The remote called origin does not name a repository on github.com that I recognize. Give it the full address.",
+						commands: [remote("set-url")],
+					}
+				: {
+						text: "This project has no connection to a repository on github.com yet. Create one there, connect it, and push your project to it.",
+						commands: [remote("add")],
+					};
+		const push = await git.run("config", "--get-all", "remote.origin.pushurl");
+		if (
+			push.stdout
+				.split("\n")
+				.filter(Boolean)
+				.some(
+					(address) =>
+						repositoryOf(address)?.toLowerCase() !== name.toLowerCase(),
+				)
+		)
 			return {
-				text: "This project has no connection to a repository on github.com yet. Create one there, connect it, and push your project to it.",
-				commands: [
-					"git remote add origin https://github.com/<owner>/<name>.git",
-				],
+				text: `Git gets this project from ${name}, but pushes it somewhere else. The factory's files would not arrive.`,
+				commands: ["git config --unset-all remote.origin.pushurl"],
 			};
 		try {
-			const found = await connect(name).get("", repositorySchema);
+			const found = await connect(name, token).get("", repositorySchema);
 			if (!found.permissions?.admin)
 				return {
 					text: `You are signed in with an account that cannot change the settings of ${found.full_name}. Sign in with one that can, or ask its owner to make you an admin.`,
-					commands: ["gh auth login --hostname github.com --web"],
+					commands: [signIn],
 				};
-			project = {
-				root,
-				git,
-				repository: found.full_name,
-				owner: {
-					login: found.owner.login,
-					isOrganization: found.owner.type === "Organization",
+			result = {
+				token,
+				project: {
+					root,
+					git,
+					repository: found.full_name,
+					owner: {
+						login: found.owner.login,
+						isOrganization: found.owner.type === "Organization",
+					},
+					branch: found.default_branch,
+					client: connect(found.full_name, token),
 				},
-				branch: found.default_branch,
-				client: connect(found.full_name),
 			};
 			return undefined;
 		} catch (error) {
 			if (!(error instanceof GitHubError)) throw error;
+			if (error.kind === "unauthorized")
+				return {
+					text: "GitHub no longer accepts your sign-in. Please sign in again.",
+					commands: [signIn],
+				};
 			if (error.kind === "not-found")
 				return {
 					text: `GitHub shows no repository ${name} to the account you are signed in with. Check the name, or sign in with the right account.`,
-					commands: ["gh auth login --hostname github.com --web"],
+					commands: [signIn],
 				};
 			return { text: `GitHub did not answer as expected. ${error.message}.` };
 		}
 	});
-	if (!project) throw Error("No project");
-	return { project, token };
+	if (!result) throw Error("No project");
+	return result;
 }
 
 /**
@@ -267,26 +298,41 @@ export async function checkFactory(
 
 const owned = [configPath, lockPath, manifestPath, workflowPath];
 /** The files of the factory in this project, whether they are there or gone. */
-export async function factoryFiles({ git, branch }: Project) {
+export async function factoryFiles({ git, branch, root }: Project) {
 	const records = await Promise.all(
-		["HEAD", `origin/${branch}`].map((commit) =>
-			git.run("show", `${commit}:${manifestPath}`),
+		["HEAD", `origin/${branch}`].map(
+			async (commit) =>
+				(await git.run("show", `${commit}:${manifestPath}`)).stdout,
 		),
 	);
-	const wroteGuidance = records.some(({ stdout }) =>
-		stdout.includes(`"${agentsPath}"`),
-	);
+	const wroteGuidance = [
+		...records,
+		readProjectFile(root, manifestPath) ?? "",
+	].some((manifest) => manifest.includes(`"${agentsPath}"`));
 	return wroteGuidance ? [...owned, agentsPath] : owned;
 }
 
-/** Whether the default branch on GitHub holds an installation. */
-export async function isOnGitHub({ git, branch }: Project) {
-	const { code } = await git.run(
-		"cat-file",
-		"-e",
-		`origin/${branch}:${manifestPath}`,
-	);
+/** Whether the default branch on GitHub holds a file. */
+export async function isOnGitHub(
+	{ git, branch }: Project,
+	path: string = manifestPath,
+) {
+	const { code } = await git.run("cat-file", "-e", `origin/${branch}:${path}`);
 	return code === 0;
+}
+
+export async function currentBranch({ git }: Project) {
+	return (await git.run("symbolic-ref", "--short", "-q", "HEAD")).stdout.trim();
+}
+
+/** Gets the default branch from GitHub, also into a clone of another one. */
+export async function fetchBranch({ git, branch }: Project) {
+	const fetched = await git.run("fetch", "--quiet", "origin", branch);
+	if (fetched.code !== 0)
+		throw Error(
+			`Git could not get the branch ${branch} from GitHub. It said: ${reasonOf(fetched)}`,
+		);
+	await git.read("update-ref", `refs/remotes/origin/${branch}`, "FETCH_HEAD");
 }
 
 /** Files that differ from the last commit, whether Git knows them or not. */
@@ -331,17 +377,17 @@ export async function checkFolder(walk: Walk, project: Project) {
 	const { git, branch, root } = project;
 	const inFolder = (...commands: string[]) => [`cd "${root}"`, ...commands];
 	await walk.untilFixed(async () => {
-		const fetched = await git.run("fetch", "--quiet", "origin", branch);
-		if (fetched.code !== 0)
+		try {
+			await fetchBranch(project);
+		} catch (error) {
 			return {
-				text: `Git could not get the branch ${branch} from GitHub. If the repository is still empty, push your project first. Git said: ${reasonOf(fetched)}`,
+				text: `${error instanceof Error ? error.message : error} If the repository is still empty, push your project first.`,
 			};
-		// A clone of a single branch would not keep a name for it.
-		await git.read("update-ref", `refs/remotes/origin/${branch}`, "FETCH_HEAD");
-		const current = await git.run("symbolic-ref", "--short", "-q", "HEAD");
-		if (current.stdout.trim() !== branch)
+		}
+		const current = await currentBranch(project);
+		if (current !== branch)
 			return {
-				text: `Your project is on ${current.stdout.trim() || "no branch"}. The factory is set up on ${branch}.`,
+				text: `Your project is on ${current || "no branch"}. The factory is set up on ${branch}.`,
 				commands: inFolder(`git switch ${branch}`),
 			};
 		const files = await factoryFiles(project);
@@ -349,21 +395,23 @@ export async function checkFolder(walk: Walk, project: Project) {
 		const foreign = (await changedFiles(project)).filter(isForeign);
 		if (foreign.length)
 			return {
-				text: `Your project has changes that are not in a commit: ${shorten(foreign)}. Commit them or put them aside, so that they stay apart from the factory's files.`,
-				commands: inFolder("git stash --include-untracked"),
+				text: `Your project has changes that are not in a commit: ${shorten(foreign)}. Commit and push them first, or undo them. Then they stay apart from the factory's files.`,
 			};
 		const { ahead, behind } = await distance(project);
 		if (ahead) {
+			// Each commit by itself, because a later one can hide what one added.
 			const sent = await git.read(
-				"diff",
+				"log",
+				"--format=",
 				"--name-only",
 				"--no-renames",
+				"-m",
 				"-z",
-				`origin/${branch}...HEAD`,
+				`origin/${branch}..HEAD`,
 			);
 			if (sent.split("\0").filter(Boolean).some(isForeign))
 				return {
-					text: `Your project has commits that are not on GitHub yet. Push them first.`,
+					text: `Your project has commits of yours that are not on GitHub yet. Push them first.`,
 					commands: inFolder(`git push origin ${branch}`),
 				};
 			if (behind)
@@ -389,5 +437,11 @@ export async function checkFolder(walk: Walk, project: Project) {
 		}
 		return undefined;
 	});
-	walk.done("Your folder is clean and up to date with GitHub");
+}
+
+/** Whether these files can be committed at all, before anybody writes them. */
+export async function ignoredFiles({ git }: Project, files: string[]) {
+	// It ends with 1 when it finds none.
+	const { stdout } = await git.run("check-ignore", "--", ...files);
+	return stdout.split("\n").filter(Boolean);
 }

@@ -40,7 +40,10 @@ type App = {
 	selection: "selected" | "all" | undefined;
 };
 /** What the person answers to the question that fits. */
-export type Answer = [question: RegExp, answer: string | (() => string)];
+export type Answer = [
+	question: RegExp,
+	answer: string | ((world: GuideWorld) => string),
+];
 
 /**
  * A person at a terminal, a project with its repository, and GitHub. Git is
@@ -128,8 +131,23 @@ export class GuideWorld {
 			{ mode: 0o755 },
 		);
 	}
+	/** Opens a pull request on GitHub for a branch, or changes its state. */
+	propose(branch: string, state: "open" | "closed" | "merged" = "open") {
+		this.github.pulls.set(1, {
+			number: 1,
+			title: "Files",
+			body: "",
+			state: state === "open" ? "open" : "closed",
+			merged: state === "merged",
+			merge_commit_sha: null,
+			head: { ref: branch, sha: "a".repeat(40) },
+			base: { ref: "main" },
+			user: { login: "owner", type: "User" },
+		});
+	}
 	/** Merges a branch on GitHub into one new commit. */
 	squash(branch: string) {
+		this.propose(branch, "merged");
 		const git = (...args: string[]) =>
 			execFileSync("git", ["-C", this.origin, ...args], {
 				env: this.#environment,
@@ -140,6 +158,17 @@ export class GuideWorld {
 			...["commit-tree", `${branch}^{tree}`, "-p", "main", "-m", "Merged"],
 		);
 		git("update-ref", "refs/heads/main", commit);
+	}
+	/** Lets commits fail here, as a check of the project's own would. */
+	refuseCommits(isRefused: boolean) {
+		const hook = join(this.project, ".git/hooks/pre-commit");
+		if (isRefused)
+			writeFileSync(hook, "#!/bin/sh\necho no >&2\nexit 1\n", { mode: 0o755 });
+		else rmSync(hook);
+	}
+	commit(message: string, ...files: string[]) {
+		this.git("add", "-A", "--", ...files);
+		this.git("commit", "-qm", message);
 	}
 	saveKey(name: string, { privateKey }: { privateKey: string }) {
 		const path = join(this.folder, `${name}.private-key.pem`);
@@ -232,7 +261,7 @@ export class GuideWorld {
 	}
 
 	readonly machine: Machine = {
-		platform: "linux",
+		platform: process.platform,
 		home: this.folder,
 		nodeVersion: "24.1.0",
 		run: async (command, args, { cwd, input = "" } = {}) => {
@@ -291,7 +320,7 @@ export class GuideWorld {
 				throw Error(
 					`Expected ${next[0]}, but was asked:\n${this.shown.slice(-6).join("\n")}`,
 				);
-			return typeof next[1] === "string" ? next[1] : next[1]();
+			return typeof next[1] === "string" ? next[1] : next[1](this);
 		};
 		const terminal: Terminal = {
 			heading: show,
@@ -320,3 +349,51 @@ export class GuideWorld {
 		return { ending, text: this.shown.slice(from).join("\n") };
 	}
 }
+
+// What a person answers on the way, in the usual order.
+export const workflow = ".github/workflows/software-factory.yml";
+export const installed = [
+	".factory/config.yml",
+	".factory/factory.lock",
+	".factory/installation.json",
+	workflow,
+];
+export const suggested: Answer = [/use these choices/, ""];
+export const github: Answer = [/create this on GitHub/, "yes"];
+/** A new App: form, ID, key file, and its deletion. */
+export const newApp = (
+	id: number,
+	role: "engineering" | "review",
+	key: { privateKey: string },
+): Answer[] => [
+	[/already have an App/, ""],
+	[/open it in your browser/, ""],
+	[/Type the App ID/, String(id)],
+	[/\.pem file/, (world) => world.saveKey(role, key)],
+	[/delete .*pem/, "yes"],
+];
+export const engineering = newApp(11, "engineering", engineeringKey);
+export const review = newApp(22, "review", reviewKey);
+export const claude: Answer[] = [
+	[/number/, "1"],
+	[/open it in your browser/, ""],
+	[/Paste it here/, claudeKey],
+];
+export const files: Answer = [/Should I do that/, "yes"];
+export const rule: Answer = [/create this on GitHub/, "yes"];
+export const test: Answer = [/Should I start it/, "yes"];
+export const everything = [
+	suggested,
+	github,
+	...engineering,
+	...review,
+	...claude,
+	files,
+	rule,
+	test,
+];
+export const keepSaved: Answer[] = [
+	[/keep both/, ""],
+	[/keep both/, ""],
+	[/keep it/, ""],
+];

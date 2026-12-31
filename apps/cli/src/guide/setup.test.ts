@@ -3,14 +3,26 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	type Answer,
+	claude,
 	claudeKey,
+	engineering,
 	engineeringKey,
+	everything,
+	files,
 	GuideWorld,
+	github,
+	installed,
+	keepSaved,
+	review,
 	reviewKey,
+	rule,
+	suggested,
+	test,
+	workflow,
 } from "../../../../tests/support/guide-world.js";
 
 // Each walk runs Git many times, which takes longer on a busy machine.
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 let world: GuideWorld;
 beforeEach(() => {
@@ -19,53 +31,6 @@ beforeEach(() => {
 	world.addApp(22, "review");
 });
 afterEach(() => world.remove());
-
-const workflow = ".github/workflows/software-factory.yml";
-const installed = [
-	".factory/config.yml",
-	".factory/factory.lock",
-	".factory/installation.json",
-	workflow,
-];
-const suggested: Answer = [/use these choices/, ""];
-const github: Answer = [/create this on GitHub/, "yes"];
-/** A new App: form, ID, key file, and its deletion. */
-const newApp = (
-	id: number,
-	role: "engineering" | "review",
-	key: { privateKey: string },
-): Answer[] => [
-	[/already have an App/, ""],
-	[/open it in your browser/, ""],
-	[/Type the App ID/, String(id)],
-	[/\.pem file/, () => world.saveKey(role, key)],
-	[/delete .*pem/, "yes"],
-];
-const engineering = newApp(11, "engineering", engineeringKey);
-const review = newApp(22, "review", reviewKey);
-const claude: Answer[] = [
-	[/number/, "1"],
-	[/open it in your browser/, ""],
-	[/Paste it here/, claudeKey],
-];
-const files: Answer = [/Should I do that/, "yes"];
-const rule: Answer = [/create this on GitHub/, "yes"];
-const test: Answer = [/Should I start it/, "yes"];
-const everything = [
-	suggested,
-	github,
-	...engineering,
-	...review,
-	...claude,
-	files,
-	rule,
-	test,
-];
-const keepSaved: Answer[] = [
-	[/keep both/, ""],
-	[/keep both/, ""],
-	[/keep it/, ""],
-];
 
 it("sets a project up from nothing to a factory that signed in", async () => {
 	const { ending, text } = await world.walk(...everything);
@@ -273,39 +238,6 @@ it("takes only a complete Claude key that Anthropic accepts", async () => {
 	expect(text).not.toContain("api03-short");
 });
 
-it("uses a pull request where a rule protects the default branch", async () => {
-	world.protectMain();
-	const answers = [suggested, github, ...engineering, ...review, ...claude];
-	const { ending, text } = await world.walk(
-		...answers,
-		files,
-		[/number/, "2"],
-		[/open it in your browser/, ""],
-		[/once it is merged/, ""],
-		// Not merged yet. The person stops for today.
-		[/open it in your browser/, ""],
-	);
-	expect(ending).toBe("stopped");
-	expect(text).toContain("GH013");
-	const branch = world.git("branch", "--show-current");
-	expect(branch).toMatch(/^software-factory-files-/);
-	expect(world.git("rev-parse", "main")).toBe(
-		world.git("rev-parse", "origin/main"),
-	);
-	world.squash(branch);
-
-	const again = await world.walk(
-		[/number/, "1"],
-		suggested,
-		rule,
-		...keepSaved,
-		test,
-	);
-	expect(again.ending).toBe("finished");
-	expect(world.git("branch", "--show-current")).toBe("main");
-	expect(world.published).toContain(workflow);
-});
-
 it("warns before the factory could go on with old tickets", async () => {
 	world.github.addIssue(19, { labels: [{ name: "ready-for-agent" }] });
 	world.github.addIssue(20, { labels: [{ name: "bug" }] });
@@ -341,97 +273,35 @@ it("says where to look when the factory cannot sign in", async () => {
 	expect(text).not.toContain("Your software factory is set up");
 });
 
-it("removes the factory after the rule is off, and says what stays", async () => {
+it("has the rule follow another review App", async () => {
 	await world.walk(...everything);
-	const [ruleset] = world.github.rulesets;
-	if (!ruleset) throw Error("No rule");
-	ruleset.enforcement = "active";
-	const { ending, text } = await world.walk(
-		[/number/, "2"],
-		[/open it in your browser/, ""],
-		[
-			/look again/,
-			() => {
-				expect(world.published).toContain(workflow);
-				ruleset.enforcement = "disabled";
-				return "";
-			},
-		],
-		files,
-	);
-	expect(ending).toBe("finished");
-	expect(text).toContain("Save changes");
-	expect(text).toContain("factory-trusted and factory-agents");
-	expect(world.published).toEqual([".github/workflows/ci.yml", "package.json"]);
-	expect(world.git("status", "--porcelain")).toBe("");
-	expect(world.github.environments.size).toBe(2);
-});
-
-it("finishes a removal that never reached GitHub", async () => {
-	await world.walk(...everything);
-	world.protectMain();
-	const first = await world.walk([/number/, "2"], files);
-	expect(first.ending).toBe("stopped");
-	expect(world.has(workflow)).toBe(false);
+	world.addApp(33, "review");
 	const { text } = await world.walk(
-		[/number/, "2"],
-		[/open it in your browser/, ""],
-		[
-			/once it is merged/,
-			() => {
-				world.squash(world.git("branch", "--show-current"));
-				return "";
-			},
-		],
-	);
-	expect(text).toContain("Let's finish");
-	expect(world.published).not.toContain(workflow);
-});
-
-it("brings an outdated folder up to date before it plans anything", async () => {
-	const start = world.git("rev-parse", "HEAD");
-	world.write("new.txt", "new");
-	world.git("add", "-A");
-	world.git("commit", "-qm", "Later");
-	world.git("push", "-q", "origin", "main");
-	world.git("reset", "-q", "--hard", start);
-	const { text } = await world.walk([/git pull/, "yes"]);
-	expect(text).toContain("1 commit behind");
-	expect(world.has("new.txt")).toBe(true);
-});
-
-it("keeps unfinished work and other branches out of its commit", async () => {
-	world.write("draft.txt", "mine");
-	world.git("switch", "-qc", "topic");
-	const { text } = await world.walk(
-		[
-			/look again/,
-			() => {
-				world.git("switch", "-q", "main");
-				return "";
-			},
-		],
-		[
-			/look again/,
-			() => {
-				world.git("add", "-A");
-				world.git("commit", "-qm", "Mine");
-				return "";
-			},
-		],
-		[
-			/look again/,
-			() => {
-				world.git("push", "-q", "origin", "main");
-				return "";
-			},
-		],
+		[/number/, "1"],
 		suggested,
+		[/keep both/, ""],
+		[/keep both/, "replace"],
+		[/go on with App 22/, "33"],
+		[/open it in your browser/, ""],
+		[/\.pem file/, () => world.saveKey("review", reviewKey)],
+		[/delete/, "yes"],
+		[/keep it/, ""],
+		files,
+		[/open it in your browser/, ""],
+		[
+			/look again/,
+			() => {
+				world.github.rulesets.splice(0);
+				return "";
+			},
+		],
+		rule,
+		test,
 	);
-	expect(text).toContain("Your project is on topic");
-	expect(text).toContain("not in a commit: draft.txt");
-	expect(text).toContain("not on GitHub yet");
-	expect(text).toContain("clean and up to date");
+	expect(text).toContain("does not fit your choices");
+	expect(JSON.stringify(world.github.rulesets)).toContain(
+		'"integration_id":33',
+	);
 });
 
 it("leaves a configuration to the person who wrote it", async () => {
@@ -485,6 +355,21 @@ it.each([
 		"no connection to a repository",
 	],
 	[
+		"a push that goes elsewhere",
+		() =>
+			world.git(
+				...["config", "remote.origin.pushurl"],
+				"https://github.com/fork/shop.git",
+			),
+		"pushes it somewhere else",
+	],
+	[
+		"an address of another form",
+		() =>
+			world.git("remote", "set-url", "origin", "git@github-work:acme/shop.git"),
+		"git remote set-url origin",
+	],
+	[
 		"an outdated factory",
 		() => {
 			world.comparison = { status: "behind", behind_by: 3 };
@@ -497,6 +382,18 @@ it.each([
 	expect(ending).toBe("stopped");
 	expect(text).toContain(said);
 	expect(world.github.writes).toEqual([]);
+});
+
+it("reads the sign-in again after somebody changed it", async () => {
+	world.isSignedIn = false;
+	const { text } = await world.walk([
+		/look again/,
+		() => {
+			world.isSignedIn = true;
+			return "";
+		},
+	]);
+	expect(text).toContain("you can change its settings");
 });
 
 it.each([

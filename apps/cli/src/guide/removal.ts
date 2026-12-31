@@ -1,11 +1,12 @@
+import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import {
 	planRemoval,
 	removeInstallation,
 	renderRemoval,
 	rulesetName,
 } from "../../../../packages/installation/src/index.js";
-import { type Project, pages } from "./project.js";
-import { publish } from "./publish.js";
+import { checkFolder, isOnGitHub, type Project, pages } from "./project.js";
+import { publish, unpublished } from "./publish.js";
 import { turnRuleOff } from "./settings.js";
 import type { Walk } from "./walk.js";
 
@@ -15,6 +16,21 @@ const outcomes = {
 	keep: "stays, because you edited it",
 	gone: "already gone",
 };
+
+/** The last step: what only the owner should decide about. */
+export function showWhatStays(walk: Walk, project: Project) {
+	walk.say(
+		"This stays on GitHub, because other projects may use it. Delete it there if you don't need it any more:",
+	);
+	const { environments, apps, rules } = pages(project);
+	walk.steps([
+		`Your keys, in the environments factory-trusted and factory-agents. Deleting an environment deletes its keys: ${environments}`,
+		`The two Apps: ${apps}`,
+		`The rule "${rulesetName}": ${rules}`,
+		"The labels of the factory. They do nothing by themselves.",
+	]);
+	walk.say("To set the factory up again, start this guide again.");
+}
 
 /** Takes the factory out again. `isHere` is false when only the push is left. */
 export async function remove(
@@ -33,10 +49,15 @@ export async function remove(
 	walk.done("No rule waits for the factory");
 
 	walk.heading("Step 2 of 3: Take the files out of your project");
+	await checkFolder(walk, project);
+	const { files } = await unpublished(project);
 	if (isHere) {
 		const plan = planRemoval(factoryRoot, root);
 		walk.list(
-			plan.files.map(({ path, action }) => `${path}: ${outcomes[action]}`),
+			plan.files.map(
+				({ path, action }) =>
+					`${path}: ${outcomes[action]}${action === "keep" && files.includes(path) ? ". Your latest change to it goes into the commit too" : ""}`,
+			),
 		);
 		if (plan.files.some(({ starts }) => starts))
 			walk.warn(
@@ -48,20 +69,25 @@ export async function remove(
 		if (!(await walk.approve("Should I do that?", () => renderRemoval(plan))))
 			walk.stop("Nothing was removed.");
 		removeInstallation(factoryRoot, root, plan.digest);
-	} else walk.say("The files are gone already. Only GitHub has to know.");
+	} else {
+		walk.say(
+			`The files are gone here, but ${branch} on GitHub still has them.`,
+		);
+		if (files.length) walk.list(files);
+		if (
+			!(await walk.confirm(
+				`Should I commit the removal and push it to ${branch}?`,
+			))
+		)
+			walk.stop("Nothing was pushed.");
+	}
 	await publish(walk, project, "Remove Software Factory");
-	walk.done("The factory is out of your project and starts no more work");
+	if (await isOnGitHub(project, workflowPath))
+		walk.warn(
+			`${workflowPath} is still on ${branch}, so the factory can go on starting. Delete it there to stop that.`,
+		);
+	else walk.done("The factory is out of your project and starts no more work");
 
 	walk.heading("Step 3 of 3: What is left on GitHub");
-	walk.say(
-		"I leave these to you, because other projects may use them. Delete them if you don't need them any more:",
-	);
-	const { environments, apps, rules } = pages(project);
-	walk.steps([
-		`Your keys, in the environments factory-trusted and factory-agents. Deleting an environment deletes its keys: ${environments}`,
-		`The two Apps: ${apps}`,
-		`The rule "${rulesetName}": ${rules}`,
-		"The labels of the factory. They do nothing by themselves.",
-	]);
-	walk.say("To set the factory up again, start this guide again.");
+	showWhatStays(walk, project);
 }

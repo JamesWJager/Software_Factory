@@ -54,10 +54,19 @@ export const machine: Machine = {
 		new Promise((resolve, reject) => {
 			const child = spawn(command, args, {
 				cwd,
-				// Git and gh ask for a password on the terminal itself, if they must.
+				// Git and SSH ask for a password on the terminal itself, if they must.
+				// On Windows, that works only while the program shares this window.
 				stdio: ["pipe", "pipe", "pipe"],
-				env: { ...process.env, LC_ALL: "C", GH_PROMPT_DISABLED: "1" },
-				windowsHide: true,
+				env: {
+					...process.env,
+					LC_ALL: "C",
+					// A token from these would take the place of the person's sign-in.
+					...(command === "gh" && {
+						GH_PROMPT_DISABLED: "1",
+						GH_TOKEN: undefined,
+						GITHUB_TOKEN: undefined,
+					}),
+				},
 			});
 			let stdout = "";
 			let stderr = "";

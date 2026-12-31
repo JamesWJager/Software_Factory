@@ -7,6 +7,7 @@ import {
 	planProvisioning,
 	renderProvisioning,
 	rulesetName,
+	turnRulesetOn,
 } from "../../../../packages/installation/src/index.js";
 import type { Secret } from "../../../../packages/secrets/src/index.js";
 import { type Project, pages, reasonOf } from "./project.js";
@@ -56,6 +57,23 @@ export async function prepareGitHub(
 			);
 			await walk.pause("Press Enter to look again, or Ctrl+C to stop.");
 			continue;
+		}
+		const rule = plan.resources.find(({ kind }) => kind === "ruleset");
+		if (config.identities.review && rule?.action === "manual") {
+			const { ruleset } = await readResources(client);
+			if (typeof ruleset === "object" && rule.step !== turnRulesetOn) {
+				await walk.explain({
+					text: `The rule "${rulesetName}" does not fit your choices.`,
+					steps: [
+						`${rule.step}.`,
+						"Or delete the rule on that page, and I make a new one.",
+					],
+					page: pages(project).rules,
+				});
+				await walk.pause("Press Enter when that is done, and I'll look again.");
+				continue;
+			}
+			if (ruleset === "not-offered") walk.warn(`${rule.step}.`);
 		}
 		if (!missing.length) {
 			walk.done(`${repository} has every setting the factory needs`);

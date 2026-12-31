@@ -1,6 +1,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { manifestPath } from "../../../../packages/installation/src/index.js";
+import { workflowPath } from "../../../../packages/distribution/src/index.js";
+import {
+	lockPath,
+	manifestPath,
+} from "../../../../packages/installation/src/index.js";
 import type { Machine } from "./machine.js";
 import {
 	checkFactory,
@@ -9,7 +13,7 @@ import {
 	isOnGitHub,
 } from "./project.js";
 import { finishPullRequest } from "./publish.js";
-import { remove } from "./removal.js";
+import { remove, showWhatStays } from "./removal.js";
 import { type Factory, setUp } from "./setup.js";
 import type { Terminal } from "./terminal.js";
 import { createWalk } from "./walk.js";
@@ -42,14 +46,33 @@ export async function guide(input: {
 		`${project.repository} in ${project.root}, and you can change its settings`,
 	);
 	await checkFactory(walk, factory.root, factory.revision, token);
-	await finishPullRequest(walk, project);
+	const wasRemoved = await finishPullRequest(walk, project);
 	await checkFolder(walk, project);
-
-	const isHere = existsSync(join(project.root, manifestPath));
-	if (!isHere && (await isOnGitHub(project))) {
-		walk.say("You were taking the factory out of this project. Let's finish.");
-		return remove(walk, project, factory.root, false);
+	walk.done("Your folder is clean and up to date with GitHub");
+	if (wasRemoved) {
+		walk.heading("The factory is out of your project");
+		return showWhatStays(walk, project);
 	}
+
+	const has = (path: string) => existsSync(join(project.root, path));
+	if (!has(manifestPath) && (await isOnGitHub(project))) {
+		if (![lockPath, workflowPath].some(has)) {
+			walk.say("You were taking the factory out of this project.");
+			return remove(walk, project, factory.root, false);
+		}
+		await walk.untilFixed(async () =>
+			has(manifestPath)
+				? undefined
+				: {
+						text: `${manifestPath} is missing here. It says which files belong to the factory, so I need it.`,
+						commands: [
+							`cd "${project.root}"`,
+							`git checkout HEAD -- ${manifestPath}`,
+						],
+					},
+		);
+	}
+	const isHere = has(manifestPath);
 	if (isHere) {
 		const answer = await walk.choose(
 			"This project already has the factory's files. What do you want to do?",

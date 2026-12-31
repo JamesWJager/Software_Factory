@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+	claude,
+	engineering,
+	everything,
+	files,
+	GuideWorld,
+	github,
+	keepSaved,
+	review,
+	rule,
+	suggested,
+	test,
+	workflow,
+} from "../../../../tests/support/guide-world.js";
+
+// Each walk runs Git many times, which takes longer on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
+
+let world: GuideWorld;
+beforeEach(() => {
+	world = new GuideWorld();
+	world.addApp(11, "engineering");
+	world.addApp(22, "review");
+});
+afterEach(() => world.remove());
+
+it("uses a pull request where a rule protects the default branch", async () => {
+	world.protectMain();
+	const answers = [suggested, github, ...engineering, ...review, ...claude];
+	const { ending, text } = await world.walk(
+		...answers,
+		files,
+		[/number/, "2"],
+		[/open it in your browser/, ""],
+		[
+			/once it is merged/,
+			() => {
+				world.propose(world.git("branch", "--show-current"));
+				return "";
+			},
+		],
+	);
+	// Not merged yet. The person stops for today.
+	expect(ending).toBe("stopped");
+	expect(text).toContain("GH013");
+	expect(text).toContain("is not merged yet");
+	const branch = world.git("branch", "--show-current");
+	expect(branch).toMatch(/^software-factory-files-/);
+	expect(world.git("rev-parse", "main")).toBe(
+		world.git("rev-parse", "origin/main"),
+	);
+	world.squash(branch);
+
+	const again = await world.walk(
+		[/number/, "1"],
+		suggested,
+		rule,
+		...keepSaved,
+		test,
+	);
+	expect(again.ending).toBe("finished");
+	expect(world.git("branch", "--show-current")).toBe("main");
+	expect(world.published).toContain(workflow);
+});
+
+it("lets go of a pull request that somebody closed", async () => {
+	world.protectMain();
+	const { ending, text } = await world.walk(
+		suggested,
+		github,
+		...engineering,
+		...review,
+		...claude,
+		files,
+		[/number/, "2"],
+		[/open it in your browser/, ""],
+		[
+			/once it is merged/,
+			() => {
+				world.propose(world.git("branch", "--show-current"), "closed");
+				return "";
+			},
+		],
+		[/number/, "2"],
+	);
+	expect(ending).toBe("stopped");
+	expect(text).toContain("Somebody closed the pull request");
+	expect(world.git("branch", "--show-current")).toBe("main");
+	const again = await world.walk(suggested, rule, ...keepSaved, [
+		/Should I do that/,
+		"no",
+	]);
+	expect(again.text).toContain("These are your choices from last time");
+});
+
+it("pushes nothing the person did while the guide waited", async () => {
+	const { text } = await world.walk(
+		suggested,
+		github,
+		...engineering,
+		...review,
+		...claude,
+		[
+			/Should I do that/,
+			() => {
+				world.git("switch", "-qc", "topic");
+				world.write("wip.txt", "mine");
+				world.commit("WIP", "wip.txt");
+				return "yes";
+			},
+		],
+		[
+			/look again/,
+			() => {
+				world.git("branch", "-f", "main", "topic");
+				world.git("switch", "-q", "main");
+				world.git("rm", "-q", "wip.txt");
+				world.git("commit", "-qm", "Undo");
+				return "";
+			},
+		],
+	);
+	expect(text).toContain("Your project is on topic");
+	// The two commits cancel out, but their history would be public.
+	expect(text).toContain("commits of yours that are not on GitHub yet");
+	expect(world.published).not.toContain(workflow);
+	expect(world.git("log", "--format=%s", "origin/main")).toBe("Start");
+});
+
+it("asks before it pushes a change to the configuration", async () => {
+	await world.walk(...everything);
+	const file = ".factory/config.yml";
+	world.write(file, world.read(file).replace("PerTicket: 5", "PerTicket: 500"));
+	const { ending, text } = await world.walk(
+		[/number/, "1"],
+		[/after you edited it/, ""],
+		...keepSaved,
+		[/commit this and push it/, "no"],
+	);
+	expect(ending).toBe("stopped");
+	expect(text).toContain("not all of this is on GitHub yet");
+	expect(world.git("show", `origin/main:${file}`)).toContain("PerTicket: 5\n");
+});
+
+it("starts a new project with guidance, and commits that too", async () => {
+	world.git("rm", "-qr", ".");
+	world.write("README.md", "# New");
+	world.commit("New", ".");
+	world.git("push", "-q", "origin", "main");
+	const { ending } = await world.walk(...everything);
+	expect(ending).toBe("finished");
+	expect(world.published).toContain("AGENTS.md");
+	expect(world.git("status", "--porcelain")).toBe("");
+});
+
+it("notices files that Git would leave out", async () => {
+	world.write(".gitignore", "*.lock\n");
+	world.commit("Ignore", ".gitignore");
+	world.git("push", "-q", "origin", "main");
+	const { text } = await world.walk(
+		suggested,
+		github,
+		...engineering,
+		...review,
+		...claude,
+		[
+			/look again/,
+			() => {
+				world.write(".gitignore", "");
+				world.commit("Take all", ".gitignore");
+				world.git("push", "-q", "origin", "main");
+				return "";
+			},
+		],
+		files,
+	);
+	expect(text).toContain("Git ignores .factory/factory.lock");
+	expect(world.published).toContain(".factory/factory.lock");
+});
+
+it("brings an outdated folder up to date before it plans anything", async () => {
+	const start = world.git("rev-parse", "HEAD");
+	world.write("new.txt", "new");
+	world.git("add", "-A");
+	world.git("commit", "-qm", "Later");
+	world.git("push", "-q", "origin", "main");
+	world.git("reset", "-q", "--hard", start);
+	const { text } = await world.walk([/git pull/, "yes"]);
+	expect(text).toContain("1 commit behind");
+	expect(world.has("new.txt")).toBe(true);
+});
+
+it("keeps unfinished work and other branches out of its commit", async () => {
+	world.write("draft.txt", "mine");
+	world.git("switch", "-qc", "topic");
+	const { text } = await world.walk(
+		[
+			/look again/,
+			() => {
+				world.git("switch", "-q", "main");
+				return "";
+			},
+		],
+		[
+			/look again/,
+			() => {
+				world.git("add", "-A");
+				world.git("commit", "-qm", "Mine");
+				return "";
+			},
+		],
+		[
+			/look again/,
+			() => {
+				world.git("push", "-q", "origin", "main");
+				return "";
+			},
+		],
+		suggested,
+	);
+	expect(text).toContain("Your project is on topic");
+	expect(text).toContain("not in a commit: draft.txt");
+	expect(text).toContain("not on GitHub yet");
+	expect(text).toContain("clean and up to date");
+});

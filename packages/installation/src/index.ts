@@ -15,5 +15,6 @@ export {
 	planProvisioning,
 	renderProvisioning,
 	rulesetName,
+	turnRulesetOn,
 } from "./resources.js";
 export { verifyRuntime } from "./runtime.js";
