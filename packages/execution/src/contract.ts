@@ -65,20 +65,28 @@ export type ExecutionReport = z.infer<typeof executionReportSchema>;
 export const reportFile = "report.json";
 export const changeFile = "change.bundle";
 
+/** Limits on what a provider reports, as opposed to the time a run takes. */
+export type LimitName = "tokens" | "requests" | "aiCost";
+
 export type ProviderResult =
 	| {
 			status: "completed";
 			/** Whatever the agent answered. Nobody has checked it. */
 			output: unknown;
+			/** The limit at which the provider ended the run. */
+			stoppedAt?: LimitName;
+			/** Why there is no usable output, when the provider knows. */
+			problem?: string;
 			usage: ExecutionReport["usage"];
 			estimated?: true;
 	  }
 	| {
 			status: "failed";
-			kind: "outage" | "rate-limited" | "crashed";
+			kind: "outage" | "rate-limited" | "misconfigured" | "crashed";
 			/** More about it, for a person. Credentials are taken out of it. */
 			detail?: string;
 			usage: ExecutionReport["usage"];
+			estimated?: true;
 	  };
 
 export type Workspace = {
