@@ -13,6 +13,12 @@ const commitSchema = z.object({
 	tree: z.object({ sha }),
 	parents: z.array(z.object({ sha })),
 });
+const treeSchema = z.object({
+	truncated: z.boolean().optional(),
+	tree: z.array(
+		z.object({ path: z.string(), sha: z.string(), mode: z.string() }),
+	),
+});
 type Commit = z.infer<typeof commitSchema>;
 const pullSchema = z.object({
 	number: z.number(),
@@ -270,6 +276,34 @@ export function pullRequests(
 				),
 			);
 			return a?.tree.sha !== undefined && a.tree.sha === b?.tree.sha;
+		},
+
+		/** Whether a later commit has none of what a merge changed any more. */
+		async isUndone(mergeCommit: string, later: string) {
+			const files = async (id: string) => {
+				const { tree } = await commit(id);
+				const found = await client.get(
+					`/git/trees/${tree.sha}?recursive=1`,
+					treeSchema,
+				);
+				if (found.truncated)
+					throw Error("The project has too many files to compare");
+				return new Map(
+					found.tree.map(({ path, sha, mode }) => [path, `${mode} ${sha}`]),
+				);
+			};
+			const [parent] = (await commit(mergeCommit)).parents;
+			if (!parent) return false;
+			const [before, merged, now] = await Promise.all(
+				[parent.sha, mergeCommit, later].map(files),
+			);
+			const changed = [
+				...new Set([...(before?.keys() ?? []), ...(merged?.keys() ?? [])]),
+			].filter((path) => before?.get(path) !== merged?.get(path));
+			return (
+				changed.length > 0 &&
+				changed.every((path) => now?.get(path) === before?.get(path))
+			);
 		},
 
 		async latestWith(commit: string) {

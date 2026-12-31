@@ -5,7 +5,7 @@ import {
 	type Ledger,
 	ledgerSchema,
 } from "../../budget/src/index.js";
-import { parseInput } from "../../contracts/src/index.js";
+import { checkStates, parseInput } from "../../contracts/src/index.js";
 import { findingSchema } from "../../execution/src/index.js";
 import {
 	plannedOperationSchema,
@@ -105,7 +105,7 @@ export const ticketDocumentSchema = z.strictObject({
 				checks: z.array(
 					z.strictObject({
 						name: z.string(),
-						state: z.string(),
+						state: z.enum(checkStates),
 						detail: z.string().max(2_000),
 					}),
 				),

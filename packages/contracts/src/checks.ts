@@ -1,13 +1,20 @@
 /** How a decision of the factory is named on a commit. */
 export const checkName = (name: string) => `Factory / ${name}`;
+/**
+ * How a check of the project ended. `skipped` did not run, so it shows nothing.
+ * `stopped` ended without a result, which is no fault of the change.
+ */
+export const checkStates = [
+	"passed",
+	"failed",
+	"pending",
+	"skipped",
+	"stopped",
+] as const;
 /** One check that the project itself runs on a commit. */
 export type ProjectCheck = {
 	name: string;
-	/**
-	 * `skipped` did not run, so it shows nothing. `stopped` ended without a
-	 * result, which is no fault of the change.
-	 */
-	state: "passed" | "failed" | "pending" | "skipped" | "stopped";
+	state: (typeof checkStates)[number];
 	/** What it says about its result. Code of the change can write this. */
 	detail: string;
 };

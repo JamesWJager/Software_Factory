@@ -320,7 +320,7 @@ it("keeps one ticket of its own for the same reason", async () => {
 	const { github, tracker } = setup();
 	const wanted = {
 		kind: "corrective",
-		key: "k",
+		keys: ["a", "b"],
 		title: "Repair #7",
 		body: "@x",
 	};
@@ -331,9 +331,13 @@ it("keeps one ticket of its own for the same reason", async () => {
 		labels: [{ name: "needs-triage" }],
 	});
 	expect(await tracker.openOnce(wanted)).toEqual({ number, isNew: false });
+	expect(await tracker.openOnce({ ...wanted, keys: ["b", "c"] })).toEqual({
+		number,
+		isNew: false,
+	});
 	// Another reason, and one that somebody else only claims to track.
-	github.addIssue(9, { body: "<!-- factory:corrective-other -->" });
-	const other = await tracker.openOnce({ ...wanted, key: "other" });
+	github.addIssue(9, { body: "<!-- factory:corrective other -->" });
+	const other = await tracker.openOnce({ ...wanted, keys: ["other"] });
 	expect(other).toMatchObject({ isNew: true });
 	// Once it is closed, the same problem needs a new one.
 	await tracker.close(number);
@@ -342,7 +346,12 @@ it("keeps one ticket of its own for the same reason", async () => {
 
 it("ends with one ticket when two processes open it at once", async () => {
 	const { github, tracker } = setup();
-	const wanted = { kind: "corrective", key: "k", title: "Repair", body: "x" };
+	const wanted = {
+		kind: "corrective",
+		keys: ["a", "b"],
+		title: "Repair",
+		body: "x",
+	};
 	github.beforeNext("POST", "/issues", async () => {
 		await tracker.openOnce(wanted);
 	});

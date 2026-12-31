@@ -56,6 +56,8 @@ export function gateReader(
 			statusSchema,
 			"statuses",
 		);
+		/** Whoever names a check may put anything into its name. */
+		const plain = (name: string) => name.replace(/\s+/g, " ").trim();
 		return [
 			...runs
 				.filter(
@@ -64,7 +66,7 @@ export function gateReader(
 						!(app?.slug === "github-actions" && name.startsWith(factoryJob)),
 				)
 				.map(({ name, status, conclusion, output }) => ({
-					name,
+					name: plain(name),
 					state:
 						status !== "completed" || conclusion === null
 							? ("pending" as const)
@@ -74,7 +76,7 @@ export function gateReader(
 						.join("\n"),
 				})),
 			...statuses.map(({ context, state, description }) => ({
-				name: context,
+				name: plain(context),
 				state:
 					state === "pending"
 						? ("pending" as const)

@@ -112,7 +112,17 @@ it.each([
 	[
 		"publish-review",
 		"22",
-		{ checks: "write", contents: "read", pull_requests: "write" },
+		{
+			checks: "write",
+			contents: "read",
+			pull_requests: "write",
+			statuses: "read",
+		},
+	],
+	[
+		"read-results",
+		"11",
+		{ checks: "read", contents: "read", statuses: "read" },
 	],
 ] as const)("uses its own App and permissions to %s", async (purpose, app, permissions) => {
 	const { requests, transport } = github({

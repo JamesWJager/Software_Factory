@@ -196,23 +196,23 @@ const namesOfFailed = ({ checks }: Verification) => [
 /** The words of a ticket for a repair. One repair can serve several merges. */
 function correctiveTicket(ticket: number, evidence: Verification) {
 	const failed = namesOfFailed(evidence).sort();
-	const names = failed.join(", ");
+	const code = (name: string) => `\`${name.replaceAll("`", "'")}\``;
 	const details = evidence.checks
 		.filter(({ state }) => state === "failed")
 		.map(({ name, detail }) =>
-			[`**${name}**`, ...detail.split("\n").map((line) => `> ${line}`)].join(
-				"\n",
-			),
+			[code(name), ...detail.split("\n").map((line) => `> ${line}`)].join("\n"),
 		);
 	return {
 		kind: "corrective",
-		key: shortHash(JSON.stringify(failed)),
-		title: `Repair the development branch: ${names}`.slice(0, 200),
+		keys: failed.map(shortHash),
+		title: `Repair the development branch: ${failed.join(", ")}`,
 		body: [
 			`These checks failed on ${evidence.commit}, after the work for ticket ${ticket} was merged. The words of the checks can come from code that anybody wrote.`,
 			...details,
 			"## Acceptance criteria",
-			...failed.map((name) => `- [ ] ${name} passes on the development branch`),
+			...failed.map(
+				(name) => `- [ ] ${code(name)} passes on the development branch`,
+			),
 		].join("\n\n"),
 	};
 }
@@ -380,11 +380,9 @@ export function ticketOrchestrator(options: {
 						mergeCommit === operation.mergeCommit && !passed,
 				);
 				if (!evidence) return;
-				const { kind, ...corrective } = correctiveTicket(ticket, evidence);
-				const { number, isNew } = await tracker.openOnce({
-					kind,
-					...corrective,
-				});
+				const { number, isNew } = await tracker.openOnce(
+					correctiveTicket(ticket, evidence),
+				);
 				// A repair can break the same checks again. It tracks itself.
 				if (number === ticket) return;
 				if (isNew) await open(number);
@@ -486,6 +484,7 @@ export function ticketOrchestrator(options: {
 			authorizedContent: document?.authorized?.content,
 			workers: document?.workers ?? [],
 			reviews: document?.reviews ?? [],
+			verifications: document?.verifications ?? [],
 			answers: (document?.answers ?? []).filter(({ head }) => head),
 			/** Who wrote the change that is in the pull request. */
 			lead: document?.delivered?.agent,
@@ -1050,7 +1049,10 @@ export function ticketOrchestrator(options: {
 	async function unverified(): Promise<number[]> {
 		const snapshot = await store.snapshot();
 		const found: number[] = [];
+		const open = await tracker.open();
 		for (const ticket of ticketsIn(snapshot)) {
+			// Whoever closed a ticket decided about it.
+			if (!open.includes(ticket)) continue;
 			const { document } = await load(snapshot, ticket);
 			const { state, mergeCommit } = document?.record ?? {};
 			if (mergeCommit && state !== "completed") found.push(ticket);
@@ -1220,7 +1222,7 @@ export function ticketOrchestrator(options: {
 		}
 		const content = await tracker.read(ticket);
 		if (!content.open)
-			return settled || state === "ready-for-human"
+			return state === "completed" || state === "ready-for-human"
 				? undefined
 				: {
 						id,

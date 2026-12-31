@@ -57,12 +57,12 @@ export type TicketTracker = {
 	/** Closes it as completed, unless a person closed it already. */
 	close(ticket: number): Promise<void>;
 	/**
-	 * Opens a ticket of the factory's own, unless one of the same kind and key is
-	 * still open. Also when several processes ask at once, one remains.
+	 * Opens a ticket of the factory's own, unless one of the same kind is still
+	 * open that shares a key with it. Also when several processes ask at once, one remains.
 	 */
 	openOnce(input: {
 		kind: string;
-		key: string;
+		keys: string[];
 		title: string;
 		body: string;
 	}): Promise<{ number: number; isNew: boolean }>;

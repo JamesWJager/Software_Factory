@@ -308,19 +308,25 @@ export function issueTracker(client: GitHubClient, self: string) {
 
 		async openOnce(input: {
 			kind: string;
-			key: string;
+			keys: string[];
 			title: string;
 			body: string;
 		}): Promise<{ number: number; isNew: boolean }> {
-			const { kind, key, title, body } = input;
-			const marker = `<!-- factory:${kind}-${key} -->`;
+			const { kind, keys, title, body } = input;
+			if (![kind, ...keys].every((word) => /^\w+$/.test(word)))
+				throw Error("Invalid ticket key");
+			const marker = `<!-- factory:${kind} ${keys.join(" ")} -->`;
+			const start = RegExp(`^<!-- factory:${kind} ([\\w ]+) -->`);
 			const existing = async () =>
 				(await client.list("/issues?state=open", issueSchema))
 					.filter(
 						(found) =>
 							!found.pull_request &&
 							found.user?.login === self &&
-							found.body?.startsWith(marker),
+							start
+								.exec(found.body ?? "")?.[1]
+								?.split(" ")
+								.some((key) => keys.includes(key)),
 					)
 					.map((found) => found.number)
 					.sort((a, b) => a - b);

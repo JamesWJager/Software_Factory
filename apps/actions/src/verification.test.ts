@@ -38,6 +38,18 @@ const comments = ({ github }: World, number = 7) =>
 const correctives = ({ github }: World) =>
 	[...github.issues.values()].filter(({ user }) => user.type === "Bot");
 
+/** Somebody adds a commit to the development branch, with these files. */
+function commit({ github }: World, files?: Record<string, string>) {
+	const main = github.branch("main") ?? "";
+	const { tree = "" } = github.commits.get(main) ?? {};
+	const entries = new Map(github.trees.get(tree));
+	for (const [path, content] of Object.entries(files ?? { "x.md": "x" }))
+		entries.set(path, { mode: "100644", sha: github.addBlob(content) });
+	const { sha } = github.addCommit(github.addTree(entries), [main], "Later");
+	github.refs.set("refs/heads/main", sha);
+	return sha;
+}
+
 it("closes a ticket once the checks pass on the merged commit", async () => {
 	const pending = [{ name: "ci", status: "in_progress" }];
 	const world = await merged(pending, { "src/other.ts": "// Another merge\n" });
@@ -69,7 +81,7 @@ it("keeps a ticket open and tracks the repair when checks fail", async () => {
 		labels: [{ name: "needs-triage" }],
 	});
 	expect(corrective?.body).toContain("> a is 2");
-	expect(corrective?.body).toContain("- [ ] ci passes");
+	expect(corrective?.body).toContain("- [ ] `ci` passes");
 	expect(corrective?.body).not.toMatch(/#7|@owner/);
 	expect(comments(world).join()).toContain(
 		`Ticket ${corrective?.number} tracks`,
@@ -83,13 +95,7 @@ it("keeps a ticket open and tracks the repair when checks fail", async () => {
 	expect(comments(world)).toHaveLength(before);
 
 	// A later commit repairs it.
-	const { github } = world;
-	const { sha } = github.addCommit(
-		github.commits.get(world.mergeCommit)?.tree ?? "",
-		[world.mergeCommit],
-		"Repair",
-	);
-	github.refs.set("refs/heads/main", sha);
+	const sha = commit(world);
 	await developed(world);
 	expect(issue(world)).toMatchObject({ state: "closed" });
 	expect(world.labels()).toEqual(["completed"]);
@@ -104,11 +110,90 @@ it("keeps a ticket open and tracks the repair when checks fail", async () => {
 	]);
 });
 
-it("does not take a commit without the merge for its repair", async () => {
-	const world = await merged(failed);
-	world.github.refs.set("refs/heads/main", world.base);
+it("does not take a commit for a repair that shows less", async () => {
+	const world = await merged([...failed, { name: "lint" }]);
+	const { github, base, mergeCommit } = world;
+	const only = (name: string) => {
+		github.checksOf = (sha) => (sha === mergeCommit ? failed : [{ name }]);
+	};
+	const stays = async () => {
+		await developed(world);
+		expect(world.labels()).toEqual(["ready-for-human"]);
+		expect(issue(world)?.state).toBe("open");
+	};
+	// It does not contain the merge.
+	github.refs.set("refs/heads/main", base);
+	await stays();
+	// It did not run what failed.
+	github.refs.set("refs/heads/main", mergeCommit);
+	commit(world);
+	only("lint");
+	await stays();
+	// It took the work back.
+	only("ci");
+	commit(world, { "src/a.ts": "export const a = 1;\n" });
+	await stays();
+	// The work is there again, and works.
+	commit(world, { "src/a.ts": "export const a = 2;\n" });
 	await developed(world);
+	expect(world.labels()).toEqual(["completed"]);
+});
+
+it("does not close a ticket whose merge is not on the development branch", async () => {
+	const world = await published([reviewed(), reviewed()]);
+	await world.settle();
+	world.merge();
+	world.github.refs.set("refs/heads/main", world.base);
+	await world.tell("pull_request_target", closed);
+	await world.settle();
 	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(comments(world).at(-1)).toContain("not on the development branch");
+});
+
+it("records everything that fails, also when it fails late", async () => {
+	const world = await merged([
+		...failed,
+		{ name: "test", status: "in_progress" },
+	]);
+	const { github, mergeCommit } = world;
+	expect(world.labels()).toEqual(["verifying"]);
+	const results = (...names: string[]) => {
+		github.checksOf = (sha) =>
+			sha === mergeCommit
+				? names.map((name) => ({ name, conclusion: "failure" }))
+				: passed;
+	};
+	results("ci", "test");
+	await developed(world);
+	expect(correctives(world)).toHaveLength(1);
+	expect(correctives(world)[0]?.title).toContain("ci, test");
+	// Another one fails when somebody runs the checks again.
+	results("ci", "e2e");
+	await developed(world);
+	expect(correctives(world)).toHaveLength(1);
+	expect(world.records(7).verifications).toHaveLength(2);
+});
+
+it("goes by a later commit when checks of the merge were stopped", async () => {
+	const world = await merged([{ name: "ci", conclusion: "cancelled" }]);
+	expect(world.labels()).toEqual(["verifying"]);
+	const sha = commit(world);
+	await developed(world);
+	expect(world.labels()).toEqual(["completed"]);
+	expect(world.records(7).verifications).toMatchObject([{ commit: sha }]);
+});
+
+it("uses the checks of the pull request also when some are required", async () => {
+	const world = await published([reviewed(), reviewed()], {
+		autonomyLevel: 3,
+		checks: { required: ["ci"] },
+	});
+	await world.settle();
+	const mergeCommit = world.merge();
+	world.github.checksOf = (sha) => (sha === mergeCommit ? [] : passed);
+	await world.tell("pull_request_target", closed);
+	await world.settle();
+	expect(world.labels()).toEqual(["completed"]);
 });
 
 it("finishes a verification that was interrupted, once", async () => {
@@ -159,4 +244,8 @@ it("respects a person who closed the ticket another way", async () => {
 	await world.settle();
 	await world.tell("schedule");
 	expect(issue(world)?.state_reason).toBe("not_planned");
+	expect(comments(world).join()).not.toContain("Verified after the merge");
+	// From now on it costs nothing.
+	await world.tell("schedule");
+	expect(world.github.dispatches).toEqual([]);
 });

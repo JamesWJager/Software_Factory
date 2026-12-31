@@ -143,9 +143,9 @@ The check `Factory / merge-eligibility` says on each commit whether a human can 
 The factory closes a ticket only when the project's checks passed on the merged commit. No agent takes part, and every check that ran counts, as before a merge.
 
 - If no checks run on the development branch, those of the pull request count, but only when the merge left exactly the same files.
-- When checks fail, the ticket stays open and goes to a human. The factory opens one ticket for the repair, which starts with `needs-triage` and needs an approval like any other. Later merges that fail the same checks are added to that ticket.
-- The original ticket closes by itself when the checks pass on a later commit that contains the merge, or when they pass after a second run.
-- When nothing shows whether the merge works, because no checks ran, a required one was skipped or there is no result after a day, a human decides. The factory does not close the ticket.
+- When checks fail, the ticket stays open and goes to a human. The factory opens one ticket for the repair, which starts with `needs-triage` and needs an approval like any other. Later merges that fail one of the same checks are added to that ticket.
+- The original ticket closes by itself when the checks pass after a second run, or on a later commit. That commit has to contain the merge and what it changed, and every check that failed has to have passed there.
+- When nothing shows whether the merge works, because no checks ran, a required one was skipped there is no result after a day, or the merge is no longer on the development branch, a human decides. The factory does not close the ticket.
 - What the checks said stays in the factory's records, also after a repair.
 
 A ticket that a person closed stays the way they closed it.

@@ -22,7 +22,7 @@ import {
 	selectReviewers,
 } from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
-import { type ChecksVerdict, judgeChecks, longestWait } from "./gate.js";
+import { type ChecksVerdict, canStillWait, judgeChecks } from "./gate.js";
 import {
 	type Assemble,
 	type Handoff,
@@ -342,9 +342,7 @@ export function reviewSteps(options: {
 			}
 			case "pending":
 			case "incomplete": {
-				const since = await factory.waitForChecks(ticket, head);
-				const waited = (Date.now() - since.getTime()) / 3_600_000;
-				if (waited < longestWait[checks.state])
+				if (await canStillWait(factory, ticket, head, checks.state))
 					return `#${ticket} waits for the project's checks`;
 				const reason =
 					checks.state === "pending"

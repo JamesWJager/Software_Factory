@@ -105,7 +105,6 @@ async function prepare(options: {
 		baseBranch: await changes.client.defaultBranch(),
 	});
 	const reviews = await reviewsBy(connect, config);
-	const results = await connect("read-results");
 	const base = headOf(projectRoot);
 	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	const pipeline = ticketPipeline({
@@ -124,7 +123,14 @@ async function prepare(options: {
 		}),
 		tracker,
 		pulls,
-		results: gateReader(results.client, { apps: appsOf(config) }),
+		results: {
+			// Only verification needs this access, so only it can fail for want of it.
+			async checks(...about) {
+				const { client } = await connect("read-results");
+				const reader = gateReader(client, { apps: appsOf(config) });
+				return reader.checks(...about);
+			},
+		},
 		assemble: (task) =>
 			assembleInstructions({
 				...task,

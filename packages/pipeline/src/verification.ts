@@ -1,7 +1,7 @@
 import type { ticketOrchestrator } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { ProjectCheck } from "../../contracts/src/index.js";
-import { judgeChecks, longestWait } from "./gate.js";
+import { canStillWait, judgeChecks } from "./gate.js";
 
 /** What the project's own checks say after a merge. */
 export type ResultReader = {
@@ -14,6 +14,8 @@ export type ResultReader = {
 export type HistoryReader = {
 	/** Whether two commits have exactly the same files. */
 	haveSameFiles(one: string, other: string): Promise<boolean>;
+	/** Whether a later commit has none of what a merge changed any more. */
+	isUndone(mergeCommit: string, later: string): Promise<boolean>;
 	/** The latest commit of the development branch, if it contains this one. */
 	latestWith(commit: string): Promise<string | undefined>;
 };
@@ -28,78 +30,116 @@ export function verificationSteps(options: {
 	const { config, factory, pulls, results } = options;
 	const look = async (commit: string, isNew = false) => {
 		const checks = await results.checks(commit, { isNew });
-		return { commit, checks, verdict: judgeChecks(config, checks) };
+		const { state, skipped, incomplete } = judgeChecks(config, checks);
+		const named = (wanted: ProjectCheck["state"]) =>
+			checks.filter((c) => c.state === wanted).map(({ name }) => name);
+		return {
+			commit,
+			checks,
+			/** Skipped checks show nothing, so they prove nothing. */
+			isProof: state === "passed" && !skipped.length,
+			isRunning: named("pending").length > 0,
+			passed: named("passed"),
+			failed: named("failed"),
+			canStillEnd: incomplete.length > 0,
+			withoutResult: [
+				...new Set([...incomplete, ...named("skipped"), ...named("pending")]),
+			],
+		};
 	};
+	type Look = Awaited<ReturnType<typeof look>>;
 
 	/** Decides about a merge as soon as its checks allow it. */
 	async function verify(ticket: number, runId: string): Promise<string> {
-		const { record } = await factory.read(ticket);
+		const { record, verifications, open } = await factory.read(ticket);
 		if (!record?.mergeCommit) return `#${ticket} has no merge to verify`;
+		if (!open) return `#${ticket} was closed by a person`;
 		const { mergeCommit, head, state } = record;
+		const isFirst = state === "verifying";
+		if (!isFirst && state !== "ready-for-human")
+			return `#${ticket} is not being verified`;
+
 		const id = `verify:${runId}`;
-		const conclude = async (
-			passed: boolean,
-			{ commit, checks }: Awaited<ReturnType<typeof look>>,
-		) => {
+		const conclude = async (passed: boolean, { commit, checks }: Look) => {
 			await factory.verify({ ticket, id, mergeCommit, passed, commit, checks });
 			return `Verification of #${ticket}: ${passed ? "passed" : "failed"}`;
 		};
+		/** A person decides, and later results can still settle it. */
+		const giveUp = async (reason: string) => {
+			if (!isFirst) return `#${ticket} still waits for a repair`;
+			await factory.record(ticket, { id, type: "escalated", reason });
+			return `#${ticket}: ${reason}`;
+		};
 
-		let found = await look(mergeCommit, state === "verifying");
-		if (state === "ready-for-human") {
-			// Somebody may have repaired it since, there or in a later commit.
-			if (found.verdict.state !== "passed") {
-				const latest = await pulls.latestWith(mergeCommit);
-				if (latest) found = await look(latest);
-			}
-			return isProof(found.verdict)
-				? conclude(true, found)
-				: `#${ticket} still waits for a repair`;
-		}
-		if (state !== "verifying") return `#${ticket} is not being verified`;
+		const latest = await pulls.latestWith(mergeCommit);
+		if (!latest)
+			return giveUp(
+				`The merged commit ${mergeCommit} is not on the development branch, so nothing there shows that this work is done`,
+			);
+		const merged = await look(mergeCommit, isFirst);
+		if (merged.isProof) return conclude(true, merged);
 		// Checks of the pull request count for a merge that added nothing else.
-		if (
-			found.verdict.state === "none" &&
-			head !== undefined &&
-			(await pulls.haveSameFiles(mergeCommit, head))
-		)
-			found = await look(head);
-
-		const { verdict } = found;
-		if (isProof(verdict)) return conclude(true, found);
-		if (verdict.state === "failed") return conclude(false, found);
-		if (verdict.state === "pending" || verdict.state === "incomplete") {
-			const since = await factory.waitForChecks(ticket, mergeCommit);
-			const waited = (Date.now() - since.getTime()) / 3_600_000;
-			if (waited < longestWait[verdict.state])
-				return `#${ticket} waits for the checks of its merge`;
+		if (!merged.checks.length && head !== undefined) {
+			const isSame = await pulls.haveSameFiles(mergeCommit, head);
+			const proposed = isSame ? await look(head) : undefined;
+			if (proposed?.isProof) return conclude(true, proposed);
 		}
-		const reason = `Nobody has verified the merged commit ${mergeCommit}, because ${
-			verdict.state === "none"
-				? "the project ran no checks on it"
-				: `these checks gave no result: ${[...verdict.incomplete, ...verdict.skipped].join(", ") || "those still running"}`
-		}. The ticket closes by itself once they pass on the development branch. You can also check the work and close it`;
-		await factory.record(ticket, { id, type: "escalated", reason });
-		return `#${ticket}: ${reason}`;
+
+		const known = verifications
+			.filter((v) => v.mergeCommit === mergeCommit && !v.passed)
+			.flatMap(({ checks }) =>
+				checks.filter((c) => c.state === "failed").map(({ name }) => name),
+			);
+		// Everything that fails belongs into one report, so let all of it end.
+		if (
+			!merged.isRunning &&
+			merged.failed.some((name) => !known.includes(name))
+		)
+			return conclude(false, merged);
+
+		// A later commit can show it too, if it ran whatever failed before.
+		const later = latest === mergeCommit ? undefined : await look(latest);
+		const isRepaired =
+			later?.isProof &&
+			[...known, ...merged.failed].every((name) => later.passed.includes(name));
+		if (later && isRepaired)
+			return (await pulls.isUndone(mergeCommit, latest))
+				? giveUp(
+						`The development branch has none of the changes of ${mergeCommit} any more. Close the ticket, or hand it back to do the work again`,
+					)
+				: conclude(true, later);
+
+		const wait = merged.isRunning
+			? "pending"
+			: merged.canStillEnd
+				? "incomplete"
+				: undefined;
+		if (
+			isFirst &&
+			wait &&
+			(await canStillWait(factory, ticket, mergeCommit, wait))
+		)
+			return `#${ticket} waits for the checks of its merge`;
+		return giveUp(
+			`Nobody has verified the merged commit ${mergeCommit}, because ${
+				merged.withoutResult.length
+					? `these checks gave no result: ${merged.withoutResult.join(", ")}`
+					: "the project ran no checks on it"
+			}. The ticket closes by itself once they pass on the development branch. You can also check the work and close it`,
+		);
 	}
 
 	/** Looks at every merge that is not verified, or whose checks failed. */
-	async function verifyAll(runId: string): Promise<string> {
+	async function verifyAll(runId: string) {
 		const notes: string[] = [];
-		const failures: string[] = [];
+		const failures: { ticket: number; message: string }[] = [];
 		for (const ticket of await factory.unverified())
 			await verify(ticket, runId).then(
 				(note) => notes.push(note),
-				(error: Error) => failures.push(`#${ticket}: ${error.message}`),
+				({ message }: Error) => failures.push({ ticket, message }),
 			);
-		if (failures.length)
-			throw Error(`Some merges could not be verified:\n${failures.join("\n")}`);
-		return notes.join("\n") || "No merge waits for verification";
+		return { notes, failures };
 	}
 
 	return { verify, verifyAll };
 }
-
-/** Whether checks show that a commit works. Skipped ones show nothing. */
-const isProof = ({ state, skipped }: ReturnType<typeof judgeChecks>) =>
-	state === "passed" && !skipped.length;

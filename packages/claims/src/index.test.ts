@@ -750,7 +750,11 @@ it("drops a finding about a ticket that has moved on", async () => {
 		});
 	});
 	expect(await factory.recover()).toEqual({ failures: [] });
-	expect((await factory.read(7)).record?.state).toBe("verifying");
+	// The merge was not lost, and the closed ticket is a matter of its own.
+	expect((await factory.read(7)).record).toMatchObject({
+		state: "ready-for-human",
+		mergeCommit: c,
+	});
 });
 
 it.each([

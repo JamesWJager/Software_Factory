@@ -324,6 +324,19 @@ export function ticketPipeline(options: {
 		return { note: `#${ticket} needs nothing that has a job: ${record.state}` };
 	}
 
+	/** Reports on several tickets. A problem with one has not stopped the rest. */
+	function summary(
+		quiet: string,
+		{ notes, failures }: Awaited<ReturnType<typeof verifyAll>>,
+	) {
+		if (!failures.length) return { note: notes.join("\n") || quiet };
+		throw Error(
+			`Some tickets could not be brought up to date:\n${failures
+				.map(({ ticket, message }) => `#${ticket}: ${message}`)
+				.join("\n")}`,
+		);
+	}
+
 	/** Reacts to an event. A handoff in the answer calls for a run of an agent. */
 	async function handle(
 		event: FactoryEvent,
@@ -350,19 +363,19 @@ export function ticketPipeline(options: {
 				await factory.sync(event.ticket);
 				return work(event.ticket, runId);
 			case "development-checks":
-				return { note: await verifyAll(runId) };
+				return summary(
+					"No merge waits for verification",
+					await verifyAll(runId),
+				);
 			case "work":
 				return work(event.ticket, runId);
 			case "recover": {
 				const { failures } = await factory.recover();
-				const note = await verifyAll(runId);
-				if (!failures.length)
-					return { note: `All tickets are up to date. ${note}` };
-				throw Error(
-					`Some tickets could not be recovered:\n${failures
-						.map(({ ticket, message }) => `#${ticket}: ${message}`)
-						.join("\n")}`,
-				);
+				const verified = await verifyAll(runId);
+				return summary("All tickets are up to date", {
+					notes: verified.notes,
+					failures: [...failures, ...verified.failures],
+				});
 			}
 		}
 	}
