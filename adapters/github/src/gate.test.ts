@@ -56,15 +56,12 @@ it("gives checks a moment to appear", async () => {
 
 it("goes by the last decision of each person with write access", async () => {
 	const { github, head, gate } = setup();
-	const review = (login: string, state: string, commit = head) => ({
-		state,
-		commit_id: commit,
-		body: "",
-		event: "",
-		user: { login, type: "User" as const },
-	});
+	const review = (login: string, state: string, commit = head) =>
+		[login, state, commit] as const;
 	const decide = (...reviews: ReturnType<typeof review>[]) => {
-		github.reviews.set(1, reviews);
+		github.reviews.clear();
+		for (const [login, state, commit] of reviews)
+			github.review(1, state, commit, { login, type: "User" });
 		return gate.people(1, head);
 	};
 	github.permissions.set("dev", "write").set("guest", "read");
@@ -86,4 +83,22 @@ it("goes by the last decision of each person with write access", async () => {
 			review("owner", "APPROVED", "0".repeat(40)),
 		),
 	).toEqual({ approvedBy: undefined, objections: [] });
+});
+
+it("counts no approval from before the commit was pushed", async () => {
+	const { github, head, gate } = setup();
+	const pushed = github.now.toISOString();
+	// GitHub moved these along when somebody merged the default branch.
+	for (const submitted of ["2027-03-10T11:59:59Z", pushed, undefined, "x"]) {
+		github.review(1, "APPROVED", head);
+		Object.assign(github.reviews.get(1)?.at(-1) ?? {}, {
+			submitted_at: submitted,
+		});
+		expect((await gate.people(1, head)).approvedBy).toBeUndefined();
+	}
+	github.review(1, "APPROVED", head);
+	expect((await gate.people(1, head)).approvedBy).toBe("owner");
+	// Without GitHub's word on when it was pushed, a person has to look again.
+	github.pushedAt.clear();
+	expect((await gate.people(1, head)).approvedBy).toBeUndefined();
 });

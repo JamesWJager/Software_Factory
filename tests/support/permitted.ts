@@ -25,7 +25,7 @@ function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 			level,
 		];
 	if (area === "pulls") return ["pull_requests", level];
-	if (area === "check-runs" || detail === "check-runs")
+	if ([area, detail].some((part) => /^check-(runs|suites)$/.test(part ?? "")))
 		return ["checks", level];
 	if (detail === "status") return ["statuses", level];
 	if (["git", "compare", "commits", "merges", "dispatches"].includes(area))

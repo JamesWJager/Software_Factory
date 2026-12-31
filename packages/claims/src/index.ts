@@ -458,7 +458,7 @@ export function ticketOrchestrator(options: {
 				return tracker.commentOnce(
 					ticket,
 					`approval-${id}`,
-					`Pull request ${record.pullRequest} passed its reviews and now needs the approval of a human. Somebody with write access can approve commit ${operation.head} in a review on GitHub. A comment on the pull request afterwards lets the factory notice it at once.`,
+					`Pull request ${record.pullRequest} passed its reviews and now needs the approval of a human. Somebody with write access can approve commit ${operation.head} in a review on GitHub. An approval from before this commit does not count, even if GitHub still shows it. A comment on the pull request afterwards lets the factory notice it at once.`,
 				);
 			case "set-gate": {
 				const isPaused =

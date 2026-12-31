@@ -47,7 +47,7 @@ The runtime takes the ticket's record, one event and the project configuration. 
 | refresh | A push was missed. Read the branch again before relying on any decision. |
 | rejected | The state does not allow it, the autonomy level does not permit it, or it names another pull request. |
 
-A review or approval counts only for the commit it names. A new commit on a change under review returns the ticket to `in-review`. A merge is always followed by verification, even when a human merged early or merged a commit the factory had not seen. In both cases the owner is told. A blocking finding that arrives after approval still returns the change to rework.
+A review or approval counts only for the commit it was given for. A new commit on a change under review returns the ticket to `in-review`. A merge is always followed by verification, even when a human merged early or merged a commit the factory had not seen. In both cases the owner is told. A blocking finding that arrives after approval still returns the change to rework.
 
 A run that fails or stops returns the ticket to `ready-for-agent`, or to `needs-rework` when a pull request exists. When attempts run out, or development verification fails, the ticket moves to `ready-for-human`. When a human hands back a ticket whose merged change failed, the fix gets a new pull request.
 
@@ -135,7 +135,7 @@ The check `Factory / merge-eligibility` says on each commit whether a human can 
 
 - **Checks of the project:** all that ran have to pass, also the ones that no rule requires. They come before the reviews. A failure goes back to the lead agent and uses up an attempt. Nobody can dispute it. A cancelled check is not a failure: a human has to look when it, or a required check, still has no result after two hours.
 - **Approval by a human:** needed for [protected changes](security.md#profiles), for expertise that nobody else on the team has, when no checks ran or a required one was skipped, and when somebody asked for changes. The check `Factory / review` lists the reasons.
-- **How to approve:** approve the pull request in a review on GitHub, as a person with write access. That covers exactly the commit you looked at. The factory notices within an hour, or at once when somebody comments on the pull request.
+- **How to approve:** approve the pull request in a review on GitHub, as a person with write access. That covers exactly the commit you looked at. After an update from the default branch, GitHub can go on showing an earlier approval, but the factory asks for a new one. The factory notices within an hour, or at once when somebody comments on the pull request.
 - **Taking it back:** if a check runs again and fails, somebody withdraws the approval or asks for changes, or the approved words of the ticket or the project's settings change, the result changes to failure and the ticket goes back. The factory notices this in the same way, so look at the project's own checks too before you merge.
 
 ### Keeping pull requests up to date
