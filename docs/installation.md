@@ -73,7 +73,7 @@ The installation manifest does not record these settings yet. Once created they 
 
 Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may change the time limits, comments and formatting of the workflow, and later updates keep your time limits. Any other edit fails the check and stops setup, because small changes can let a credential out. Undo it, or delete the file and run setup again. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither.
 
-Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write. Check for a retained workflow, even if you edited only a time limit. Disable it if retiring the installation. Review GitHub settings and credentials separately.
+Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write.
 
 ## Resolve skills and teams
 

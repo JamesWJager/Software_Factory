@@ -65,7 +65,7 @@ Start with the row about a failed run. Nobody knows what a cancelled run used, s
 
 Record the configured [branch freshness setting](configuration.md#choose-whether-pull-requests-must-be-up-to-date) and actual ruleset. If testing strict updates, advance the base while two finished PRs wait. Confirm only one updates and that the new commit requires fresh reviews and any applicable approval. Record any manual rule change alongside the result. Do not credit a relaxed rule as proof of the strict path.
 
-During removal, inspect retained files for an active workflow. A local edit, including a timeout change, can preserve the workflow. Disable remaining automation and check remote resources before retiring credentials. Record this separately from preservation of user edits.
+Before merging a removal, check for a ruleset that would keep requiring a check after its publisher is gone. During removal, compare the preview with the retained files and GitHub resources. Verify that a new Ticket starts no factory Run after removal takes effect. Record any manual steps needed to stop a retained workflow.
 
 ## Finish
 

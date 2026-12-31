@@ -41,7 +41,7 @@ Exercise the public CLI on disposable repositories like the discovery, setup and
 | A nested project contains a hostile test script and conflicting locks | Discovery names the script and ambiguity. No script runs and no file changes. |
 | Identical wizard and unattended choices | The plan and digest match. Editing a target before apply invalidates consent. |
 | Setup stops partway, then runs twice | Outstanding work completes without duplicates. A subsequent preview has no changes. |
-| An owner edits a generated file and requests removal | Preview explains retention. Approved removal preserves it and unrelated files, restoring safe prior values. |
+| An owner customizes project configuration and requests removal | Preview identifies retained files, remote rules and manual steps. Approved removal preserves the customization and unrelated files. After removal takes effect, a new Ticket starts no factory Run. |
 | A ticket lacks criteria, has an open prerequisite or exceeds the size limit | The report respectively asks for clarification, holds work or requires decomposition. No provider starts. |
 | A fake outage precedes a rejected change and a failed merge check | Simulation shows distinct accounting and a human escalation without network access or mutation. |
 
