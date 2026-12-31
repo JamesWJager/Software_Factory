@@ -909,3 +909,47 @@ it("shares what is left of a budget between simultaneous reviews", async () => {
 		})),
 	});
 });
+
+it("tracks the repair of several merges in one ticket", async () => {
+	const { github, start } = setup();
+	const factory = start();
+	const failing = (name: string) => [
+		{ name, state: "failed", detail: "It fails." },
+		{ name: "lint", state: "passed", detail: "" },
+	];
+	const breakWith = async (ticket: number, name: string) => {
+		github.addIssue(ticket, { labels: [{ name: "needs-triage" }] });
+		await factory.open(ticket);
+		await factory.record(ticket, {
+			id: "m",
+			type: "merged",
+			pullRequest: ticket * 10,
+			head: a,
+			mergeCommit: c,
+		});
+		const verdict = {
+			ticket,
+			id: "v",
+			mergeCommit: c,
+			commit: c,
+			passed: false,
+			checks: failing(name),
+		};
+		await factory.verify(verdict);
+		// Saying it twice changes nothing.
+		expect(await factory.verify(verdict)).toEqual({ kind: "duplicate" });
+	};
+	const repairs = () =>
+		[...github.issues.values()].filter(({ title }) => title.includes("Repair"));
+	await breakWith(7, "test");
+	await breakWith(8, "test");
+	const [repair] = repairs();
+	expect(repairs()).toHaveLength(1);
+	expect(github.comments.get(repair?.number ?? 0)?.at(-1)?.body).toContain(
+		"ticket 8",
+	);
+	expect(await factory.unverified()).toEqual([7, 8]);
+	// Another check that fails is another problem.
+	await breakWith(9, "e2e");
+	expect(repairs()).toHaveLength(2);
+});

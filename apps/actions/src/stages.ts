@@ -57,7 +57,11 @@ export type Environment = Record<string, string | undefined>;
 type Connection = { client: GitHubClient; login: string };
 /** Gets access to the project for one purpose, or fails. */
 export type Connect = (
-	purpose: "manage-tickets" | "publish-change" | "publish-review",
+	purpose:
+		| "manage-tickets"
+		| "publish-change"
+		| "publish-review"
+		| "read-results",
 ) => Promise<Connection>;
 
 /** Variables with a key that no job with an agent in it may hold. */
@@ -101,6 +105,7 @@ async function prepare(options: {
 		baseBranch: await changes.client.defaultBranch(),
 	});
 	const reviews = await reviewsBy(connect, config);
+	const results = await connect("read-results");
 	const base = headOf(projectRoot);
 	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	const pipeline = ticketPipeline({
@@ -119,6 +124,7 @@ async function prepare(options: {
 		}),
 		tracker,
 		pulls,
+		results: gateReader(results.client, { apps: appsOf(config) }),
 		assemble: (task) =>
 			assembleInstructions({
 				...task,
@@ -134,14 +140,20 @@ async function prepare(options: {
 	return { pipeline, config, base };
 }
 
+/** The factory's Apps. What they say about a commit is no proof. */
+const appsOf = ({ identities }: ProjectConfig) =>
+	[identities.engineering, identities.review].flatMap(
+		(identity) => identity?.appId ?? [],
+	);
+
 /** What the review App does, if the project has one. */
 async function reviewsBy(connect: Connect, config: ProjectConfig) {
-	const { engineering, review } = config.identities;
+	const { review } = config.identities;
 	if (!review) return undefined;
 	const { client, login } = await connect("publish-review");
 	const check = checkPublisher(client, { appId: review.appId }).publish;
 	const { checks, people } = gateReader(client, {
-		apps: [review.appId, ...(engineering ? [engineering.appId] : [])],
+		apps: appsOf(config),
 	});
 	const gate: Gate = {
 		show: ({ head, evidence, decidedAt, ...decision }) =>

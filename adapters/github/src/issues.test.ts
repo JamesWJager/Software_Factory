@@ -311,10 +311,50 @@ it("closes a ticket as completed, once", async () => {
 it("does not overrule someone who closed the ticket as not planned", async () => {
 	const { github, tracker } = setup();
 	github.addIssue(7, { state: "closed", state_reason: "not_planned" });
-	await expect(tracker.close(7)).rejects.toThrow(
-		"#7 was closed without being completed",
-	);
+	await tracker.close(7);
 	expect(github.writes).toEqual([]);
+	expect(github.issues.get(7)?.state_reason).toBe("not_planned");
+});
+
+it("keeps one ticket of its own for the same reason", async () => {
+	const { github, tracker } = setup();
+	const wanted = {
+		kind: "corrective",
+		key: "k",
+		title: "Repair #7",
+		body: "@x",
+	};
+	const { number, isNew } = await tracker.openOnce(wanted);
+	expect(isNew).toBe(true);
+	expect(github.issues.get(number)).toMatchObject({
+		title: "Repair #\u200b7",
+		labels: [{ name: "needs-triage" }],
+	});
+	expect(await tracker.openOnce(wanted)).toEqual({ number, isNew: false });
+	// Another reason, and one that somebody else only claims to track.
+	github.addIssue(9, { body: "<!-- factory:corrective-other -->" });
+	const other = await tracker.openOnce({ ...wanted, key: "other" });
+	expect(other).toMatchObject({ isNew: true });
+	// Once it is closed, the same problem needs a new one.
+	await tracker.close(number);
+	expect((await tracker.openOnce(wanted)).isNew).toBe(true);
+});
+
+it("ends with one ticket when two processes open it at once", async () => {
+	const { github, tracker } = setup();
+	const wanted = { kind: "corrective", key: "k", title: "Repair", body: "x" };
+	github.beforeNext("POST", "/issues", async () => {
+		await tracker.openOnce(wanted);
+	});
+	const { number, isNew } = await tracker.openOnce(wanted);
+	expect(isNew).toBe(false);
+	const mine = [...github.issues.values()].filter(
+		({ title }) => title === "Repair",
+	);
+	expect(mine).toHaveLength(2);
+	expect(mine.filter(({ state }) => state === "open")).toMatchObject([
+		{ number },
+	]);
 });
 
 it("lists the open tickets, not every issue", async () => {

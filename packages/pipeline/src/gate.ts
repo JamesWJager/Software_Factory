@@ -91,3 +91,6 @@ export function gateCheck({ state, approvedBy }: MergeGate) {
 			};
 	}
 }
+
+/** Hours after which a human has to look why there is no result. */
+export const longestWait = { pending: 24, incomplete: 2 };

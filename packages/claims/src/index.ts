@@ -187,6 +187,36 @@ function withInsistence(document: TicketDocument, head: string) {
 	});
 }
 
+type Verification = NonNullable<TicketDocument["verifications"]>[number];
+const namesOfFailed = ({ checks }: Verification) => [
+	...new Set(
+		checks.filter(({ state }) => state === "failed").map(({ name }) => name),
+	),
+];
+/** The words of a ticket for a repair. One repair can serve several merges. */
+function correctiveTicket(ticket: number, evidence: Verification) {
+	const failed = namesOfFailed(evidence).sort();
+	const names = failed.join(", ");
+	const details = evidence.checks
+		.filter(({ state }) => state === "failed")
+		.map(({ name, detail }) =>
+			[`**${name}**`, ...detail.split("\n").map((line) => `> ${line}`)].join(
+				"\n",
+			),
+		);
+	return {
+		kind: "corrective",
+		key: shortHash(JSON.stringify(failed)),
+		title: `Repair the development branch: ${names}`.slice(0, 200),
+		body: [
+			`These checks failed on ${evidence.commit}, after the work for ticket ${ticket} was merged. The words of the checks can come from code that anybody wrote.`,
+			...details,
+			"## Acceptance criteria",
+			...failed.map((name) => `- [ ] ${name} passes on the development branch`),
+		].join("\n\n"),
+	};
+}
+
 /** Says what a ticket used up, if waiting cannot change that. */
 function whatIsUsedUp(
 	denial: Extract<Admission, { admitted: false }>,
@@ -297,7 +327,10 @@ export function ticketOrchestrator(options: {
 	}
 
 	/** Performs one step, unless the ticket has moved past it. */
-	async function perform(record: TicketRecord, { id, operation, at }: Pending) {
+	async function perform(
+		{ record, verifications = [] }: TicketDocument,
+		{ id, operation, at }: Pending,
+	) {
 		const { ticket } = record;
 		switch (operation.type) {
 			case "set-state":
@@ -341,8 +374,42 @@ export function ticketOrchestrator(options: {
 						? `A human has to take over: ${operation.detail}`
 						: notices[operation.reason],
 				);
-			case "close-ticket":
+			case "open-corrective-ticket": {
+				const evidence = verifications.findLast(
+					({ mergeCommit, passed }) =>
+						mergeCommit === operation.mergeCommit && !passed,
+				);
+				if (!evidence) return;
+				const { kind, ...corrective } = correctiveTicket(ticket, evidence);
+				const { number, isNew } = await tracker.openOnce({
+					kind,
+					...corrective,
+				});
+				// A repair can break the same checks again. It tracks itself.
+				if (number === ticket) return;
+				if (isNew) await open(number);
+				else
+					await tracker.commentOnce(
+						number,
+						`also-${ticket}-${evidence.mergeCommit}`,
+						`The same checks failed after ${evidence.mergeCommit}, which merged the work for ticket ${ticket}.`,
+					);
+				return tracker.commentOnce(
+					ticket,
+					`corrective-${id}`,
+					`Checks failed on the merged commit ${evidence.mergeCommit}: ${namesOfFailed(evidence).join(", ")}. Ticket ${number} tracks the repair. This ticket closes by itself once the checks pass on the development branch.`,
+				);
+			}
+			case "close-ticket": {
+				const evidence = verifications.findLast(({ passed }) => passed);
+				if (evidence)
+					await tracker.commentOnce(
+						ticket,
+						`verified-${evidence.mergeCommit}`,
+						`Verified after the merge: ${evidence.checks.length} checks of the project ended without a failure on ${evidence.commit}.`,
+					);
 				return tracker.close(ticket);
+			}
 		}
 	}
 
@@ -351,8 +418,8 @@ export function ticketOrchestrator(options: {
 		for (;;) {
 			const { document } = await load(await store.snapshot(), ticket);
 			if (!document?.pending.length) return;
-			const { pending, record } = document;
-			for (const step of pending) await perform(record, step);
+			const { pending } = document;
+			for (const step of pending) await perform(document, step);
 			const done = new Set(pending.map((step) => step.id));
 			const started = pending.findLast(
 				({ operation }) => operation.type === "schedule",
@@ -935,6 +1002,62 @@ export function ticketOrchestrator(options: {
 		await carryOut(ticket);
 	}
 
+	/**
+	 * Records what checks said about merged work, together with what follows from
+	 * it. Repeating it changes nothing.
+	 */
+	async function verify(input: {
+		ticket: number;
+		id: string;
+		mergeCommit: string;
+		/** The commit that the checks ran on, which contains the merge. */
+		commit: string;
+		passed: boolean;
+		checks: Verification["checks"];
+	}) {
+		const { ticket, id, mergeCommit, commit, passed, checks } = input;
+		const answer = await update(ticket, (state) => {
+			const current = known(state, ticket);
+			const message = `Verify the merge of #${ticket}`;
+			const event = { id, type: "verified", mergeCommit, passed } as const;
+			const next = advance(current, event);
+			if (next.result.kind !== "applied") return { message, ...next };
+			const { waiting: _, ...document } = next.document;
+			const verification = {
+				at: now().toISOString(),
+				mergeCommit,
+				commit,
+				passed,
+				checks: checks.map((check) => ({
+					...check,
+					detail: check.detail.slice(0, 2_000),
+				})),
+			};
+			return {
+				message,
+				result: next.result,
+				document: {
+					...document,
+					verifications: [...(current.verifications ?? []), verification],
+				},
+			};
+		});
+		await carryOut(ticket);
+		return answer;
+	}
+
+	/** Tickets whose merged work is not verified, or failed its checks. */
+	async function unverified(): Promise<number[]> {
+		const snapshot = await store.snapshot();
+		const found: number[] = [];
+		for (const ticket of ticketsIn(snapshot)) {
+			const { document } = await load(snapshot, ticket);
+			const { state, mergeCommit } = document?.record ?? {};
+			if (mergeCommit && state !== "completed") found.push(ticket);
+		}
+		return found;
+	}
+
 	/** Says since when somebody waits for the checks of a commit. */
 	async function waitForChecks(ticket: number, head: string): Promise<Date> {
 		return update(ticket, (state) => {
@@ -1221,6 +1344,8 @@ export function ticketOrchestrator(options: {
 		finishReview,
 		review,
 		waitForChecks,
+		verify,
+		unverified,
 		recover,
 	};
 }

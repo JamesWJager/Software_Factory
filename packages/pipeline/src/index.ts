@@ -33,6 +33,11 @@ import {
 	reviewSteps,
 	storyOf,
 } from "./review.js";
+import {
+	type HistoryReader,
+	type ResultReader,
+	verificationSteps,
+} from "./verification.js";
 
 /** What made the factory start, whoever reported it. */
 export type FactoryEvent =
@@ -47,6 +52,8 @@ export type FactoryEvent =
 	| { kind: "pull-request"; pullRequest: number }
 	/** Checks of the project ended on the branch of a ticket. */
 	| { kind: "checks"; ticket: number }
+	/** Checks ended on the development branch. */
+	| { kind: "development-checks" }
 	/** The factory asked itself to do what a ticket needs next. */
 	| { kind: "work"; ticket: number }
 	/** Time to look for whatever went missing. */
@@ -57,17 +64,18 @@ export { gateCheck, judgeChecks } from "./gate.js";
 export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
-type Publisher = ChangeReader & {
-	ticketOf(pullRequest: number): Promise<number | undefined>;
-	foreignBranch(record: TicketRecord): Promise<string | undefined>;
-	publish(input: {
-		record: TicketRecord;
-		runId: string;
-		change: Change;
-		title: string;
-		description: string;
-	}): Promise<{ pullRequest: number; head: string }>;
-};
+type Publisher = ChangeReader &
+	HistoryReader & {
+		ticketOf(pullRequest: number): Promise<number | undefined>;
+		foreignBranch(record: TicketRecord): Promise<string | undefined>;
+		publish(input: {
+			record: TicketRecord;
+			runId: string;
+			change: Change;
+			title: string;
+			description: string;
+		}): Promise<{ pullRequest: number; head: string }>;
+	};
 
 /** Tasks that have a job. The factory does not start others yet. */
 export const runnableTasks: readonly string[] = [
@@ -75,6 +83,7 @@ export const runnableTasks: readonly string[] = [
 	"implement",
 	"rework",
 	"review",
+	"verify",
 ];
 
 /**
@@ -92,6 +101,7 @@ export function ticketPipeline(options: {
 	reviews: ReviewPublisher | undefined;
 	/** Agents that review every change. */
 	required: string[];
+	results: ResultReader;
 	assemble: Assemble;
 	/** The trusted commit that this process works from. */
 	base: string;
@@ -100,6 +110,7 @@ export function ticketPipeline(options: {
 	const { config, team, factory, tracker, pulls, assemble, base, times } =
 		options;
 	const review = reviewSteps(options);
+	const { verify, verifyAll } = verificationSteps(options);
 
 	/** Decides on a ticket by rules alone, for the words it has now. */
 	async function triage(ticket: number, runId: string): Promise<string> {
@@ -309,6 +320,7 @@ export function ticketPipeline(options: {
 		if (next === "implement") return implement(ticket, runId);
 		if (next === "rework") return rework(ticket, runId);
 		if (next === "review") return review.begin(ticket, runId);
+		if (next === "verify") return { note: await verify(ticket, runId) };
 		return { note: `#${ticket} needs nothing that has a job: ${record.state}` };
 	}
 
@@ -337,11 +349,15 @@ export function ticketPipeline(options: {
 				// Whatever waited for them can go on now.
 				await factory.sync(event.ticket);
 				return work(event.ticket, runId);
+			case "development-checks":
+				return { note: await verifyAll(runId) };
 			case "work":
 				return work(event.ticket, runId);
 			case "recover": {
 				const { failures } = await factory.recover();
-				if (!failures.length) return { note: "All tickets are up to date" };
+				const note = await verifyAll(runId);
+				if (!failures.length)
+					return { note: `All tickets are up to date. ${note}` };
 				throw Error(
 					`Some tickets could not be recovered:\n${failures
 						.map(({ ticket, message }) => `#${ticket}: ${message}`)

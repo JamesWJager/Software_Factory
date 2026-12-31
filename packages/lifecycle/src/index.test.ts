@@ -359,6 +359,7 @@ it("keeps the ticket open and calls a human when verification fails", () => {
 		record: { state: "ready-for-human" },
 		plan: [
 			{ type: "set-state", state: "ready-for-human" },
+			{ type: "open-corrective-ticket", mergeCommit: M },
 			{ type: "notify-owner", reason: "verification-failed" },
 		],
 	});

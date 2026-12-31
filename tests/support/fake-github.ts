@@ -300,6 +300,20 @@ export class FakeGitHub {
 				body: [...this.issues.values()].filter((i) => i.state === "open"),
 			};
 		});
+		this.route("POST", "/issues", (_, { body }) => {
+			const { labels, ...rest } = body as {
+				title: string;
+				body: string;
+				labels: string[];
+			};
+			const number = this.id();
+			this.addIssue(number, {
+				...rest,
+				user: app,
+				labels: labels.map((name) => ({ name })),
+			});
+			return { status: 201, body: issue(String(number)) };
+		});
 		this.route("GET", "/issues/:n", ([n]) => {
 			const body = issue(n);
 			return body ? { body } : notFound;

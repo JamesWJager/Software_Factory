@@ -54,7 +54,18 @@ export type TicketTracker = {
 	commentOnce(ticket: number, key: string, text: string): Promise<void>;
 	/** Whether the reporter or a trusted person wrote after such a comment. */
 	hasReply(ticket: number, kind: string): Promise<boolean>;
+	/** Closes it as completed, unless a person closed it already. */
 	close(ticket: number): Promise<void>;
+	/**
+	 * Opens a ticket of the factory's own, unless one of the same kind and key is
+	 * still open. Also when several processes ask at once, one remains.
+	 */
+	openOnce(input: {
+		kind: string;
+		key: string;
+		title: string;
+		body: string;
+	}): Promise<{ number: number; isNew: boolean }>;
 };
 
 export type PullRequests = {

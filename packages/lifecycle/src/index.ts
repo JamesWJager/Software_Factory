@@ -153,6 +153,11 @@ export const plannedOperationSchema = z.union([
 		reason: z.literal("escalated"),
 		detail: text,
 	}),
+	/** Tracks the repair of a merge whose checks failed. */
+	z.strictObject({
+		type: z.literal("open-corrective-ticket"),
+		mergeCommit: commit,
+	}),
 	z.strictObject({ type: z.literal("close-ticket") }),
 ]);
 export type PlannedOperation = z.infer<typeof plannedOperationSchema>;
@@ -367,7 +372,7 @@ export function transition(
 			],
 		};
 	};
-	const toHuman = (reason: "attempts-exhausted" | "verification-failed") =>
+	const toHuman = (reason: "attempts-exhausted") =>
 		moveTo("ready-for-human", {}, { type: "notify-owner", reason });
 	const toRework = () => moveTo("needs-rework", { approvedBy: undefined });
 	/** Work starts from the open pull request when there is one. */
@@ -473,7 +478,15 @@ export function transition(
 		case "verified":
 			return event.passed
 				? moveTo("completed", {}, { type: "close-ticket" })
-				: toHuman("verification-failed");
+				: moveTo(
+						"ready-for-human",
+						{},
+						{
+							type: "open-corrective-ticket",
+							mergeCommit: event.mergeCommit,
+						},
+						{ type: "notify-owner", reason: "verification-failed" },
+					);
 		case "escalated":
 			return moveTo(
 				"ready-for-human",

@@ -93,6 +93,25 @@ export const ticketDocumentSchema = z.strictObject({
 			}),
 		)
 		.optional(),
+	/** What checks said after each merge. Failures stay, whatever happens later. */
+	verifications: z
+		.array(
+			z.strictObject({
+				at: z.iso.datetime(),
+				mergeCommit: z.string().regex(/^[a-f0-9]{40}$/),
+				/** The commit that the checks ran on. */
+				commit: z.string().regex(/^[a-f0-9]{40}$/),
+				passed: z.boolean(),
+				checks: z.array(
+					z.strictObject({
+						name: z.string(),
+						state: z.string(),
+						detail: z.string().max(2_000),
+					}),
+				),
+			}),
+		)
+		.optional(),
 	/** Digest of the settings and the team that the last decision went by. */
 	judgedUnder: z.string().optional(),
 	/** Since when the project's checks on a commit are waited for. */

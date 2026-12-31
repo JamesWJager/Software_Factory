@@ -22,7 +22,7 @@ import {
 	selectReviewers,
 } from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
-import { type ChecksVerdict, judgeChecks } from "./gate.js";
+import { type ChecksVerdict, judgeChecks, longestWait } from "./gate.js";
 import {
 	type Assemble,
 	type Handoff,
@@ -153,9 +153,6 @@ export const findingsOf = (
 			result.findings.map((finding) => ({ agent, ...finding })),
 		)
 		.sort(bySeverity);
-
-/** Hours after which a human has to look why there is no result. */
-const longestWait = { pending: 24, incomplete: 2 };
 
 /** The trusted steps around reviews of one commit. */
 export function reviewSteps(options: {

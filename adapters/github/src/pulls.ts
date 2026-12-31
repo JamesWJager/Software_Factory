@@ -263,6 +263,25 @@ export function pullRequests(
 			return ticketOfBranch(head.ref);
 		},
 
+		async haveSameFiles(one: string, other: string) {
+			const [a, b] = await Promise.all(
+				[one, other].map((commit) =>
+					client.get(`/git/commits/${commit}`, commitSchema),
+				),
+			);
+			return a?.tree.sha !== undefined && a.tree.sha === b?.tree.sha;
+		},
+
+		async latestWith(commit: string) {
+			const latest = await readRef(client, `heads/${baseBranch}`);
+			if (latest === undefined) return undefined;
+			const { merge_base_commit: common } = await client.get(
+				`/compare/${commit}...${latest}`,
+				comparisonSchema,
+			);
+			return common.sha === commit ? latest : undefined;
+		},
+
 		/** What a commit changes, compared with where its branch started. */
 		async difference(head: string) {
 			const found = await client.get(
