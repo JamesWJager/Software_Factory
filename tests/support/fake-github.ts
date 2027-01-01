@@ -50,6 +50,7 @@ type CheckRun = {
 };
 /** One result of the project's own checks. */
 type ProjectRun = {
+	id?: number;
 	name: string;
 	status?: string;
 	conclusion?: string | null;
@@ -113,6 +114,8 @@ export class FakeGitHub {
 	/** The project's checks on a commit. By default there is one, and it passes. */
 	checksOf = (_sha: string): ProjectRun[] => [{ name: "ci" }];
 	readonly statuses: { context: string; state: string }[] = [];
+	/** What the project's checks point at, by the id of the check. */
+	readonly annotations = new Map<number, object[]>();
 	readonly permissions = new Map<string, string>([["owner", "admin"]]);
 	/** Organizations can name roles of their own, based on a standard one. */
 	readonly customRoles = new Map<string, string>();
@@ -838,7 +841,8 @@ export class FakeGitHub {
 						list: "check_runs",
 						body: [
 							...latest,
-							...this.checksOf(sha ?? "").map((run) => ({
+							...this.checksOf(sha ?? "").map((run, index) => ({
+								id: index + 1,
 								status: "completed",
 								conclusion: run.status ? null : "success",
 								app: { id: 15368, slug: "github-actions" },
@@ -847,6 +851,9 @@ export class FakeGitHub {
 						],
 					};
 		});
+		this.route("GET", "/check-runs/:id/annotations", ([id]) => ({
+			body: this.annotations.get(Number(id)) ?? [],
+		}));
 		this.route("GET", "/commits/:sha/check-suites", ([sha = ""]) => {
 			const pushed = this.pushedAt.get(sha);
 			return {
