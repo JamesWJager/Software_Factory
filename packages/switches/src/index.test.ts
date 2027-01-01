@@ -24,7 +24,7 @@ it("stays with a refusal for the rest of a job", async () => {
 	await keeper.mayWork();
 	await expect(keeper.mayWork()).rejects.toThrow("is turned off");
 	await expect(keeper.mayWork()).rejects.toThrow("is turned off");
-	expect(keeper.refusal?.isDeliberate).toBe(true);
+	expect(keeper.refusal?.reason).toBe("off");
 	expect(asked).toEqual(["true", "false"]);
 });
 
@@ -50,7 +50,7 @@ it("never answers with a question that was asked before", async () => {
 it("names a value that means nothing, but not all of a long one", async () => {
 	const { keeper } = saying("x".repeat(500));
 	const error = await keeper.mayWork().catch((error) => error);
-	expect(error).toMatchObject({ isDeliberate: false });
+	expect(error).toMatchObject({ reason: "unclear" });
 	expect(error.message).toContain(`FACTORY_ENABLED is "${"x".repeat(40)}..."`);
 	expect(error.message).not.toContain("x".repeat(41));
 });

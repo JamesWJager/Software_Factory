@@ -1,6 +1,9 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { GitHubRequest } from "../../../adapters/github/src/http.js";
 import {
+	finding,
 	published,
 	reviewed,
 	setup,
@@ -343,6 +346,46 @@ it("reports a cost that it could not save, although it is turned off", async () 
 	await expect(work.publish()).rejects.toThrow(
 		/Bad Gateway[\s\S]*The factory is turned off/,
 	);
+});
+
+it("keeps paid work when GitHub fails for a moment, for the same job again", async () => {
+	const world = setup([works]);
+	const { github } = world;
+	const work = await claimed(world);
+	await work.agent();
+	before(world, 1, isQuestion, () =>
+		github.failures.push(() => ({
+			status: 403,
+			headers: {},
+			body: { message: "Resource not accessible by integration" },
+		})),
+	);
+	await expect(work.publish()).rejects.toThrow("cannot read the switch");
+	expect(github.pulls.size).toBe(0);
+	await work.publish();
+	expect(github.pulls.size).toBe(1);
+	expect(costOf(world)).toEqual([0.1]);
+});
+
+it("lets reviewers reject work whose publication was cut off", async () => {
+	const world = setup(
+		[works, reviewed(finding), reviewed(), works, reviewed(), reviewed()],
+		{ autonomyLevel: 3 },
+	);
+	const { github } = world;
+	const work = await claimed(world);
+	await work.agent();
+	github.breakNext("POST", "/pulls");
+	await expect(work.publish()).rejects.toThrow("Cannot reach GitHub");
+	// The job runs again, but the result of the agent is gone by then.
+	rmSync(join(work.machine, "results"), { recursive: true });
+	github.variables.put(name, "false");
+	await work.publish();
+	github.variables.put(name, "true");
+	await world.tell("workflow_dispatch");
+	expect(github.pulls.size).toBe(1);
+	await world.settle("needs-rework");
+	expect(world.labels()).toEqual(["needs-rework"]);
 });
 
 it("starts held work once, however often somebody starts the factory", async () => {

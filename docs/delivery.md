@@ -72,10 +72,11 @@ Recheck applicable controls immediately before consequential operations. Turning
 2. Under **Repository variables**, add `FACTORY_ENABLED` with the value `false`. If it exists, edit it.
 3. To stop an agent that is already running, also cancel its run in the **Actions** tab.
 
-To start the factory again, set the value to `true`. Then open **Actions**, choose **Software Factory** and press **Run workflow**. It catches up at once. Without that, it does so at its next hourly start.
+To start the factory again, set the value to `true`, rather than deleting the variable, because the factory goes by the time of that change. Then open **Actions**, choose **Software Factory** and press **Run workflow**. It catches up at once. Without that, it does so at its next hourly start.
 
 - **What the log says:** while the factory is off, each start of its workflow ends right away, and its log says why. Those jobs are green. They are red when the value is neither `true` nor `false` or cannot be read, because then somebody has to look.
-- **Work that an agent finished meanwhile:** it is thrown away, and its cost counts. Another run starts once the factory is on again, and costs money again. The same happens when the factory cannot read the switch at that moment.
+- **Work that an agent finished meanwhile:** it is thrown away, and its cost counts. Another run starts once the factory is on again, and costs money again. If GitHub does not let the factory read the switch at that moment, the `publish` job fails instead. Run that job again, and it publishes the result.
+- **Comments on a pull request:** one that the factory was about to write at that very moment can be missing afterwards, such as an agent's answer to its reviewers. The result itself is complete.
 - **New approvals:** add `ready-for-agent` after you turn the factory on. An approval covers the words that the factory finds when it first looks, and others may have edited the ticket until then.
 
 ### How a switch behaves

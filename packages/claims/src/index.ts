@@ -1186,18 +1186,19 @@ export function ticketOrchestrator(options: {
 				published = await pulls.completePublication(record, run.runId);
 		} catch (error) {
 			if (!(error instanceof HeldBack)) throw error;
-			// The commit is there, and only its pull request is missing. The run
-			// keeps the ticket, so that recovery opens it.
+			// The commit is there, so the run succeeded, and only its pull request
+			// is missing. It keeps the ticket, so that recovery opens that.
+			const done = { ...end, outcome: "succeeded" as const };
 			await saveAnyway(ticket, (state) => {
 				const message = `Record what a run for #${ticket} used`;
 				if (runIn(state, run.runId)?.settled)
 					return { message, result: undefined };
-				const ledger = withEnd(state.ledger, end, true);
+				const ledger = withEnd(state.ledger, done, true);
 				const ended = { document: known(state, ticket), ledger };
 				return {
 					message,
 					result: undefined,
-					...concluded(state, ended, { ...end, detail }, true),
+					...concluded(state, ended, { ...done, detail }, true),
 				};
 			});
 			return;

@@ -390,7 +390,7 @@ export function rejectAttempt(stored: Ledger, runId: string): Ledger {
 	return replaceRun(ledger, { ...run, settled });
 }
 
-/** Keeps a run that a person stopped out of every count of failures. */
+/** A person stopped this run. It is no failure, and ends a row of them. */
 export const forgiveRun = (stored: Ledger, runId: string): Ledger => ({
 	runs: stored.runs.map((run) =>
 		run.runId === runId && run.settled

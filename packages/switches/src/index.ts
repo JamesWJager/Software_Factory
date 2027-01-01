@@ -5,8 +5,11 @@ export const masterSwitch = "FACTORY_ENABLED";
 export class HeldBack extends Error {
 	constructor(
 		message: string,
-		/** Whether a person turned it off, so that nothing is wrong. */
-		readonly isDeliberate: boolean,
+		/**
+		 * `off` is what a person wanted. `unclear` is a value that means nothing,
+		 * and `unreadable` says nothing about what anybody wanted.
+		 */
+		readonly reason: "off" | "unclear" | "unreadable",
 	) {
 		super(message);
 		this.name = "HeldBack";
@@ -35,14 +38,14 @@ function refusalFor(value: string) {
 	if (value === "false")
 		return new HeldBack(
 			`The factory is turned off: ${masterSwitch} is "false" in the variables of this repository. It does nothing more until you set it to "true". Start this workflow by hand after that, and it catches up at once. Otherwise it does so at its next hourly start.`,
-			true,
+			"off",
 		);
 	const shown = JSON.stringify(
 		value.length > 40 ? `${value.slice(0, 40)}...` : value,
 	);
 	return new HeldBack(
 		`The factory holds its work: ${masterSwitch} is ${shown} in the variables of this repository, and only "true" lets it go on. Set it to "true" or "false".`,
-		false,
+		"unclear",
 	);
 }
 
@@ -62,7 +65,7 @@ export function switchKeeper(read: () => Promise<SwitchValue | undefined>) {
 			const reason = error instanceof Error ? error.message : String(error);
 			refusal = new HeldBack(
 				`The factory holds its work, because it cannot read the switch ${masterSwitch}. ${reason}`,
-				false,
+				"unreadable",
 			);
 		});
 		// Projects from before the switches have none, and go on as they did.

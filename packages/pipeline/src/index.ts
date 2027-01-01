@@ -513,7 +513,8 @@ export function ticketPipeline(options: {
 				run.request.runId,
 			);
 		} catch (error) {
-			if (error instanceof HeldBack)
+			// After a fault, this job can run again and publish what was paid for.
+			if (error instanceof HeldBack && error.reason !== "unreadable")
 				await stopAll(handoff, (index) =>
 					unpublished(verdicts[index] as Verdict, error.message),
 				);

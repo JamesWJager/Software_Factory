@@ -130,7 +130,7 @@ async function whileOn(
 	const text = said.includes(refusal.message)
 		? said
 		: `${said}\n${refusal.message}`;
-	if (refusal.isDeliberate) return text;
+	if (refusal.reason === "off") return text;
 	throw Error(text);
 }
 

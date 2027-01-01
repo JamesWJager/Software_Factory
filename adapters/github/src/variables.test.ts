@@ -36,6 +36,7 @@ it("does not take a refusal to look for a missing variable", async () => {
 	github.failures.push(missing, answer(200, {}));
 	await expect(read()).rejects.toThrow("Unexpected answer");
 	// The list knows better than an answer that came from a fault.
+	for (let i = 0; i < 70; i++) github.variables.put(`A_${i}`, "x");
 	github.variables.put("FACTORY_ENABLED", "false");
 	github.failures.push(missing);
 	expect(await read()).toMatchObject({ value: "false" });
