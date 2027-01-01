@@ -45,7 +45,13 @@ export function temporary() {
 export const git = (cwd: string, ...args: string[]) =>
 	execFileSync(
 		"git",
-		["-c", "user.name=x", "-c", "user.email=x@localhost", ...args],
+		[
+			...["-c", "user.name=x", "-c", "user.email=x@localhost"],
+			// Git would go on tidying up in the background after a commit, and its
+			// short-lived files break a copy of the folder.
+			...["-c", "maintenance.auto=false"],
+			...args,
+		],
 		{ cwd, encoding: "utf8" },
 	).trim();
 export function write(root: string, path: string, content: string) {
