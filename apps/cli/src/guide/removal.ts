@@ -54,7 +54,7 @@ export async function remove(
 	factoryRoot: string,
 	isHere: boolean,
 ) {
-	const { root, branch } = project;
+	const { root } = project;
 	walk.heading("Step 1 of 2: Free your default branch");
 	await turnRuleOff(
 		walk,
@@ -78,7 +78,7 @@ export async function remove(
 			);
 		const more = await approval.include(walk, project);
 		walk.say(
-			`I commit only the factory's files${more ? "" : `, and push the commit to ${branch}`}. Your issues, other pull requests and all other files stay as they are.`,
+			`I commit only the factory's files${more ? "" : ", and push the commit to GitHub"}. Your issues, other pull requests and all other files stay as they are.`,
 		);
 		if (
 			!(await walk.approve(`Should I do that${more}?`, () =>

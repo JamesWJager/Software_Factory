@@ -100,12 +100,20 @@ const saidBy = ({ message }: GitHubError) =>
 
 const second = 1_000;
 const pause = 10 * second;
-/** How often the guide looks: 30 minutes for the project, 15 for the factory. */
-const looks = { project: 180, factory: 90 };
+/**
+ * How often the guide looks: 30 minutes for the project's checks, of which 5 are
+ * for the first one to start, and 15 for the factory.
+ */
+const looks = { project: 180, start: 30, factory: 90 };
 const pagesOf = ({ repository }: Project) => ({
 	pull: (number: number) => `https://github.com/${repository}/pull/${number}`,
 	actions: `https://github.com/${repository}/actions`,
 });
+
+/** Trouble that passes by itself, such as a lost connection. */
+export const isPassing = (error: unknown): error is GitHubError =>
+	error instanceof GitHubError &&
+	["unavailable", "rate-limited"].includes(error.kind);
 
 /** The command that lets the GitHub CLI change workflow files. */
 export function explainWorkflowScope(walk: Walk) {
@@ -134,8 +142,16 @@ export async function mergeForPerson(
 		if (error instanceof Obstacle) walk.warn(error.message);
 		else if (error instanceof GitHubError) {
 			walk.warn(`GitHub did not do that. It said: ${saidBy(error)}`);
-			if (/workflow.{0,3} scope/i.test(error.message))
+			if (/workflow.{0,3} scope/i.test(error.message)) {
 				explainWorkflowScope(walk);
+				walk.say(
+					"Then stop me with Ctrl+C and start me again, because I go on with the sign-in from before. Or merge it on the page yourself.",
+				);
+			}
+			if (/up.to.date/i.test(error.message))
+				walk.say(
+					`Your project wants a pull request to have the latest ${project.branch}, and that moved on. Forget this one and start me again, and I make a new one.`,
+				);
 		} else throw error;
 		return false;
 	}
@@ -180,7 +196,11 @@ async function carryOut(
 	) {
 		for (let count = 0; count < times; count++) {
 			await machine.wait(pause);
-			const found = await look(count);
+			const found = await look(count).catch((error) => {
+				// A computer that slept or lost its connection looks again.
+				if (isPassing(error) && count + 1 < times) return undefined;
+				throw error;
+			});
 			if (found !== undefined) return found;
 		}
 		return undefined;
@@ -193,7 +213,8 @@ async function carryOut(
 	/** Nothing while the project's own checks still run. */
 	async function judge() {
 		const found = await gate.checks(commit);
-		const verdict = judgeChecks(config ?? {}, found);
+		const required = [...(config?.checks?.required ?? []), ...way.required];
+		const verdict = judgeChecks({ checks: { required } }, found);
 		if (verdict.state === "failed")
 			throw new Obstacle(
 				`A check of your project failed: ${verdict.failed.map(({ name }) => name).join(", ")}. So I don't merge this.`,
@@ -211,7 +232,12 @@ async function carryOut(
 	const checked = await waitFor(looks.project, async (count) => {
 		if ((await read()).merged) return "merged";
 		// The checks of a new pull request take a moment to appear.
-		return count < 3 ? undefined : judge();
+		if (count < 3) return undefined;
+		const state = await judge();
+		const isExpected = Boolean(config?.checks?.workflows?.length);
+		return state === "none" && isExpected && count < looks.start
+			? undefined
+			: state;
 	});
 	if (!checked)
 		throw new Obstacle(
@@ -252,7 +278,7 @@ async function carryOut(
 		);
 		const answer = await waitFor(looks.factory, async (count) => {
 			// No label reaches the factory in a public repository.
-			if (count === (isPublic ? 0 : 30)) await wakeFactory(project);
+			if (isPublic && count === 0) await wakeFactory(project);
 			const pull = await read().catch(async (error) => {
 				// It must not clear what somebody else pushed in that moment.
 				if (error instanceof Obstacle) await takeOff();
@@ -263,7 +289,8 @@ async function carryOut(
 			const isNew =
 				check &&
 				check.id > (before?.id ?? 0) &&
-				!check.external_id?.includes("-withdrawn-");
+				// About an earlier label, or not the last word.
+				!/-(withdrawn|waiting)-/.test(check.external_id ?? "");
 			if (isNew && check.conclusion === "success") return "cleared";
 			if (!pull.labels.some(isClearingLabel))
 				throw new Obstacle(

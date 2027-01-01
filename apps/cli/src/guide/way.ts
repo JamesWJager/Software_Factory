@@ -17,6 +17,8 @@ export type Way =
 	| {
 			kind: "pull-request";
 			needsLabel: boolean;
+			/** Checks that the rules wait for, apart from the factory's. */
+			required: string[];
 			/** Ways to merge that the rules leave. Without any, all of them. */
 			methods?: string[];
 			/** Why the guide cannot finish it alone. */
@@ -46,6 +48,8 @@ const nothingIfRefused = (error: unknown) => {
 	throw error;
 };
 
+const blocking = ["pull_request", "required_status_checks", "merge_queue"];
+
 /** The rules that refuse a push to the default branch from this person. */
 async function rulesInTheWay({ client, branch }: Project) {
 	// Without an answer, a push shows what GitHub thinks of it.
@@ -64,8 +68,7 @@ async function rulesInTheWay({ client, branch }: Project) {
 	const known = new Map<number, boolean>();
 	const found: Rule[] = [];
 	for (const rule of rules ?? []) {
-		if (!["pull_request", "required_status_checks"].includes(rule.type))
-			continue;
+		if (!blocking.includes(rule.type)) continue;
 		const id = rule.ruleset_id;
 		if (id !== undefined) {
 			if (!known.has(id)) known.set(id, await isBypassed(id));
@@ -95,6 +98,7 @@ export async function wayTo(project: Project): Promise<Way> {
 			: {
 					kind: "pull-request",
 					needsLabel: false,
+					required: [],
 					obstacle: `a rule waits for the check "${mergeCheck}", which your version of the factory reports only on its own pull requests`,
 				};
 	const allowed = rules.flatMap(
@@ -115,22 +119,33 @@ export async function wayTo(project: Project): Promise<Way> {
 		? `the rule that waits for the factory comes from outside this repository, so an admin here can't let anything past it`
 		: needsApproval
 			? "somebody else has to approve it first"
-			: undefined;
+			: rules.some(({ type }) => type === "merge_queue")
+				? "GitHub merges them through a merge queue"
+				: undefined;
 	return {
 		kind: "pull-request",
 		needsLabel: waiting.length > 0 && !isFromAbove,
+		required: rules
+			.flatMap(({ parameters }) => parameters?.required_status_checks ?? [])
+			.map(({ context }) => context)
+			.filter((context) => context !== mergeCheck),
 		...(limits.length && { methods }),
 		...(obstacle && { obstacle }),
 	};
 }
 
 /** What the guide does on a way of its own, in the order it does it. */
-const stepsOf = ({ needsLabel }: OwnWay, branch: string) => [
+const stepsOf = ({ needsLabel }: OwnWay, { branch, isPublic }: Project) => [
 	"Open a pull request that holds only the factory's files.",
 	"Wait until your project's own checks have passed.",
 	...(needsLabel
 		? [
 				`Add the label ${clearingLabel} in your name. It lets these files in without a review by the factory.`,
+				...(isPublic
+					? [
+							"Start the factory once, because GitHub does not tell it about labels in a public repository. As at every start, it also goes on with tickets that are already approved.",
+						]
+					: []),
 			]
 		: []),
 	`Merge the pull request into ${branch}, and bring your folder up to date.`,
@@ -144,7 +159,8 @@ export const included = (way: Way) =>
 			: ", including the merge";
 
 /** Says how the files get to the default branch, before anybody says yes. */
-export function explainWay(walk: Walk, { branch }: Project, way: Way) {
+export function explainWay(walk: Walk, project: Project, way: Way) {
+	const { branch } = project;
 	if (way.kind === "push") return;
 	if (way.kind === "rule-off")
 		return walk.say(
@@ -157,5 +173,5 @@ export function explainWay(walk: Walk, { branch }: Project, way: Way) {
 	walk.say(
 		`${branch} takes changes only through pull requests. With your yes, I do all of this for you:`,
 	);
-	walk.steps(stepsOf(way, branch));
+	walk.steps(stepsOf(way, project));
 }
