@@ -14,6 +14,7 @@ import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
 import { judgeChecks } from "../../../../packages/pipeline/src/gate.js";
 import { type Project, pages } from "./project.js";
+import { isPassing } from "./tickets.js";
 import type { Walk } from "./walk.js";
 import type { OwnWay } from "./way.js";
 
@@ -58,7 +59,7 @@ export async function pullRequestState(project: Project, proposed: string) {
 }
 
 /** The choices of the factory in use, which decides about the pull request. */
-async function configInUse({ git, branch }: Project) {
+export async function configInUse({ git, branch }: Project) {
 	const { code, stdout } = await git.run(
 		"show",
 		`origin/${branch}:${configPath}`,
@@ -105,11 +106,6 @@ const pause = 10 * second;
  * for the first one to start, and 15 for the factory.
  */
 const looks = { project: 180, start: 30, factory: 90 };
-
-/** Trouble that passes by itself, such as a lost connection. */
-export const isPassing = (error: unknown): error is GitHubError =>
-	error instanceof GitHubError &&
-	["unavailable", "rate-limited"].includes(error.kind);
 
 /** The command that lets the GitHub CLI change workflow files. */
 export function explainWorkflowScope(walk: Walk) {
@@ -300,7 +296,7 @@ async function carryOut(
 		});
 		if (!answer)
 			throw new Obstacle(
-				`The factory has not answered after 15 minutes. Its runs are here: ${page.actions}`,
+				`The factory has not answered after 15 minutes. Its runs are here: ${page.actions}${isPublic ? ". An older version does not notice the label in a public repository. For that one, turn the rule off for a moment" : ""}`,
 			);
 		walk.done(`The check "${mergeCheck}" has passed`);
 	}

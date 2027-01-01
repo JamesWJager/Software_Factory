@@ -90,7 +90,7 @@ It labels and merges only the commit it made. If somebody adds to that branch, i
 Two cases need more from you:
 
 - **Somebody else has to approve** pull requests in your project, GitHub merges them through a queue, or the rule comes from your organization. The guide then only prepares the branch, and you finish it on GitHub.
-- **Your version of the factory does not know the label yet.** The guide asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again. This is needed only once.
+- **The factory can't answer the label.** Your version may not know it yet, which happens only once, or the factory is turned off. The guide asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again.
 
 The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
 

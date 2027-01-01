@@ -17,6 +17,7 @@ import {
 } from "../../../../packages/installation/src/index.js";
 import type { Secret } from "../../../../packages/secrets/src/index.js";
 import { isOnGitHub, type Project, pages, reasonOf } from "./project.js";
+import { whatIsOff } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 async function ruleStatus({ client }: Project) {
@@ -69,10 +70,21 @@ export async function takesLabel({ git, branch }: Project) {
 	return stdout.includes(clearingLabel);
 }
 
+/** Why the label does not let a pull request in now, or nothing if it does. */
+export async function whyNoLabel(project: Project) {
+	if (!(await takesLabel(project)))
+		return "Your version of the factory does not know the label yet that lets one in. After this update, a label will be enough.";
+	const off = await whatIsOff(project);
+	return (
+		off &&
+		`The ${off === "workflow" ? "workflow of the " : ""}factory is turned off, so it does not notice the label that lets one in.`
+	);
+}
+
 /** How the rule treats a pull request of this project that a person opens. */
 export async function ruleForPeople(project: Project) {
 	if (!(await isRuleOn(project))) return "off";
-	return (await takesLabel(project)) ? "takes-label" : "blocks";
+	return (await whyNoLabel(project)) ? "blocks" : "takes-label";
 }
 
 /** Shows how to get past the rule with the label, which leaves the rule on. */
@@ -93,9 +105,9 @@ export function explainLabel(walk: Walk, { isPublic }: Project) {
 }
 
 /** Shows how to merge a pull request that the rule holds back. */
-export const explainHeldBack = (walk: Walk, project: Project) =>
+export const explainHeldBack = async (walk: Walk, project: Project) =>
 	walk.explain({
-		text: `The rule "${rulesetName}" is on, so GitHub does not let you merge this one. The rule waits for a check that your version of the factory reports only on its own pull requests. After this update, a label will be enough.`,
+		text: `The rule "${rulesetName}" is on, so GitHub does not let you merge this one. ${(await whyNoLabel(project)) ?? ""}`,
 		steps: [
 			...ruleSteps("Disabled"),
 			"Merge the pull request. I remind you to turn the rule on again.",

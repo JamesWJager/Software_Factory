@@ -41,6 +41,7 @@ Record an excerpt for each result, and the commit it is about. Take out names, k
 | Clean installation | Prepare as above, from a fresh clone | `doctor` exits with 0 |
 | Guided setup and removal | In a second empty repository, run `pnpm guide <project>`. Stop it once and start it again. Then remove the factory with it, after the next row. Do this on Windows too | Its test on GitHub passes. It asks for nothing twice, and leaves no file of the factory behind |
 | Guided first ticket and merge rule | In that repository, before the removal, let the guide start the ticket it suggests, and close the guide while an agent works. Start the guide again, choose the last step, and merge when it says so. Say yes to the rule. This runs a real agent | The label counts as yours without adding it again. The guide follows the same ticket. The rule is on, and the rest of it is as before |
+| Guided update with the rule on | Before the removal and with the rule on, start the guide again, change a limit in step 1, and say yes to the label and the merge. Do this in a private and in a public repository | It opens one pull request with only the factory's files, labels it in your name once `CI` has passed, and merges it. The rule stays on |
 | Repository discovery | `discover <project>` | It names TypeScript, the test command and the file of the `CI` workflow |
 | Team and skill resolution | `team <project>` | It lists every agent with its skills and no error |
 | GitHub App authentication | Start the workflow by hand | The `decide` job ends without an error |

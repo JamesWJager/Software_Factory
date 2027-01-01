@@ -17,7 +17,6 @@ import {
 import {
 	explainWorkflowScope,
 	isCleared,
-	isPassing,
 	mergeForPerson,
 	pullRequestState,
 } from "./pull-request.js";
@@ -28,8 +27,16 @@ import {
 	turnRuleBackOn,
 	turnRuleOff,
 } from "./settings.js";
+import { isPassing } from "./tickets.js";
 import type { Walk } from "./walk.js";
-import { explainWay, included, type OwnWay, type Way, wayTo } from "./way.js";
+import {
+	explainStart,
+	explainWay,
+	included,
+	type OwnWay,
+	type Way,
+	wayTo,
+} from "./way.js";
 
 /** Branches of the guide itself, for projects that take only pull requests. */
 const ownBranch = /^software-factory-files-([a-f0-9]{12})$/;
@@ -121,6 +128,8 @@ async function waitForMerge(
 			isMerged = true;
 			break;
 		}
+		// What the factory in use can do may have changed since.
+		await fetchBranch(project);
 		walk.warn(waiting[state]);
 		walk.show(pages(project).compare(branch, proposed));
 		const rule = state === "open" ? await ruleForPeople(project) : "off";
@@ -136,7 +145,7 @@ async function waitForMerge(
 			...(own
 				? [
 						{
-							text: `Finish it for me. I wait for your project's checks, ${own.way.needsLabel ? `add the label ${clearingLabel} in your name, ${project.isPublic ? "start the factory once, " : ""}` : ""}and merge it`,
+							text: `Finish it for me. I ${state === "none" ? "open the pull request, " : ""}wait for your project's checks, ${own.way.needsLabel ? `add the label ${clearingLabel} in your name, ${project.isPublic ? "start the factory once, " : ""}` : ""}and merge it`,
 							does: "finish",
 						},
 					]
@@ -147,6 +156,7 @@ async function waitForMerge(
 				does: "forget",
 			},
 		];
+		if (own) await explainStart(walk, project, own.way);
 		// One of these labels and merges, and the guide may have waited long.
 		await walk.dropTyped();
 		const answer = await walk.choose(
@@ -274,7 +284,7 @@ export class Approval {
 	async include(walk: Walk, project: Project) {
 		const way = await wayTo(project);
 		if (!this.#way || included(this.#way) !== included(way))
-			explainWay(walk, project, way);
+			await explainWay(walk, project, way);
 		this.#way = way;
 		return included(way);
 	}
@@ -396,7 +406,7 @@ export async function publish(
 			await turnRuleOff(
 				walk,
 				project,
-				"It refuses these files, because it waits for a check that your version of the factory reports only on its own pull requests. Turn it off for a moment. After this update, a label will be enough. I push then, and remind you to turn it on again.",
+				`It refuses these files. ${way.why} Turn the rule off for a moment. I push then, and remind you to turn it on again.`,
 			);
 			continue;
 		}
@@ -448,7 +458,7 @@ async function askAboutWay(
 	way: OwnWay,
 ) {
 	if (approval.covers(way)) return;
-	explainWay(walk, project, way);
+	await explainWay(walk, project, way);
 	if (!(await walk.decide(`Should I do all of that${included(way)}?`)))
 		walk.stop(
 			"Nothing was pushed. The files are in a commit on your computer.",

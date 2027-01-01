@@ -494,6 +494,53 @@ it("wakes the factory up in a public repository, where no label reaches it", asy
 	);
 });
 
+it("names the tickets that go on when it starts the factory to finish its pull request", async () => {
+	await inUse();
+	world.repository.visibility = "public";
+	// Somebody stops it here, and approves a ticket before the next start.
+	world.github.checksOf = () => [{ name: "ci", conclusion: "failure" }];
+	await world.walk(...untilPushed);
+	world.github.checksOf = () => [{ name: "ci" }];
+	world.github.addIssue(50, { labels: [{ name: "ready-for-agent" }] });
+	const { text } = await world.walk([/number/, "1"]);
+	const [before = ""] = text.split("How do you want to go on?");
+	expect(before).toContain("already approved");
+	expect(before).toMatch(/costs money: #50/);
+	expect(world.pull.merged).toBe(true);
+});
+
+it.each([
+	[
+		"the switch",
+		"The factory is turned off",
+		() => world.github.variables.put("FACTORY_ENABLED", "false"),
+	],
+	[
+		"its workflow",
+		"The workflow of the factory is turned off",
+		() =>
+			world.github.workflows.push({
+				path: workflow,
+				state: "disabled_manually",
+			}),
+	],
+])("adds no label while the factory is off by %s", async (_, reason, turnOff) => {
+	const turn = await inUse();
+	turnOff();
+	const { text } = await world.walk(
+		...untilPushed,
+		openRules,
+		[/look again/, () => turn("disabled")],
+		openRules,
+		[/look again/, () => turn("active")],
+	);
+	expect(text).toContain(reason);
+	expect(text).not.toContain("Your version of the factory");
+	expect(sent()).toEqual([]);
+	expect(world.published).toContain(config);
+	expect(world.github.rulesets[0]?.enforcement).toBe("active");
+});
+
 it("goes on with its pull request after an interruption", async () => {
 	await inUse();
 	world.answerLabel = () => {};

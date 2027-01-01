@@ -6,14 +6,16 @@ import {
 } from "../../../../packages/contracts/src/index.js";
 import { rulesetName } from "../../../../packages/installation/src/index.js";
 import type { Project } from "./project.js";
-import { isRuleOn, takesLabel } from "./settings.js";
+import { configInUse } from "./pull-request.js";
+import { isRuleOn, whyNoLabel } from "./settings.js";
+import { numbers, ticketsAtStart } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 /** How the factory's files get to the default branch. */
 export type Way =
 	| { kind: "push" }
-	/** The factory in use does not know the label, so the rule has to go off. */
-	| { kind: "rule-off" }
+	/** The factory can't answer the label, so the rule has to go off. */
+	| { kind: "rule-off"; why: string }
 	| {
 			kind: "pull-request";
 			needsLabel: boolean;
@@ -92,14 +94,16 @@ export async function wayTo(project: Project): Promise<Way> {
 	const isFromAbove = waiting.some(
 		({ ruleset_source_type: source }) => source !== "Repository",
 	);
-	if (waiting.length && !isFromAbove && !(await takesLabel(project)))
+	const why =
+		waiting.length && !isFromAbove ? await whyNoLabel(project) : undefined;
+	if (why)
 		return (await isRuleOn(project))
-			? { kind: "rule-off" }
+			? { kind: "rule-off", why }
 			: {
 					kind: "pull-request",
 					needsLabel: false,
 					required: [],
-					obstacle: `a rule waits for the check "${mergeCheck}", which your version of the factory reports only on its own pull requests`,
+					obstacle: `a rule waits for the check "${mergeCheck}", which the factory can't report on this pull request yet`,
 				};
 	const allowed = rules.flatMap(
 		({ parameters }) => parameters?.allowed_merge_methods ?? [],
@@ -134,6 +138,21 @@ export async function wayTo(project: Project): Promise<Way> {
 	};
 }
 
+/** A label reaches nobody in a public repository, and a start can cost money. */
+const startsFactory =
+	"Start the factory once, because GitHub does not tell it about labels in a public repository. As at every start, it also goes on with tickets that are already approved.";
+/** Names the tickets that this start would go on with. */
+async function nameTickets(walk: Walk, project: Project) {
+	const config = await configInUse(project);
+	const { goesOn } = config
+		? await ticketsAtStart(project, config)
+		: { goesOn: [] };
+	if (goesOn.length)
+		walk.warn(
+			`The start also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`,
+		);
+}
+
 /** What the guide does on a way of its own, in the order it does it. */
 const stepsOf = ({ needsLabel }: OwnWay, { branch, isPublic }: Project) => [
 	"Open a pull request that holds only the factory's files.",
@@ -141,11 +160,7 @@ const stepsOf = ({ needsLabel }: OwnWay, { branch, isPublic }: Project) => [
 	...(needsLabel
 		? [
 				`Add the label ${clearingLabel} in your name. It lets these files in without a review by the factory.`,
-				...(isPublic
-					? [
-							"Start the factory once, because GitHub does not tell it about labels in a public repository. As at every start, it also goes on with tickets that are already approved.",
-						]
-					: []),
+				...(isPublic ? [startsFactory] : []),
 			]
 		: []),
 	`Merge the pull request into ${branch}, and bring your folder up to date.`,
@@ -159,12 +174,12 @@ export const included = (way: Way) =>
 			: ", including the merge";
 
 /** Says how the files get to the default branch, before anybody says yes. */
-export function explainWay(walk: Walk, project: Project, way: Way) {
+export async function explainWay(walk: Walk, project: Project, way: Way) {
 	const { branch } = project;
 	if (way.kind === "push") return;
 	if (way.kind === "rule-off")
 		return walk.say(
-			`The rule "${rulesetName}" is on and would refuse the push to ${branch}. Your version of the factory does not know the label yet that lets an update in. So I ask you to turn that rule off for a moment before I push, and to turn it on again after that.`,
+			`The rule "${rulesetName}" is on and would refuse the push to ${branch}. It takes only pull requests that the factory lets in. ${way.why} So I ask you to turn that rule off for a moment before I push, and to turn it on again after that.`,
 		);
 	if (way.obstacle)
 		return walk.say(
@@ -174,4 +189,11 @@ export function explainWay(walk: Walk, project: Project, way: Way) {
 		`${branch} takes changes only through pull requests. With your yes, I do all of this for you:`,
 	);
 	walk.steps(stepsOf(way, project));
+	if (way.needsLabel && project.isPublic) await nameTickets(walk, project);
+}
+/** The same for a menu, which has no room for what a start can cost. */
+export async function explainStart(walk: Walk, project: Project, way: OwnWay) {
+	if (!way.needsLabel || !project.isPublic) return;
+	walk.say(`If you let me finish it, this is a part of it: ${startsFactory}`);
+	await nameTickets(walk, project);
 }

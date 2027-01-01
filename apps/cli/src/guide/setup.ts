@@ -34,7 +34,13 @@ import {
 	saveSecret,
 	turnRuleOff,
 } from "./settings.js";
-import { isFactoryOff, lastStep, numbers, ticketsAtStart } from "./tickets.js";
+import {
+	isFactoryOff,
+	isMissing,
+	lastStep,
+	numbers,
+	ticketsAtStart,
+} from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 async function connectClaude(walk: Walk, project: Project, choices: Choices) {
@@ -245,7 +251,13 @@ async function tryFactory(walk: Walk, project: Project) {
 			)
 		).workflow_runs[0];
 	const actions = `https://github.com/${repository}/actions`;
-	const before = (await latest().catch(() => undefined))?.id ?? 0;
+	const before =
+		(
+			await latest().catch((error: unknown) => {
+				if (!isMissing(error)) throw error;
+				return undefined;
+			})
+		)?.id ?? 0;
 	for (let attempt = 1; ; attempt++) {
 		try {
 			await client.send(
@@ -319,7 +331,7 @@ async function askAboutTest(walk: Walk, project: Project, choices: Choices) {
 						: "No ticket is waiting."
 				} It signs in with its Apps and runs no AI, so it costs nothing but a minute or two of GitHub Actions.`,
 	);
-	return (await walk.confirm("Should I start it?"))
+	return (await walk.decide("Should I start it?"))
 		? tryFactory(walk, project)
 		: undefined;
 }

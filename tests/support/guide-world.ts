@@ -517,15 +517,27 @@ export class GuideWorld {
 				conclusion: this.runConclusion,
 				html_url: "https://github.com/acme/shop/actions/runs/7",
 			});
+			if (this.repository.visibility === "public") this.#noticeLabels();
 			return answer(undefined, 204);
 		}
 		if (path.startsWith(`${workflow}/runs?`))
 			return answer({ workflow_runs: this.runs.slice(0, 1) });
 		const response = await this.github.transport(request);
-		const labels = /^\/repos\/acme\/shop\/issues\/(\d+)\/labels$/.exec(path);
-		if (labels && method === "POST" && response.status === 200)
-			this.meanwhile.push(() => this.answerLabel(Number(labels[1])));
+		// GitHub reports a label to the factory only in a private repository.
+		const isLabel = /^\/repos\/acme\/shop\/issues\/\d+\/labels$/.test(path);
+		if (isLabel && method === "POST" && response.status === 200)
+			if (this.repository.visibility !== "public") this.#noticeLabels();
 		return response;
+	}
+	/** The factory looks for pull requests that an admin lets through. */
+	#noticeLabels() {
+		if (this.github.variables.get("FACTORY_ENABLED")?.value === "false") return;
+		for (const { number, state, labels } of this.github.pulls.values())
+			if (
+				state === "open" &&
+				labels?.some(({ name }) => name === "skip-factory-review")
+			)
+				this.meanwhile.push(() => this.answerLabel(number));
 	}
 
 	readonly machine: Machine = {
@@ -584,8 +596,10 @@ export class GuideWorld {
 		const ask = async (question: string) => {
 			show(question);
 			const isSerious =
-				/create this ticket|factory start on|turn the rule|work on them|the merge\?/;
-			if (isSerious.test(question) && !this.isTypedDropped)
+				/create this ticket|factory start on|turn the rule|work on them|start it\?|the merge\?/.test(
+					question,
+				) || this.shown.slice(-5).some((text) => /^Finish it/.test(text));
+			if (isSerious && !this.isTypedDropped)
 				throw Error(`Something typed earlier could answer: ${question}`);
 			this.isTypedDropped = false;
 			const next = answers.shift();

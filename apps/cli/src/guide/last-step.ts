@@ -6,7 +6,6 @@ import {
 	parseProjectConfig,
 } from "../../../../packages/config/src/index.js";
 import { mergeCheck } from "../../../../packages/contracts/src/index.js";
-import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
 import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { chooseTicket } from "./first-ticket.js";
@@ -22,12 +21,12 @@ import {
 } from "./project.js";
 import {
 	factoryPulls,
-	isFactoryOff,
 	isMissing,
 	issueSchema,
 	lastStepChoice,
 	numbers,
 	ticketsAtStart,
+	whatIsOff,
 } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
@@ -115,13 +114,12 @@ async function findStandstill(walk: Walk, project: Project) {
 	const effect =
 		"No ticket starts until it is on again, and the merge rule would hold back every pull request.";
 	const { variables, actions } = pages(project);
-	if (await isFactoryOff(project)) {
+	const off = await whatIsOff(project);
+	if (off === "factory") {
 		walk.say(`The factory is turned off. ${effect}`);
 		return `Set the variable ${masterSwitch} to true when the factory may work again: ${variables}. Then ${again}.`;
 	}
-	const { workflows } = await readResources(project.client);
-	const own = workflows.find(({ path }) => path === workflowPath);
-	if (!own || own.state === "active") return undefined;
+	if (!off) return undefined;
 	walk.say(`The workflow of the factory is turned off. ${effect}`);
 	return `Open the workflow "Software Factory" here and turn it on: ${actions}. Then ${again}.`;
 }

@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
 import { authorizationReader } from "../../../../adapters/github/src/issues.js";
+import { readResources } from "../../../../adapters/github/src/provisioning.js";
 import { ticketOfBranch } from "../../../../adapters/github/src/pulls.js";
 import { readVariable } from "../../../../adapters/github/src/variables.js";
 import type { ProjectConfig } from "../../../../packages/config/src/index.js";
+import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import type { TicketState } from "../../../../packages/lifecycle/src/index.js";
 import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { type Project, pages } from "./project.js";
@@ -30,12 +32,13 @@ export const ticketPage = (project: Project, ticket: number) =>
 export const isMissing = (error: unknown) =>
 	error instanceof GitHubError && error.kind === "not-found";
 
+/** Trouble that passes by itself, such as a lost connection. */
+export const isPassing = (error: unknown): error is GitHubError =>
+	error instanceof GitHubError &&
+	["unavailable", "rate-limited"].includes(error.kind);
 /** A connection can be gone for a while, and a later look tells the same. */
 export function whenAway(error: unknown): undefined {
-	const isAway =
-		error instanceof GitHubError &&
-		["unavailable", "rate-limited"].includes(error.kind);
-	if (!isAway) throw error;
+	if (!isPassing(error)) throw error;
 }
 
 const pullSchema = z.object({
@@ -84,6 +87,14 @@ export const approvalReader = (
 export async function isFactoryOff({ client }: Project) {
 	const found = await readVariable(client, masterSwitch);
 	return found !== undefined && found.value !== "true";
+}
+
+/** What is turned off, so that the factory reports on nothing. */
+export async function whatIsOff(project: Project) {
+	if (await isFactoryOff(project)) return "factory";
+	const { workflows } = await readResources(project.client);
+	const own = workflows.find(({ path }) => path === workflowPath);
+	return own && own.state !== "active" ? "workflow" : undefined;
 }
 
 /** States in which the factory goes on with a ticket by itself. */
