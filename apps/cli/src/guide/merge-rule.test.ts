@@ -153,6 +153,27 @@ it("looks again when something changed while the question waited", async () => {
 	expect(enforcement()).toBe("disabled");
 });
 
+it("does not ask for the rule when the factory was turned off meanwhile", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(5, { labels: [{ name: "verifying" }] });
+	world.meanwhile.push(() => {
+		world.complete(5);
+		world.github.variables.put("FACTORY_ENABLED", "false");
+	});
+	const { text } = await world.walk(comeBack, pick(1));
+	expect(text).toContain("Ticket #5 is done");
+	expect(text).toContain("The factory is turned off");
+});
+
+it("still finds a ticket that worked after another one was deleted", async () => {
+	await worked();
+	world.github.addIssue(9);
+	world.complete(9);
+	world.github.issues.delete(9);
+	const { text } = await world.walk(comeBack, turnOn("no"));
+	expect(text).toContain("Ticket #5 went all the way");
+});
+
 it("warns where the label can't help people past the rule", async () => {
 	await worked();
 	world.repository.private = false;
@@ -192,6 +213,7 @@ it("keeps to the limits of the factory's own repository", async () => {
 		later,
 	);
 	expect(text).toContain("Start with one small ticket");
+	expect(text).not.toContain("offer you the merge rule");
 
 	world.github.addIssue(5);
 	world.complete(5);

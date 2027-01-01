@@ -7,12 +7,15 @@ import {
 	parseProjectConfig,
 } from "../../../../packages/config/src/index.js";
 import { mergeCheck } from "../../../../packages/contracts/src/index.js";
-import { readCompatibility } from "../../../../packages/distribution/src/index.js";
+import {
+	readCompatibility,
+	workflowPath,
+} from "../../../../packages/distribution/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
 import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { chooseTicket } from "./first-ticket.js";
 import { follow } from "./follow.js";
-import { offerRule } from "./merge-rule.js";
+import { offerRule, wayForPeople } from "./merge-rule.js";
 import {
 	fetchBranch,
 	isPublic,
@@ -22,6 +25,7 @@ import {
 } from "./project.js";
 import {
 	isFactoryOff,
+	isMissing,
 	issueSchema,
 	lastStepChoice,
 	numbers,
@@ -78,11 +82,13 @@ async function findWorked(project: Project, reviewApp: number | undefined) {
 		if (head.repo?.full_name !== project.repository) continue;
 		if (reviewApp && !(await hasReported(project, head.sha, reviewApp)))
 			continue;
-		const { state_reason } = await project.client.get(
-			`/issues/${ticket}`,
-			issueSchema,
-		);
-		if (state_reason === "completed") return ticket;
+		const found = await project.client
+			.get(`/issues/${ticket}`, issueSchema)
+			.catch((error: unknown) => {
+				if (!isMissing(error)) throw error;
+				return undefined;
+			});
+		if (found?.state_reason === "completed") return ticket;
 	}
 	return undefined;
 }
@@ -114,16 +120,39 @@ const reviewAppOf = ({ autonomyLevel, identities }: ProjectConfig) =>
 	autonomyLevel >= 3 ? identities.review?.appId : undefined;
 const again = `start this guide again and choose "${lastStepChoice}"`;
 
+/**
+ * What keeps the whole factory from working, with what to do about it. Then no
+ * ticket moves, and the merge rule would hold back every pull request.
+ */
+async function findStandstill(walk: Walk, project: Project) {
+	const effect =
+		"No ticket starts until it is on again, and the merge rule would hold back every pull request.";
+	const { variables, actions } = pages(project);
+	if (await isFactoryOff(project)) {
+		walk.say(`The factory is turned off. ${effect}`);
+		return `Set the variable ${masterSwitch} to true when the factory may work again: ${variables}. Then ${again}.`;
+	}
+	const { workflows } = await readResources(project.client);
+	const own = workflows.find(({ path }) => path === workflowPath);
+	if (!own || own.state === "active") return undefined;
+	walk.say(`The workflow of the factory is turned off. ${effect}`);
+	return `Open the workflow "Software Factory" here and turn it on: ${actions}. Then ${again}.`;
+}
+
 /** Leads to a ticket that worked. Returns what is left when none has yet. */
 async function tryTicket(
 	walk: Walk,
 	project: Project,
 	config: ProjectConfig,
+	isFactory: boolean,
 ): Promise<string[]> {
 	const reviewApp = reviewAppOf(config);
 	const { ruleset } = await readResources(project.client);
 	const canOffer =
-		reviewApp && typeof ruleset === "object" && !ruleset.isActive;
+		reviewApp &&
+		typeof ruleset === "object" &&
+		!ruleset.isActive &&
+		(!isFactory || (await wayForPeople(project)) === "label");
 	const offer = canOffer ? ["After that, I offer you the merge rule."] : [];
 	const { goesOn, asking } = await ticketsAtStart(project, config);
 	const begun = [...goesOn, ...asking];
@@ -173,14 +202,8 @@ export async function takeLastStep(
 			"If it should work on tickets, go through the setup again and choose level 2 or 3 in step 1.",
 		];
 	}
-	if (await isFactoryOff(project)) {
-		walk.say(
-			"The factory is turned off. No ticket starts until it is on again, and the merge rule would hold back every pull request.",
-		);
-		return [
-			`Set the variable ${masterSwitch} to true when the factory may work again: ${pages(project).variables}. Then ${again}.`,
-		];
-	}
+	const standstill = await findStandstill(walk, project);
+	if (standstill) return [standstill];
 	const { repository: factory } = readCompatibility(factoryRoot);
 	const isFactory = factory.toLowerCase() === project.repository.toLowerCase();
 
@@ -190,14 +213,15 @@ export async function takeLastStep(
 			return [
 				"Go through the setup again. In step 1, type the number of Security, answer enterprise, and keep level 3.",
 			];
-		const left = await tryTicket(walk, project, config);
+		const left = await tryTicket(walk, project, config, isFactory);
 		if (left.length) return left;
 	} else walk.done(`Ticket #${worked} went all the way, so the factory works`);
 
+	// Following a ticket can take hours.
 	const latest = await readConfig(project);
-	return reviewAppOf(latest) === undefined
-		? []
-		: offerRule(walk, project, latest, isFactory);
+	if (reviewAppOf(latest) === undefined) return [];
+	const meanwhile = await findStandstill(walk, project);
+	return meanwhile ? [meanwhile] : offerRule(walk, project, latest, isFactory);
 }
 
 export function showWhatIsLeft(walk: Walk, left: string[]) {

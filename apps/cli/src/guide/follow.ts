@@ -7,6 +7,7 @@ import {
 import type { Project } from "./project.js";
 import {
 	type Issue,
+	isMissing,
 	issueSchema,
 	lastStepChoice,
 	ticketPage,
@@ -69,9 +70,20 @@ const news: Record<Exclude<TicketState, "completed">, News> = {
 async function changePage(project: Project, ticket: number) {
 	const open = await project.client.list(
 		"/pulls?state=open",
-		z.object({ number: z.number(), head: z.object({ ref: z.string() }) }),
+		z.object({
+			number: z.number(),
+			head: z.object({
+				ref: z.string(),
+				repo: z.object({ full_name: z.string() }).nullish(),
+			}),
+		}),
 	);
-	const pull = open.find(({ head }) => ticketOfBranch(head.ref) === ticket);
+	// Anybody can give a branch of a fork the same name.
+	const pull = open.find(
+		({ head }) =>
+			head.repo?.full_name === project.repository &&
+			ticketOfBranch(head.ref) === ticket,
+	);
 	return pull
 		? `https://github.com/${project.repository}/pull/${pull.number}`
 		: ticketPage(project, ticket);
@@ -115,10 +127,17 @@ export async function follow(
 	}
 
 	let told: TicketState | undefined;
+	let isCloseTold = false;
 	for (let waited = 0; waited < patience; waited += pause) {
 		const found = await project.client
 			.get(`/issues/${ticket}`, issueSchema)
-			.catch(whenAway);
+			.catch((error: unknown) =>
+				isMissing(error) ? ("gone" as const) : whenAway(error),
+			);
+		if (found === "gone") {
+			walk.warn(`Ticket #${ticket} is gone.`);
+			return false;
+		}
 		const state = found && stateOf(found);
 		if (found?.state === "closed") {
 			const isDone = found.state_reason === "completed";
@@ -129,6 +148,13 @@ export async function follow(
 			if (!isDone) {
 				walk.warn(`Somebody closed ticket #${ticket} before it was done.`);
 				return false;
+			}
+			// A merge can close it too, while the factory still looks at the result.
+			if (!isCloseTold && state !== "verifying") {
+				isCloseTold = true;
+				walk.say(
+					`Somebody closed ticket #${ticket} as completed. It can take the factory up to an hour to notice.`,
+				);
 			}
 		}
 		if (state && state !== "completed" && state !== told) {

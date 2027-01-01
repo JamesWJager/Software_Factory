@@ -18,7 +18,7 @@ import { lastStepChoice, whenAway } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 /** How somebody's own pull request gets past the rule, once that is on. */
-async function wayForPeople(project: Project, isSeenByAll: boolean) {
+export async function wayForPeople(project: Project) {
 	const workflow = await readOnGitHub(project, workflowPath);
 	if (!workflow.includes(clearingLabel)) return "none";
 	const { on } = z
@@ -32,7 +32,8 @@ async function wayForPeople(project: Project, isSeenByAll: boolean) {
 		})
 		.parse(parse(workflow));
 	// GitHub blocks this event in public repositories, unless a policy allows it.
-	return isSeenByAll && on.pull_request_target?.types?.includes("labeled")
+	return (await isPublic(project)) &&
+		on.pull_request_target?.types?.includes("labeled")
 		? "blocked"
 		: "label";
 }
@@ -110,7 +111,7 @@ export async function offerRule(
 					: `The rule "${rulesetName}" is missing. Go through the setup again, and I make a new one.`,
 			];
 		}
-		const way = await wayForPeople(project, await isPublic(project));
+		const way = await wayForPeople(project);
 		explainRule(walk, project, way);
 		if (isFactory && way !== "label") {
 			walk.say(

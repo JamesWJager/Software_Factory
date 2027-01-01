@@ -6,6 +6,7 @@ import { type Project, pages } from "./project.js";
 import {
 	approvalReader,
 	type Issue,
+	isMissing,
 	issueSchema,
 	ticketPage,
 	whenAway,
@@ -112,9 +113,8 @@ async function pickTicket(walk: Walk, { client }: Project) {
 				: await client
 						.get(`/issues/${number}`, issueSchema)
 						.catch((error: unknown) => {
-							if (error instanceof GitHubError && error.kind === "not-found")
-								return undefined;
-							throw error;
+							if (!isMissing(error)) throw error;
+							return undefined;
 						});
 		if (found?.state === "open" && !found.pull_request) return found;
 		walk.warn("That is not the number of an open ticket here.");
@@ -144,6 +144,8 @@ async function approveTicket(
 ) {
 	const { client } = project;
 	const path = `/issues/${number}/labels`;
+	const approval = approvalReader(project, config);
+	const earlier = (await approval(number))?.grant;
 	// GitHub records nothing when somebody adds a label that is there.
 	for (const { name } of labels)
 		if (name.toLowerCase() === authorizingLabel)
@@ -158,11 +160,11 @@ async function approveTicket(
 			if (!(error instanceof GitHubError && error.mayHaveSucceeded))
 				throw error;
 		});
-	const approval = approvalReader(project, config);
 	await walk.untilFixed(async () => {
 		// GitHub may need a moment until it shows who did it.
 		for (let look = 0; look < 6; look++) {
-			if (await approval(number).catch(whenAway)) return undefined;
+			const latest = await approval(number).catch(whenAway);
+			if (latest && latest.grant !== earlier) return undefined;
 			await walk.machine.wait(5_000);
 		}
 		return {
@@ -177,7 +179,8 @@ async function approveTicket(
 }
 
 const show = (walk: Walk, { title, body }: Draft) => {
-	walk.show(`${title}\n\n${body}`);
+	// GitHub's own form ends lines the way Windows does.
+	walk.show(`${title}\n\n${body}`.replaceAll("\r\n", "\n"));
 	walk.say();
 };
 
@@ -243,9 +246,7 @@ async function startExisting(start: Start) {
 				)
 				.catch((error: unknown) => {
 					// The factory takes it off when it starts.
-					const isGone =
-						error instanceof GitHubError && error.kind === "not-found";
-					if (!isGone) throw error;
+					if (!isMissing(error)) throw error;
 				});
 			walk.warn(
 				"Somebody changed the ticket while I added the label, so I took the label off again. If an agent works on it already, close the ticket to stop that:",

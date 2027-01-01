@@ -41,6 +41,13 @@ it("leads from the setup to a ticket that worked and an active rule", async () =
 		() => world.move(made(), "needs-rework"),
 		() => {
 			world.deliver(made());
+			const ours = world.github.pulls.get(900 + made());
+			if (!ours) throw Error("No pull request");
+			world.github.pulls.set(999, {
+				...ours,
+				number: 999,
+				head: { ...ours.head, repo: { full_name: "evil/shop" } },
+			});
 			world.move(made(), "needs-approval");
 		},
 		() => world.move(made(), "ready-to-merge"),
@@ -79,7 +86,9 @@ it("leads from the setup to a ticket that worked and an active rule", async () =
 		"It is merged",
 	])
 		expect(text).toContain(news);
+	// A stranger can give a branch of a fork the same name.
 	const page = `https://github.com/acme/shop/pull/${900 + made()}`;
+	expect(text).not.toContain("/pull/999");
 	expect(text.split(page)).toHaveLength(3);
 	expect(tickets()).toMatchObject([
 		{
@@ -132,6 +141,18 @@ it("lets somebody stop, and goes on where the ticket is by then", async () => {
 	expect(text).toContain(`Ticket #${first} is done`);
 });
 
+it("finds a ticket again that needs the person", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(5);
+	world.github.label(5, "ready-for-agent", "owner");
+	world.move(5, "ready-for-human");
+	// This one was never the factory's.
+	world.github.addIssue(6, { labels: [{ name: "ready-for-human" }] });
+	const { text } = await world.walk(comeBack, pick(1));
+	expect(text).toContain("approved or under way already: #5.");
+	expect(text).toContain("needs you to take over");
+});
+
 it("keeps looking while GitHub does not answer, but not for ever", async () => {
 	await world.walk(...everything);
 	world.github.addIssue(5, { labels: [{ name: "ready-for-agent" }] });
@@ -154,6 +175,20 @@ it("keeps looking while GitHub does not answer, but not for ever", async () => {
 	expect(text).toContain("It waits until another ticket is done");
 	expect(text).toContain("Nothing has changed for 2 hours");
 	expect(text).toContain("When ticket #5 is done, start this guide again");
+});
+
+it("says so when a person closes the ticket before the factory is done", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(5, { labels: [{ name: "in-progress" }] });
+	world.meanwhile.push(() => world.github.close(5, "owner"));
+	const { text } = await world.walk(comeBack, pick(1));
+	expect(text).toContain("Somebody closed ticket #5 as completed");
+
+	world.github.addIssue(6, { labels: [{ name: "in-progress" }] });
+	world.meanwhile.push(() => world.github.issues.delete(6));
+	const gone = await world.walk(comeBack, pick(1));
+	expect(gone.ending).toBe("finished");
+	expect(gone.text).toContain("Ticket #6 is gone");
 });
 
 it("stops when somebody closes the ticket", async () => {
@@ -283,6 +318,39 @@ it("does not lose sight of a ticket that started while GitHub was away", async (
 	expect(text).not.toContain("Start with one small ticket");
 });
 
+it("does not take an old approval for the one it just gave", async () => {
+	await world.walk(...everything);
+	const { github } = world;
+	github.addIssue(7, { body: "One\r\nTwo" });
+	github.label(7, "ready-for-agent", "owner");
+	github.label(
+		...([7, "ready-for-agent"] as const),
+		...([
+			{ login: "acme-engineering[bot]", type: "Bot" },
+			"unlabeled",
+		] as const),
+	);
+	// The request never arrives, and GitHub gives no answer.
+	github.breakNext("POST", "/issues/7/labels");
+	const { text } = await world.walk(
+		comeBack,
+		pick(3),
+		[/number of the ticket/, "7"],
+		[/factory start on #7/, "yes"],
+		[/open it in your browser/, ""],
+		[
+			/look again/,
+			() => {
+				github.label(7, "ready-for-agent", "owner");
+				return "";
+			},
+		],
+	);
+	expect(text).toContain("does not show me yet that you added the label");
+	expect(text).toContain("I follow ticket #7");
+	expect(text).not.toContain("\r");
+});
+
 it("says what to do where GitHub takes no ticket", async () => {
 	await world.walk(...everything);
 	world.github.refuse("POST", "/issues", () => ({
@@ -348,4 +416,12 @@ it("starts nothing while the factory is turned off", async () => {
 	expect(ending).toBe("finished");
 	expect(text).toContain("The factory is turned off. No ticket starts");
 	expect(text).toContain("Set the variable FACTORY_ENABLED to true");
+
+	world.github.variables.put("FACTORY_ENABLED", "true");
+	world.github.workflows.push({
+		path: ".github/workflows/software-factory.yml",
+		state: "disabled_inactivity",
+	});
+	const asleep = await world.walk(comeBack);
+	expect(asleep.text).toContain("workflow of the factory is turned off");
 });

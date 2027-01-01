@@ -25,6 +25,10 @@ export type Issue = z.infer<typeof issueSchema>;
 export const ticketPage = (project: Project, ticket: number) =>
 	`${pages(project).issues}/${ticket}`;
 
+/** Whether GitHub has no such thing, or no longer. */
+export const isMissing = (error: unknown) =>
+	error instanceof GitHubError && error.kind === "not-found";
+
 /** A connection can be gone for a while, and a later look tells the same. */
 export function whenAway(error: unknown): undefined {
 	const isAway =
@@ -68,7 +72,7 @@ export const numbers = (tickets: number[]) =>
 
 /**
  * Open tickets the factory finds when it starts: those it goes on with, which
- * costs money, those that wait for an answer first, and new ones that nobody has
+ * costs money, those that wait for a person first, and new ones that nobody has
  * approved, which start no agent.
  */
 export async function ticketsAtStart(project: Project, config: ProjectConfig) {
@@ -93,9 +97,10 @@ export async function ticketsAtStart(project: Project, config: ProjectConfig) {
 		else if (await approval(number)) goesOn.add(number);
 		else untouched.push(number);
 	const asking: number[] = [];
-	// Many projects use this label for issues that are not the factory's.
-	for (const number of await withLabel("needs-info"))
-		if (!goesOn.has(number) && (await approval(number))) asking.push(number);
+	// Many projects use such labels for issues that are not the factory's.
+	for (const state of ["needs-info", "ready-for-human"] as const)
+		for (const number of await withLabel(state))
+			if (!goesOn.has(number) && (await approval(number))) asking.push(number);
 	return {
 		goesOn: inOrder(goesOn),
 		asking: inOrder(asking),
