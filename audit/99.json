@@ -96,6 +96,31 @@
 			"instructionsDigest": "59598a193f6d24b1d02da3a958574c52abbb69fe4d0194f2963a3899d475393f",
 			"promptDigest": "bc58585a4e4e7e444f0235e17597c7aca9e814af9e20cbf4ed37cc7cd752df80",
 			"contentDigest": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-01T19:48:56.706Z",
+			"event": "published",
+			"id": "run:actions-53189695475-1:published",
+			"runId": "actions-53189695475-1",
+			"from": "in-progress",
+			"to": "in-review",
+			"pullRequest": 107,
+			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0"
+		},
+		{
+			"runId": "actions-53189695475-1",
+			"outcome": "succeeded",
+			"usage": {
+				"tokens": 1297602,
+				"requests": 18,
+				"aiCost": 0.6359853,
+				"infrastructureCost": 0,
+				"generatedTickets": 0
+			},
+			"estimated": true,
+			"type": "run-ended",
+			"at": "2027-01-01T19:48:56.706Z"
 		}
 	]
 }
