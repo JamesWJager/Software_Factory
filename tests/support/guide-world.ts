@@ -124,9 +124,11 @@ export class GuideWorld {
 		return this.git("ls-tree", "-r", "--name-only", "origin/main").split("\n");
 	}
 	/** Makes GitHub refuse pushes to the default branch, as a rule would. */
-	protectMain() {
+	protectMain(isProtected = true) {
+		const hook = join(this.origin, "hooks/update");
+		if (!isProtected) return rmSync(hook);
 		writeFileSync(
-			join(this.origin, "hooks/update"),
+			hook,
 			'#!/bin/sh\n[ "$1" != refs/heads/main ] || { echo "GH013: Repository rule violations found" >&2; exit 1; }\n',
 			{ mode: 0o755 },
 		);

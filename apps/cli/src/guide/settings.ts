@@ -11,25 +11,60 @@ import {
 	turnRulesetOn,
 } from "../../../../packages/installation/src/index.js";
 import type { Secret } from "../../../../packages/secrets/src/index.js";
-import { type Project, pages, reasonOf } from "./project.js";
+import { isOnGitHub, type Project, pages, reasonOf } from "./project.js";
 import type { Walk } from "./walk.js";
+
+async function ruleStatus({ client }: Project) {
+	const { ruleset } = await readResources(client);
+	if (typeof ruleset === "string") return "missing";
+	return ruleset.isActive ? "on" : "off";
+}
+export const isRuleOn = async (project: Project) =>
+	(await ruleStatus(project)) === "on";
+
+const ruleSteps = (status: "Active" | "Disabled") => [
+	`Open "${rulesetName}" in the list on the page.`,
+	`Set "Enforcement status" to ${status}.`,
+	'Scroll down and press "Save changes". Without that, nothing changes.',
+];
 
 /** GitHub blocks a branch that waits for a factory that is not there. */
 export async function turnRuleOff(walk: Walk, project: Project, why: string) {
-	await walk.untilFixed(async () => {
-		const { ruleset } = await readResources(project.client);
-		if (typeof ruleset === "string" || !ruleset.isActive) return undefined;
-		return {
-			text: `The rule "${rulesetName}" is on. ${why}`,
-			steps: [
-				`Open "${rulesetName}" in the list on the page.`,
-				'Set "Enforcement status" to Disabled.',
-				'Scroll down and press "Save changes". Without that, nothing changes.',
-			],
-			page: pages(project).rules,
-		};
-	});
+	await walk.untilFixed(async () =>
+		(await isRuleOn(project))
+			? {
+					text: `The rule "${rulesetName}" is on. ${why}`,
+					steps: ruleSteps("Disabled"),
+					page: pages(project).rules,
+				}
+			: undefined,
+	);
 }
+
+/** For a rule that was off only for a moment. A removal leaves it off. */
+export async function turnRuleBackOn(walk: Walk, project: Project) {
+	if (!(await isOnGitHub(project))) return;
+	await walk.untilFixed(async () =>
+		(await ruleStatus(project)) === "off"
+			? {
+					text: `The rule "${rulesetName}" is still off. Turn it on again, so that nobody merges before the factory is done.`,
+					steps: ruleSteps("Active"),
+					page: pages(project).rules,
+				}
+			: undefined,
+	);
+}
+
+/** Shows how to merge a pull request that the rule holds back. */
+export const explainHeldBack = (walk: Walk, project: Project) =>
+	walk.explain({
+		text: `The rule "${rulesetName}" is on, so GitHub does not let you merge this one. The rule waits for a check that the factory reports only on its own pull requests.`,
+		steps: [
+			...ruleSteps("Disabled"),
+			"Merge the pull request. I remind you to turn the rule on again.",
+		],
+		page: pages(project).rules,
+	});
 
 const namesOf = (resources: { name: string }[]) =>
 	resources.map(({ name }) => name).join(", ");

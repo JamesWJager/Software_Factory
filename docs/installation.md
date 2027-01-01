@@ -49,6 +49,8 @@ It first checks that both folders are clean and up to date. Then it goes through
 
 Start the guide again with the same command. It asks whether you want to go through the setup again or remove the factory. Going through it again finds what is missing, and lets you replace the engineering App, the review App or a key.
 
+When the merge rule is on, GitHub refuses new files of the factory, because the rule waits for a check that the factory reports only on its own pull requests. The guide then asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again.
+
 The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
 
 ## Choose an entry point

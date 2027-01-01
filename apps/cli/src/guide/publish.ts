@@ -13,6 +13,12 @@ import {
 	pages,
 	reasonOf,
 } from "./project.js";
+import {
+	explainHeldBack,
+	isRuleOn,
+	turnRuleBackOn,
+	turnRuleOff,
+} from "./settings.js";
 import type { Walk } from "./walk.js";
 
 /** Branches of the guide itself, for projects that take only pull requests. */
@@ -34,15 +40,28 @@ const waiting = {
 	none: "There is no pull request for the factory's files yet.",
 };
 
-/** Waits for the pull request, then goes back to the default branch. */
-async function waitForMerge(walk: Walk, project: Project, proposed: string) {
+/**
+ * Waits for the pull request, then goes back to the default branch. A rule that
+ * was turned off for it goes on again, also when nobody merges it.
+ */
+async function waitForMerge(
+	walk: Walk,
+	project: Project,
+	proposed: string,
+	wasRulePaused = false,
+) {
 	const { git, branch } = project;
 	let isMerged = true;
+	let isRulePaused = wasRulePaused;
 	for (;;) {
 		const state = await pullRequestState(project, proposed);
 		if (state === "merged") break;
 		walk.warn(waiting[state]);
 		walk.show(pages(project).compare(branch, proposed));
+		if (state === "open" && (await isRuleOn(project))) {
+			isRulePaused = true;
+			await explainHeldBack(walk, project);
+		}
 		const answer = await walk.choose("How do you want to go on?", [
 			"I merged it. Look again",
 			`Forget it, and go back to ${branch}. The files stay on the branch ${proposed}`,
@@ -66,6 +85,7 @@ async function waitForMerge(walk: Walk, project: Project, proposed: string) {
 		await git.read("merge", "--ff-only", "--quiet", `origin/${branch}`);
 		walk.done(`The pull request is merged, and your folder has it`);
 	}
+	if (isRulePaused) await turnRuleBackOn(walk, project);
 	return isMerged;
 }
 
@@ -86,6 +106,7 @@ async function proposePullRequest(
 	walk: Walk,
 	project: Project,
 	commit: string,
+	isRulePaused: boolean,
 ) {
 	const { git, branch } = project;
 	const proposed = `software-factory-files-${commit.slice(0, 12)}`;
@@ -116,7 +137,7 @@ async function proposePullRequest(
 		"Here you can open the pull request",
 	);
 	await walk.pause("Press Enter once it is merged.");
-	if (!(await waitForMerge(walk, project, proposed)))
+	if (!(await waitForMerge(walk, project, proposed, isRulePaused)))
 		walk.stop("The default branch stays as it was.");
 	return true;
 }
@@ -208,6 +229,7 @@ export async function publish(
 ) {
 	const { git, branch } = project;
 	let usePullRequest = false;
+	let isRulePaused = false;
 	for (;;) {
 		await checkFolder(walk, project);
 		await approveTheRest(walk, project, approval);
@@ -227,7 +249,8 @@ export async function publish(
 		const [latest] = commits;
 		if (!latest) return;
 		if (usePullRequest) {
-			if (await proposePullRequest(walk, project, latest.id)) return;
+			if (await proposePullRequest(walk, project, latest.id, isRulePaused))
+				return;
 			usePullRequest = false;
 		}
 		const pushed = await git.run(
@@ -239,12 +262,23 @@ export async function publish(
 		if (pushed.code === 0) {
 			await fetchBranch(project);
 			walk.done(`Committed, and pushed to ${branch}`);
+			if (isRulePaused) await turnRuleBackOn(walk, project);
 			return;
 		}
 		const reason = reasonOf(pushed);
 		walk.warn(
 			`The files are in a commit on your computer, but GitHub did not take it. It said: ${reason}`,
 		);
+		// A pull request would not help, because the factory never clears this one.
+		if (/GH013|repository rule/i.test(reason) && (await isRuleOn(project))) {
+			await turnRuleOff(
+				walk,
+				project,
+				"It refuses these files, because it waits for a check that the factory reports only on its own pull requests. Turn it off for a moment. I push then, and remind you to turn it on again.",
+			);
+			isRulePaused = true;
+			continue;
+		}
 		if (/workflow.{0,3} scope/i.test(reason)) {
 			walk.say(
 				"Git's sign-in may not change workflow files yet. These two commands give it that right, in another window:",
