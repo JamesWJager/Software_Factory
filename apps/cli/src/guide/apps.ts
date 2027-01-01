@@ -6,6 +6,7 @@ import {
 	checkApp,
 	isAppKey,
 	missingPermissions,
+	namedPermissions,
 } from "../../../../adapters/github/src/auth.js";
 import { trustedEnvironment } from "../../../../packages/distribution/src/index.js";
 import type { SettingName } from "../../../../packages/onboarding/src/index.js";
@@ -49,22 +50,6 @@ const roles = {
 
 const makeKey =
 	'Scroll down to "Private keys" and press "Generate a private key". Your browser saves a file that ends in .pem.';
-
-/** How GitHub's pages name the permissions the factory needs. */
-const permissionNames: Record<string, string> = {
-	checks: "Checks",
-	contents: "Contents",
-	issues: "Issues",
-	pull_requests: "Pull requests",
-	statuses: "Commit statuses",
-};
-const access = { read: "Read-only", write: "Read and write" };
-const listed = (permissions: Record<string, "read" | "write">) =>
-	Object.entries(permissions)
-		.map(
-			([name, level]) => `${permissionNames[name] ?? name}: ${access[level]}`,
-		)
-		.join(", ");
 
 /** The form for a new App on GitHub, filled in as far as GitHub allows. */
 export function newAppPage(project: Project, role: AppRole) {
@@ -132,13 +117,14 @@ async function chooseApp(
 	{
 		taken,
 		current,
-	}: { taken: number | undefined; current: number | undefined },
+		gone,
+	}: Record<"taken" | "current" | "gone", number | undefined>,
 ): Promise<number | undefined> {
 	const { label, an } = roles[role];
 	walk.say(
 		`I'm looking for ${current ? `another ${label}` : an} in your other projects.`,
 	);
-	const found = await findApps(project, role, [taken, current]).catch(
+	const found = await findApps(project, role, [taken, current, gone]).catch(
 		(error) => {
 			const reason = error instanceof Error ? error.message : String(error);
 			walk.warn(
@@ -286,7 +272,7 @@ function problemOf(
 	const fitsOther = !Object.keys(missingPermissions(other, found.permissions))
 		.length;
 	return {
-		text: `To be your ${label}, App ${appId} still needs these permissions: ${listed(missing)}.${
+		text: `To be your ${label}, App ${appId} still needs these permissions: ${namedPermissions(missing)}.${
 			fitsOther
 				? ` It looks like your ${roles[other].label}. If you mixed them up, stop with Ctrl+C, start again and type the App ID of your ${label}.`
 				: ""
@@ -374,6 +360,8 @@ export async function connectApp(
 	project: Project,
 	choices: Choices,
 	role: AppRole,
+	/** An App ID that turned out to belong to no App. */
+	gone?: number,
 ): Promise<void> {
 	const { setting, secret: usualName, other, label } = roles[role];
 	const { apps } = pages(project);
@@ -394,12 +382,19 @@ export async function connectApp(
 			"replace",
 			files.take,
 		);
-		if (!isReplaced) return;
+		if (!isReplaced) {
+			walk.say(
+				`I can't see its permissions either. A newer version of the factory can need more than the one before, so please compare them on its page. It needs: ${namedPermissions(appPermissions(role))}.`,
+			);
+			walk.show(apps);
+			return;
+		}
 	}
 
 	let appId = await chooseApp(walk, project, role, files, {
 		taken: otherId,
-		current: known,
+		current: known === gone ? undefined : known,
+		gone,
 	});
 	const isNew = appId === undefined;
 	if (isNew) {
@@ -441,7 +436,7 @@ export async function connectApp(
 		walk.warn(
 			`GitHub knows no App ${appId}. Somebody may have deleted it, or the number is wrong. Please choose again.`,
 		);
-		return connectApp(walk, project, choices, role);
+		return connectApp(walk, project, choices, role, appId);
 	}
 	const { path, key } = file;
 	// Somebody who has to edit a file may take a while, so that comes first.

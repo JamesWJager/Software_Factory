@@ -9,6 +9,7 @@ import {
 	checkApp,
 	loadIdentity,
 	missingPermissions,
+	purposes,
 } from "./auth.js";
 import type { GitHubRequest, Transport } from "./http.js";
 
@@ -125,6 +126,7 @@ it.each([
 			statuses: "read",
 		},
 	],
+	["read-switches", "11", { actions_variables: "read" }],
 	[
 		"read-results",
 		"11",
@@ -226,7 +228,7 @@ it("reports what the App lacks when GitHub grants less than was asked", async ()
 		grant: { permissions: { metadata: "read", contents: "write" } },
 	});
 	await expect(connect(transport)).rejects.toThrow(
-		"The engineering App must be installed with contents: write, pull_requests: write",
+		"The engineering App needs these repository permissions: Contents: Read and write, Pull requests: Read and write.",
 	);
 });
 
@@ -236,8 +238,28 @@ it("explains which permissions the App needs when GitHub refuses them", async ()
 			? { status: 422, headers: {}, body: { message: "Unprocessable" } }
 			: github().transport(request);
 	await expect(connect(transport)).rejects.toThrow(
-		"The engineering App must be installed with contents: write, pull_requests: write",
+		"The engineering App needs these repository permissions: Contents: Read and write, Pull requests: Read and write.",
 	);
+});
+
+it("names the permission that an App from before the switches lacks", async () => {
+	const transport: Transport = async (request) =>
+		request.method === "POST"
+			? { status: 422, headers: {}, body: { message: "Unprocessable" } }
+			: github().transport(request);
+	await expect(
+		connect(transport, { purpose: "read-switches" }),
+	).rejects.toThrow(
+		"The engineering App needs these repository permissions: Variables: Read-only. Add what is missing on the page of the App, and accept it where the App is installed on acme/shop.",
+	);
+});
+
+it("lets nothing change a variable, and nothing else of the factory read one", () => {
+	expect(
+		Object.entries(purposes).flatMap(([name, { permissions }]) =>
+			"actions_variables" in permissions ? [[name, permissions]] : [],
+		),
+	).toEqual([["read-switches", { actions_variables: "read" }]]);
 });
 
 it("keeps keys and tokens out of errors, logs and JSON", async () => {
@@ -287,6 +309,7 @@ it("reports an outage the same way as every other request", async () => {
 it("names every permission an App needs, for all its purposes", () => {
 	// The documentation lists the same ones for the owner.
 	expect(appPermissions("engineering")).toEqual({
+		actions_variables: "read",
 		checks: "read",
 		contents: "write",
 		issues: "write",

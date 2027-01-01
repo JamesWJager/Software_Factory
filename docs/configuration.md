@@ -60,12 +60,22 @@ set `privateKeySecret` to another name.
 
 | App | Repository permissions |
 | --- | --- |
-| `engineering` | Contents, issues and pull requests: write. Checks and commit statuses: read |
+| `engineering` | Contents, issues and pull requests: write. Checks, commit statuses and variables: read |
 | `review` | Checks and pull requests: write. Commit statuses and contents: read |
 
 [The guide](installation.md#set-up-with-the-guide) opens the form for each App with these permissions filled in, and checks them afterwards. Install both on the project's repository. Keep their keys in the environment
 `factory-trusted` and the provider credential in `factory-agents`.
 [Provisioning](installation.md#provision-github) creates both.
+
+### Add the permission for the switches
+
+An engineering App from before [the switches](delivery.md#emergency-controls) cannot read variables. Without that permission the newer factory does no work at all, because it cannot know whether you turned it off. Nothing gets lost, and the log names the permission. Add it before you merge the newer version:
+
+1. Open the engineering App in your GitHub settings under **Developer settings**, **GitHub Apps** and **Edit**.
+2. Under **Permissions & events**, **Repository permissions**, set **Variables** to **Read-only**, and save.
+3. Press **Install App** and the gear, and accept the new permission. Every account where the App is installed has to accept it.
+
+The older version goes on working with the new permission. The review App needs no change.
 
 ### Use the same Apps for several projects
 

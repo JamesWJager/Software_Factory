@@ -1,6 +1,6 @@
 # Keep the switches in repository variables
 
-**Proposed for v0.2.0.** Builds on [separate privileged operations](0006-agent-isolation.md) and [thin entry points](0010-thin-entry-points.md).
+`FACTORY_ENABLED`, the switch for the whole factory, works this way. **The others are proposed for v0.2.0.** Builds on [separate privileged operations](0006-agent-isolation.md) and [thin entry points](0010-thin-entry-points.md).
 
 An owner has to be able to stop the factory, or one kind of its work, at once. A setting in `.factory/config.yml` is too slow for that. It is part of the factory's definition, so it takes a pull request and an approval to change. The factory's [own records](0009-state-on-a-git-reference.md) have no page where a person can edit them. Disabling the workflow in GitHub Actions works today, but it always stops everything.
 

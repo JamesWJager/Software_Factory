@@ -30,7 +30,7 @@ For example, if a review of commit A arrives after the branch advances to B, ret
 | Evidence | Initial home |
 | --- | --- |
 | Configuration, agent definitions, and skill revisions | Versioned files and factory lockfile |
-| Switches that stop the factory (planned) | [Repository variables](adr/0014-switches-in-repository-variables.md) |
+| The switch that stops the factory, and the planned ones for a part of its work | [Repository variables](adr/0014-switches-in-repository-variables.md) |
 | Ticket state, dependencies, claims, and attempts | Issues, issue relationships, and [factory-managed records](adr/0009-state-on-a-git-reference.md) |
 | Implementation and review history | Commits, branches, pull requests, and reviews |
 | Run logs and temporary outputs | Actions logs and workflow artifacts |

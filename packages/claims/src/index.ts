@@ -13,6 +13,7 @@ import {
 	aiCostSince,
 	type DenialReason,
 	explainLimit,
+	forgiveRun,
 	type Ledger,
 	noteLateReport,
 	type RunLimits,
@@ -36,6 +37,11 @@ import {
 	transition,
 } from "../../lifecycle/src/index.js";
 import type { TriageDecision } from "../../routing/src/index.js";
+import {
+	HeldBack,
+	type MayWork,
+	unlessHeldBack,
+} from "../../switches/src/index.js";
 import {
 	type AuditEntry,
 	auditText,
@@ -122,6 +128,8 @@ export type RunResult =
 	| { type: "failed" }
 	/** The run was stopped by an outage or a crash. It uses up no attempt. */
 	| { type: "released" }
+	/** The factory was turned off meanwhile, so nothing of it was published. */
+	| { type: "stopped"; outcome: Settlement["outcome"] }
 	| { type: "blocked"; by: Prerequisite[] };
 
 const hour = 3_600_000;
@@ -139,7 +147,10 @@ const outcomes = {
 	failed: "rejected",
 	released: "infrastructure-failure",
 	blocked: "succeeded",
-} as const satisfies Record<RunResult["type"], Settlement["outcome"]>;
+} as const;
+/** What a result says about the run, whether or not it was published. */
+const outcomeOf = (result: RunResult): Settlement["outcome"] =>
+	result.type === "stopped" ? result.outcome : outcomes[result.type];
 
 /** Runs in a row that may end without a result before a person has to look. */
 const patienceWithFailures = 3;
@@ -337,6 +348,11 @@ export function ticketOrchestrator(options: {
 	tracker: TicketTracker;
 	pulls: PullRequests;
 	schedule: Schedule;
+	/**
+	 * Asked before every decision is saved. When it says no, only the end of a
+	 * run and what GitHub already did are still written down.
+	 */
+	mayWork: MayWork;
 	/** Nothing when the project lets nobody but people review. */
 	gate?: Gate | undefined;
 	/** Digest of the settings and the team that decisions rest on. */
@@ -346,18 +362,29 @@ export function ticketOrchestrator(options: {
 }) {
 	const {
 		config,
-		store,
 		tracker,
 		pulls,
 		gate,
 		policy,
+		mayWork,
 		now = () => new Date(),
 		wait = (milliseconds) =>
 			new Promise((resolve) => setTimeout(resolve, milliseconds)),
 	} = options;
+	const store: StateStore = {
+		...options.store,
+		async commit(...saved) {
+			await mayWork();
+			return options.store.commit(...saved);
+		},
+	};
 	const pauses = pauseKeeper({ store, tracker, gate, now, wait });
-	const update = <T>(ticket: number, decide: Parameters<typeof change<T>>[3]) =>
+	type Decide<T> = Parameters<typeof change<T>>[3];
+	const update = <T>(ticket: number, decide: Decide<T>) =>
 		change(store, wait, ticket, decide);
+	/** Saves what already happened, without asking whether the factory may work. */
+	const saveAnyway = <T>(ticket: number, decide: Decide<T>) =>
+		change(options.store, wait, ticket, decide);
 
 	function known(state: State, ticket: number) {
 		if (!state.document) throw Error(`Ticket #${ticket} is not open here`);
@@ -548,7 +575,7 @@ export function ticketOrchestrator(options: {
 				({ operation }) => operation.type === "schedule",
 			)?.operation;
 			const isStarted = next?.type === "schedule" && !isHeld(operations, next);
-			await update(ticket, (state) => {
+			await saveAnyway(ticket, (state) => {
 				const current = known(state, ticket);
 				const left = current.pending.filter((step) => !done.has(step.id));
 				return {
@@ -567,6 +594,14 @@ export function ticketOrchestrator(options: {
 			});
 		}
 	}
+	/**
+	 * Does the same after something that is settled whatever comes next. Steps
+	 * that are held back stay on the list until the factory may work again.
+	 */
+	const carryOutUnlessHeld = (ticket: number) =>
+		carryOut(ticket).catch((error) => {
+			if (!(error instanceof HeldBack)) throw error;
+		});
 	/** The latest moment at which a run that starts now can be alive. */
 	const until = (holdSeconds: number | undefined) =>
 		holdSeconds !== undefined && {
@@ -874,7 +909,7 @@ export function ticketOrchestrator(options: {
 				ledger: admission.ledger,
 			};
 		});
-		await carryOut(ticket);
+		await carryOutUnlessHeld(ticket);
 		if (waits) await tracker.commentOnce(ticket, waits.id, waits.text);
 		return result;
 	}
@@ -908,11 +943,21 @@ export function ticketOrchestrator(options: {
 		});
 	}
 
+	/** Settles a run. One that was stopped without a result is no failure. */
+	function withEnd(ledger: Ledger, end: Settlement, isStopped: boolean) {
+		const settled = settleRun(ledger, end, now().toISOString());
+		return isStopped && end.outcome === "infrastructure-failure"
+			? forgiveRun(settled, end.runId)
+			: settled;
+	}
+
 	/** Records the end of a run, and what it says about how the factory works. */
 	function concluded(
 		state: State,
 		{ document, ledger }: { document: TicketDocument; ledger: Ledger },
 		{ detail, ...settlement }: Settlement & { detail?: string | undefined },
+		/** A run that a person stopped says nothing about how well this works. */
+		isStopped = false,
 	) {
 		const { ticket } = document.record;
 		const { runId, outcome } = settlement;
@@ -932,7 +977,10 @@ export function ticketOrchestrator(options: {
 					})
 				: forget(operations, breaker);
 		const isOutage = outcome === "infrastructure-failure";
-		let operations = judge(state.operations, "outages", isOutage);
+		let operations =
+			isOutage && isStopped
+				? state.operations
+				: judge(state.operations, "outages", isOutage);
 		// An outage says nothing about the work itself.
 		if (role === "implementer" && !isOutage)
 			operations = judge(
@@ -1011,9 +1059,16 @@ export function ticketOrchestrator(options: {
 		result: RunResult,
 	) {
 		const next = settled(state, ticket, run, result);
-		if (!next.ledger) return { ...next, ...reportedLate(state, next, run) };
-		const outcome = outcomes[result.type];
-		return { ...next, ...concluded(state, next, { ...run, outcome, detail }) };
+		const isNews = !runIn(state, run.runId)?.settled;
+		if (!next.ledger || !isNews)
+			return { ...next, ...reportedLate(state, next, run) };
+		const outcome = outcomeOf(result);
+		const end = { ...run, outcome, detail };
+		const ended = { document: next.document, ledger: next.ledger };
+		return {
+			...next,
+			...concluded(state, ended, end, result.type === "stopped"),
+		};
 	}
 	function settled(
 		state: State,
@@ -1027,27 +1082,32 @@ export function ticketOrchestrator(options: {
 		const message = `Finish run for #${ticket}`;
 		if (current.record.handled.includes(id))
 			return { message, result: { kind: "duplicate" } as Transition };
-		const entry = state.ledger.runs.find((other) => other.runId === runId);
+		const entry = runIn(state, runId);
 		if (!entry || entry.ticket !== ticket || entry.role !== "implementer")
 			throw Error(`Run ${runId} never claimed #${ticket}`);
-		// Recovery settled it when it did not report in time.
-		if (entry.settled)
+		// Recovery settled it when it did not report in time. It still holds the
+		// ticket only if the factory was turned off while it was published.
+		if (entry.settled && current.record.runId !== runId)
 			return {
 				message,
 				result: { kind: "stale", reason: "other-run" } as Transition,
 				document: withPullRequest(current, result),
 			};
-		const ledger = settleRun(
-			state.ledger,
-			{ ...run, outcome: outcomes[result.type] },
-			now().toISOString(),
-		);
+		const ledger = entry.settled
+			? state.ledger
+			: withEnd(
+					state.ledger,
+					{ ...run, outcome: outcomeOf(result) },
+					result.type === "stopped",
+				);
 		const attemptsLeft =
 			ticketUsage(ledger, ticket).attempts < config.budgets.maxAttempts;
 		const event =
 			result.type === "failed"
 				? { ...result, id, runId, attemptsLeft }
-				: { ...result, id, runId };
+				: result.type === "stopped"
+					? { type: "released" as const, id, runId }
+					: { ...result, id, runId };
 		const next = advance(current, clean(event));
 		// Trying forever would cost money and hide what is wrong.
 		if (
@@ -1102,11 +1162,60 @@ export function ticketOrchestrator(options: {
 		result: RunResult;
 	}) {
 		const { ticket, result, ...run } = input;
-		const answer = await update(ticket, (state) =>
+		const answer = await saveAnyway(ticket, (state) =>
 			settle(state, ticket, run, result),
 		);
-		await carryOut(ticket);
+		await carryOutUnlessHeld(ticket);
 		return answer;
+	}
+
+	/**
+	 * Ends a run whose work may not be published any more, with what it used. If
+	 * GitHub already has all of it, that is what gets written down.
+	 */
+	async function stop(
+		ticket: number,
+		{ detail, ...end }: Settlement & { detail: string },
+	) {
+		const { document } = await load(await options.store.snapshot(), ticket);
+		const { record } = document ?? {};
+		const { outcome, ...run } = end;
+		let published: { pullRequest: number; head: string } | undefined;
+		try {
+			if (record?.runId === run.runId)
+				published = await pulls.completePublication(record, run.runId);
+		} catch (error) {
+			if (!(error instanceof HeldBack)) throw error;
+			// The commit is there, so the run succeeded, and only its pull request
+			// is missing. It keeps the ticket, so that recovery opens that.
+			const done = { ...end, outcome: "succeeded" as const };
+			await saveAnyway(ticket, (state) => {
+				const message = `Record what a run for #${ticket} used`;
+				if (runIn(state, run.runId)?.settled)
+					return { message, result: undefined };
+				const ledger = withEnd(state.ledger, done, true);
+				const ended = { document: known(state, ticket), ledger };
+				return {
+					message,
+					result: undefined,
+					...concluded(state, ended, { ...done, detail }, true),
+				};
+			});
+			return;
+		}
+		await finish({
+			ticket,
+			...run,
+			...(published
+				? {
+						result: {
+							type: "published",
+							...published,
+							previous: record?.head,
+						},
+					}
+				: { detail, result: { type: "stopped", outcome } }),
+		});
 	}
 
 	/**
@@ -1240,7 +1349,7 @@ export function ticketOrchestrator(options: {
 				),
 			};
 		});
-		await carryOut(ticket);
+		await carryOutUnlessHeld(ticket);
 		if (waits) await tracker.commentOnce(ticket, waits.id, waits.text);
 		return result;
 	}
@@ -1257,14 +1366,16 @@ export function ticketOrchestrator(options: {
 		outcome: Settlement["outcome"];
 		/** Why nothing came of it. */
 		detail?: string;
+		/** The factory was turned off meanwhile, so its result does not count. */
+		isStopped?: boolean;
 		result?: Omit<NonNullable<Review["result"]>, "at">;
 	}) {
-		const { ticket, result, detail, ...settlement } = input;
+		const { ticket, result, detail, isStopped = false, ...settlement } = input;
 		const { runId } = settlement;
-		await update(ticket, (state) => {
+		await saveAnyway(ticket, (state) => {
 			const current = known(state, ticket);
 			const message = `Finish review of #${ticket}`;
-			const entry = state.ledger.runs.find((run) => run.runId === runId);
+			const entry = runIn(state, runId);
 			if (entry?.role !== "reviewer" || entry.ticket !== ticket)
 				throw Error(`Run ${runId} never reviewed #${ticket}`);
 			// It was given up, or this is a repetition.
@@ -1282,7 +1393,7 @@ export function ticketOrchestrator(options: {
 						},
 					),
 				};
-			const ledger = settleRun(state.ledger, settlement, now().toISOString());
+			const ledger = withEnd(state.ledger, settlement, isStopped);
 			const reviews = (current.reviews ?? []).flatMap((review) =>
 				review.runId !== runId
 					? [review]
@@ -1308,10 +1419,10 @@ export function ticketOrchestrator(options: {
 			return {
 				message,
 				result: undefined,
-				...concluded(state, next, { ...settlement, detail }),
+				...concluded(state, next, { ...settlement, detail }, isStopped),
 			};
 		});
-		await carryOut(ticket);
+		await carryOutUnlessHeld(ticket);
 	}
 
 	/**
@@ -1599,7 +1710,10 @@ export function ticketOrchestrator(options: {
 		return answer;
 	}
 
-	/** Ends runs of this ticket that can no longer be alive. */
+	/**
+	 * Ends runs of this ticket that can no longer be alive, and what one left
+	 * open whose publication was held back halfway.
+	 */
 	async function releaseExpired(ticket: number) {
 		const state = await load(await store.snapshot(), ticket);
 		const expired = activeRuns(state, ticket).filter(
@@ -1610,6 +1724,8 @@ export function ticketOrchestrator(options: {
 						(run.limits.runtimeSeconds ?? longestRun / 1000) * 1000 +
 						grace) < now().getTime(),
 		);
+		const holder = runIn(state, state.document?.record.runId ?? "");
+		if (holder?.settled) expired.push(holder);
 		for (const { runId, role } of expired) {
 			const usage = "unknown";
 			const detail = "The run did not report in time";
@@ -1762,10 +1878,12 @@ export function ticketOrchestrator(options: {
 			isHeld(state.operations, work)
 		)
 			return;
+		const startedAt = new Date(scheduled?.at ?? 0);
 		const isUnderway =
 			JSON.stringify(scheduled?.operation) === JSON.stringify(work) &&
-			now().getTime() - new Date(scheduled?.at ?? 0).getTime() < patience;
-		if (isUnderway) return;
+			now().getTime() - startedAt.getTime() < patience;
+		// A start from before the factory was turned on again came to nothing.
+		if (isUnderway && !isAfter(await mayWork(), startedAt)) return;
 		if (work.task === "triage" && awaitingAuthorization === contentDigest) {
 			// Assessing the same words again would only cost money.
 			const authorization = await tracker.authorization(ticket);
@@ -1805,6 +1923,7 @@ export function ticketOrchestrator(options: {
 	async function recover() {
 		const failures: { ticket?: number; message: string }[] = [];
 		const failed = (ticket?: number) => (error: unknown) => {
+			unlessHeldBack(error);
 			const message = error instanceof Error ? error.message : String(error);
 			failures.push({ message, ...(ticket !== undefined && { ticket }) });
 		};
@@ -1846,6 +1965,7 @@ export function ticketOrchestrator(options: {
 		claim,
 		claimReviews,
 		finish,
+		stop,
 		answer,
 		finishReview,
 		review,
@@ -1892,6 +2012,10 @@ export type InLine = {
 	isBegun: boolean;
 };
 
+const isAfter = (moment: Date | undefined, other: Date) =>
+	moment !== undefined && moment > other;
+const runIn = ({ ledger }: State, runId: string) =>
+	ledger.runs.find((run) => run.runId === runId);
 const activeRuns = ({ ledger }: State, ticket: number) =>
 	ledger.runs.filter((run) => run.ticket === ticket && !run.settled);
 /**

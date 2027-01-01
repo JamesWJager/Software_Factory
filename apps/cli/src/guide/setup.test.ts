@@ -172,7 +172,7 @@ it("finds a finished setup complete when it is walked again", async () => {
 	);
 	expect(ending).toBe("finished");
 	expect(text).not.toContain("Created");
-	expect(text).toContain("You skipped the test");
+	expect(text).toContain("The test did not run");
 	expect(world.git("rev-parse", "origin/main")).toBe(commit);
 });
 
@@ -392,13 +392,28 @@ it("leads somebody on who picked an App that is gone", async () => {
 		github,
 		[/Type 1 to use it/, "1"],
 		[/\.pem file/, () => world.saveKey("old", engineeringKey)],
-		[/go on with App 4711.*or new to make one/, "new"],
-		...engineering.slice(1),
+		// Not offered again, neither from the list nor as the one chosen before.
+		...engineering,
 	);
+	expect(offers(text)).toHaveLength(1);
+	expect(text).not.toContain("go on with App 4711");
 	expect(text).toContain("! GitHub knows no App 4711");
 	expect(text).toContain("Signed in as acme-engineering");
 	expect(world.read(".git/software-factory-draft.yml")).toContain("appId: 11");
 	expect(world.opened).toHaveLength(1);
+});
+
+it("lets somebody who comes back change the App they had chosen", async () => {
+	world.addNeighbor("blog", { engineering: 4711 });
+	await world.walk(suggested, github, [/Type 1 to use it/, "1"]);
+	const { text } = await world.walk(
+		suggested,
+		[/go on with App 4711.*or new to make one/, "new"],
+		...engineering.slice(1),
+	);
+	expect(text).toContain("I found none there");
+	expect(text).toContain("Signed in as acme-engineering");
+	expect(world.read(".git/software-factory-draft.yml")).toContain("appId: 11");
 });
 
 it("tries again when GitHub fails once", async () => {
@@ -473,6 +488,47 @@ it.each([
 	expect(text).toContain(said);
 	expect(text).toContain("If you already have an engineering App");
 	expect(text).not.toContain("to use it as");
+});
+
+it("notices an App from before the switches, which cannot read them", async () => {
+	const { actions_variables: _, ...before } =
+		world.apps.get(11)?.permissions ?? {};
+	world.addApp(11, "engineering", { permissions: before });
+	const { text } = await world.walk(
+		suggested,
+		github,
+		[/already have an engineering App/, "11"],
+		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		[/open it in your browser/, ""],
+		[
+			/look again/,
+			() => {
+				world.addApp(11, "engineering");
+				return "";
+			},
+		],
+		[/delete/, "no"],
+	);
+	expect(text).toContain(
+		"still needs these permissions: Variables: Read-only.",
+	);
+	expect(text).toContain("may do all it needs to");
+
+	// A saved key tells nothing, so the person gets the list to compare.
+	const again = await world.walk(suggested, [/keep both/, ""]);
+	expect(again.text).toMatch(/It needs: .*Variables: Read-only/);
+});
+
+it("does not call a test passed while the factory is turned off", async () => {
+	world.github.variables.put("FACTORY_ENABLED", "false");
+	const { ending, text } = await world.walk(
+		...everything.slice(0, everything.indexOf(test)),
+	);
+	expect(ending).toBe("finished");
+	expect(text).toContain("The factory is turned off, so I can't test it");
+	expect(text).toContain("acme/shop/settings/variables/actions");
+	expect(text).not.toContain("The factory started on GitHub");
+	expect(world.runs).toEqual([]);
 });
 
 it("says for which agents each App is wherever it asks for one", async () => {
