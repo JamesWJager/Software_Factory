@@ -253,6 +253,38 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 	expect(existsSync(join(world.folder, "right.private-key.pem"))).toBe(true);
 });
 
+it("notices an App from before the switches, which cannot read them", async () => {
+	const { actions_variables: _, ...before } =
+		world.apps.get(11)?.permissions ?? {};
+	world.addApp(11, "engineering", { permissions: before });
+	const { text } = await world.walk(
+		suggested,
+		github,
+		[/already have an engineering App/, "11"],
+		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		[/open it in your browser/, ""],
+		[
+			/look again/,
+			() => {
+				world.addApp(11, "engineering");
+				return "";
+			},
+		],
+		[/delete/, "no"],
+	);
+	expect(text).toContain(
+		"still needs these permissions: Variables: Read-only.",
+	);
+	expect(text).toContain("may do all it needs to");
+
+	// A saved key tells nothing, so the person gets the list to compare.
+	const again = await world.walk(suggested, [/keep both/, ""]);
+	expect(again.text).toMatch(/It needs: .*Variables: Read-only/);
+	expect(
+		world.github.requests.some(({ path }) => path.includes("variables")),
+	).toBe(false);
+});
+
 it("says for which agents each App is wherever it asks for one", async () => {
 	const { text } = await world.walk(...everything);
 	for (const [name, agents] of [

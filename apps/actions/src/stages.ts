@@ -10,13 +10,17 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import { checkPublisher } from "../../../adapters/github/src/checks.js";
-import type { GitHubClient } from "../../../adapters/github/src/client.js";
+import {
+	askingBeforeWrites,
+	type GitHubClient,
+} from "../../../adapters/github/src/client.js";
 import { readEvent, workStarter } from "../../../adapters/github/src/events.js";
 import { gateReader } from "../../../adapters/github/src/gate.js";
 import { issueTracker } from "../../../adapters/github/src/issues.js";
 import { pullRequests } from "../../../adapters/github/src/pulls.js";
 import { reviewPublisher } from "../../../adapters/github/src/reviews.js";
 import { stateStore } from "../../../adapters/github/src/state.js";
+import { readVariable } from "../../../adapters/github/src/variables.js";
 import {
 	type Gate,
 	ticketOrchestrator,
@@ -44,10 +48,16 @@ import {
 	type Handoff,
 	handoffSchema,
 	judgeChecks,
+	messageOf,
 	runnableTasks,
 	ticketPipeline,
 } from "../../../packages/pipeline/src/index.js";
 import { resolveProjectTeam } from "../../../packages/registry/src/index.js";
+import {
+	type MayWork,
+	masterSwitch,
+	switchKeeper,
+} from "../../../packages/switches/src/index.js";
 import {
 	type Verdict,
 	validateRun,
@@ -61,7 +71,8 @@ export type Connect = (
 		| "manage-tickets"
 		| "publish-change"
 		| "publish-review"
-		| "read-results",
+		| "read-results"
+		| "read-switches",
 ) => Promise<Connection>;
 
 /** Variables with a key that no job with an agent in it may hold. */
@@ -87,17 +98,57 @@ const headOf = (directory: string) =>
 const digest = (text: string) =>
 	createHash("sha256").update(text).digest("hex");
 
+/**
+ * Does the work of a trusted stage for as long as the switch for the whole
+ * factory lets it. The log then says why it stopped. A person who turned the
+ * factory off gets no failed job for it. A switch that cannot be read, or has a
+ * value that means nothing, needs somebody to look.
+ */
+async function whileOn(
+	connect: Connect,
+	work: (mayWork: MayWork) => Promise<string>,
+): Promise<string> {
+	let connection: ReturnType<Connect> | undefined;
+	const master = switchKeeper(masterSwitch, async (name) => {
+		connection ??= connect("read-switches");
+		return readVariable((await connection).client, name);
+	});
+	const said = await work(master.mayWork).catch((error) => {
+		if (!master.refusal) throw error;
+		return messageOf(error);
+	});
+	const { refusal } = master;
+	if (!refusal) return said;
+	const text = said.includes(refusal.message)
+		? said
+		: `${said}\n${refusal.message}`;
+	if (refusal.isDeliberate) return text;
+	throw Error(text);
+}
+
 /** Everything the trusted stages share, built from the trusted checkout. */
-async function prepare(options: {
-	factoryRoot: string;
-	environment: Environment;
-	connect: Connect;
-}) {
-	const { factoryRoot, environment, connect } = options;
+async function prepare(
+	options: {
+		factoryRoot: string;
+		environment: Environment;
+		connect: Connect;
+	},
+	mayWork: MayWork,
+) {
+	const { factoryRoot, environment } = options;
+	/** Every write asks first. The factory's own records have rules of theirs. */
+	const connect: Connect = async (purpose) => {
+		const { client, login } = await options.connect(purpose);
+		return { client: askingBeforeWrites(client, mayWork), login };
+	};
 	const projectRoot = required(environment, "GITHUB_WORKSPACE");
 	const factoryRevision = required(environment, "FACTORY_REVISION");
 	const config = loadProjectConfig(join(projectRoot, configPath));
-	const tickets = await connect("manage-tickets");
+	const records = await options.connect("manage-tickets");
+	const tickets = {
+		...records,
+		client: askingBeforeWrites(records.client, mayWork),
+	};
 	const changes = await connect("publish-change");
 	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	/** An agent can leave the team while its work is still open. */
@@ -122,13 +173,15 @@ async function prepare(options: {
 		reviews,
 		factory: ticketOrchestrator({
 			config,
-			store: stateStore(tickets.client),
+			store: stateStore(records.client),
+			mayWork,
 			tracker,
 			pulls,
 			gate: reviews?.gate,
 			policy: digest(JSON.stringify([config, team])),
 			schedule: workStarter(tickets.client, runnableTasks),
 		}),
+		mayWork,
 		tracker,
 		pulls,
 		results: {
@@ -262,21 +315,27 @@ export async function decide(options: {
 		),
 	);
 	if (event.kind === "ignored") return event.reason;
-	const { pipeline, base } = await prepare(options);
-	const { handoff, note } = await pipeline.handle(event, runIdOf(environment));
-	if (handoff) {
-		const directory = required(environment, "FACTORY_HANDOFF");
-		const text = JSON.stringify(handoff);
-		mkdirSync(directory, { recursive: true });
-		writeFileSync(join(directory, requestFile), text);
-		appendFileSync(
-			required(environment, "GITHUB_OUTPUT"),
-			Object.entries(outputsFor(handoff, base, text))
-				.map(([name, value]) => `${name}=${value}\n`)
-				.join(""),
+	return whileOn(options.connect, async (mayWork) => {
+		await mayWork();
+		const { pipeline, base } = await prepare(options, mayWork);
+		const { handoff, note } = await pipeline.handle(
+			event,
+			runIdOf(environment),
 		);
-	}
-	return note;
+		if (handoff) {
+			const directory = required(environment, "FACTORY_HANDOFF");
+			const text = JSON.stringify(handoff);
+			mkdirSync(directory, { recursive: true });
+			writeFileSync(join(directory, requestFile), text);
+			appendFileSync(
+				required(environment, "GITHUB_OUTPUT"),
+				Object.entries(outputsFor(handoff, base, text))
+					.map(([name, value]) => `${name}=${value}\n`)
+					.join(""),
+			);
+		}
+		return note;
+	});
 }
 
 /** What the jobs after this one need before they can read the request. */
@@ -353,20 +412,22 @@ export async function publish(options: {
 }): Promise<string> {
 	const { environment } = options;
 	const handoff = readHandoff(environment);
-	const { pipeline, config } = await prepare(options);
-	const verdicts: Verdict[] = [];
-	for (const [index, { request }] of handoff.runs.entries()) {
-		const output = arrivedAt(environment, handoff, index);
-		// The job for this run may have ended without leaving anything.
-		mkdirSync(output, { recursive: true });
-		verdicts.push(
-			await validateRun({
-				output,
-				source: required(environment, "FACTORY_SOURCE"),
-				request,
-				config,
-			}),
-		);
-	}
-	return pipeline.publish(handoff, verdicts);
+	return whileOn(options.connect, async (mayWork) => {
+		const { pipeline, config } = await prepare(options, mayWork);
+		const verdicts: Verdict[] = [];
+		for (const [index, { request }] of handoff.runs.entries()) {
+			const output = arrivedAt(environment, handoff, index);
+			// The job for this run may have ended without leaving anything.
+			mkdirSync(output, { recursive: true });
+			verdicts.push(
+				await validateRun({
+					output,
+					source: required(environment, "FACTORY_SOURCE"),
+					request,
+					config,
+				}),
+			);
+		}
+		return pipeline.publish(handoff, verdicts);
+	});
 }

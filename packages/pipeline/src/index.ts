@@ -16,6 +16,7 @@ import {
 	type TicketText,
 	triageTicket,
 } from "../../routing/src/index.js";
+import { HeldBack, type MayWork } from "../../switches/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
 import {
 	type Assemble,
@@ -61,11 +62,20 @@ export type FactoryEvent =
 	/** The factory asked itself to do what a ticket needs next. */
 	| { kind: "work"; ticket: number }
 	/** Time to look for whatever went missing. */
-	| { kind: "recover" }
+	| {
+			kind: "recover";
+			/** A person started it, so nothing waits for a start that got lost. */
+			isByHand?: true;
+	  }
 	| { kind: "ignored"; reason: string };
 
 export { gateCheck, judgeChecks } from "./gate.js";
-export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
+export {
+	attemptOf,
+	type Handoff,
+	handoffSchema,
+	messageOf,
+} from "./handoff.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader &
@@ -114,6 +124,8 @@ export function ticketPipeline(options: {
 	base: string;
 	times: Times;
 	nameOf: NameOf;
+	/** Asked before the work of a run is published. */
+	mayWork: MayWork;
 }) {
 	const {
 		config,
@@ -125,6 +137,7 @@ export function ticketPipeline(options: {
 		base,
 		times,
 		nameOf,
+		mayWork,
 	} = options;
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
@@ -381,8 +394,8 @@ export function ticketPipeline(options: {
 		);
 	}
 
-	async function recover(runId: string) {
-		const { failures } = await factory.recover();
+	async function recover(runId: string, isByHand = false) {
+		const { failures } = await factory.recover({ isByHand });
 		const verified = await verifyAll(runId);
 		return summary("All tickets are up to date", {
 			notes: verified.notes,
@@ -451,7 +464,7 @@ export function ticketPipeline(options: {
 			case "work":
 				return work(event.ticket, runId);
 			case "recover":
-				return recover(runId);
+				return recover(runId, event.isByHand);
 		}
 	}
 
@@ -477,12 +490,41 @@ export function ticketPipeline(options: {
 		const [verdict] = verdicts;
 		if (!run || !verdict || verdicts.length !== handoff.runs.length)
 			throw Error("Every run needs a verdict");
-		return withUpdate(
-			await (run.request.task === "review"
-				? review.end(handoff, verdicts)
-				: publishChange(run, verdict)),
-			run.request.runId,
-		);
+		try {
+			await mayWork();
+			return await withUpdate(
+				await (run.request.task === "review"
+					? review.end(handoff, verdicts)
+					: publishChange(run, verdict)),
+				run.request.runId,
+			);
+		} catch (error) {
+			if (error instanceof HeldBack)
+				await stopAll(handoff, verdicts, error.message);
+			throw error;
+		}
+	}
+
+	/** Ends runs without publishing them, so that only their cost remains. */
+	async function stopAll(
+		{ runs }: Handoff,
+		verdicts: Verdict[],
+		reason: string,
+	) {
+		for (const [index, { request }] of runs.entries()) {
+			const { ticket, runId, task } = request;
+			const verdict = verdicts[index] as Verdict;
+			const run = {
+				...verdict.settlement,
+				runId,
+				detail: [
+					...("reason" in verdict ? [`${verdict.reason}.`] : []),
+					`Its result was not published. ${reason}`,
+				].join(" "),
+			};
+			if (task === "review") await factory.finishReview({ ticket, ...run });
+			else await factory.stop(ticket, run);
+		}
 	}
 
 	/** Publishes only an accepted change of the run that still holds the ticket. */

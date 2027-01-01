@@ -36,6 +36,7 @@ import {
 	transition,
 } from "../../lifecycle/src/index.js";
 import type { TriageDecision } from "../../routing/src/index.js";
+import { HeldBack, type MayWork } from "../../switches/src/index.js";
 import {
 	type AuditEntry,
 	auditText,
@@ -122,6 +123,8 @@ export type RunResult =
 	| { type: "failed" }
 	/** The run was stopped by an outage or a crash. It uses up no attempt. */
 	| { type: "released" }
+	/** The factory was turned off meanwhile, so nothing of it was published. */
+	| { type: "stopped"; outcome: Settlement["outcome"] }
 	| { type: "blocked"; by: Prerequisite[] };
 
 const hour = 3_600_000;
@@ -139,7 +142,10 @@ const outcomes = {
 	failed: "rejected",
 	released: "infrastructure-failure",
 	blocked: "succeeded",
-} as const satisfies Record<RunResult["type"], Settlement["outcome"]>;
+} as const;
+/** What a result says about the run, whether or not it was published. */
+const outcomeOf = (result: RunResult): Settlement["outcome"] =>
+	result.type === "stopped" ? result.outcome : outcomes[result.type];
 
 /** Runs in a row that may end without a result before a person has to look. */
 const patienceWithFailures = 3;
@@ -337,6 +343,11 @@ export function ticketOrchestrator(options: {
 	tracker: TicketTracker;
 	pulls: PullRequests;
 	schedule: Schedule;
+	/**
+	 * Asked before every decision is saved. When it says no, only the end of a
+	 * run and what GitHub already did are still written down.
+	 */
+	mayWork?: MayWork | undefined;
 	/** Nothing when the project lets nobody but people review. */
 	gate?: Gate | undefined;
 	/** Digest of the settings and the team that decisions rest on. */
@@ -346,18 +357,29 @@ export function ticketOrchestrator(options: {
 }) {
 	const {
 		config,
-		store,
 		tracker,
 		pulls,
 		gate,
 		policy,
+		mayWork = async () => {},
 		now = () => new Date(),
 		wait = (milliseconds) =>
 			new Promise((resolve) => setTimeout(resolve, milliseconds)),
 	} = options;
+	const store: StateStore = {
+		...options.store,
+		async commit(...saved) {
+			await mayWork();
+			return options.store.commit(...saved);
+		},
+	};
 	const pauses = pauseKeeper({ store, tracker, gate, now, wait });
-	const update = <T>(ticket: number, decide: Parameters<typeof change<T>>[3]) =>
+	type Decide<T> = Parameters<typeof change<T>>[3];
+	const update = <T>(ticket: number, decide: Decide<T>) =>
 		change(store, wait, ticket, decide);
+	/** Saves what already happened, also while the factory may not work. */
+	const note = <T>(ticket: number, decide: Decide<T>) =>
+		change(options.store, wait, ticket, decide);
 
 	function known(state: State, ticket: number) {
 		if (!state.document) throw Error(`Ticket #${ticket} is not open here`);
@@ -548,7 +570,7 @@ export function ticketOrchestrator(options: {
 				({ operation }) => operation.type === "schedule",
 			)?.operation;
 			const isStarted = next?.type === "schedule" && !isHeld(operations, next);
-			await update(ticket, (state) => {
+			await note(ticket, (state) => {
 				const current = known(state, ticket);
 				const left = current.pending.filter((step) => !done.has(step.id));
 				return {
@@ -567,6 +589,14 @@ export function ticketOrchestrator(options: {
 			});
 		}
 	}
+	/**
+	 * Does the same after something that is settled whatever comes next. Steps
+	 * that are held back stay on the list until the factory may work again.
+	 */
+	const carryOutWhatMay = (ticket: number) =>
+		carryOut(ticket).catch((error) => {
+			if (!(error instanceof HeldBack)) throw error;
+		});
 	/** The latest moment at which a run that starts now can be alive. */
 	const until = (holdSeconds: number | undefined) =>
 		holdSeconds !== undefined && {
@@ -874,7 +904,7 @@ export function ticketOrchestrator(options: {
 				ledger: admission.ledger,
 			};
 		});
-		await carryOut(ticket);
+		await carryOutWhatMay(ticket);
 		if (waits) await tracker.commentOnce(ticket, waits.id, waits.text);
 		return result;
 	}
@@ -1012,7 +1042,7 @@ export function ticketOrchestrator(options: {
 	) {
 		const next = settled(state, ticket, run, result);
 		if (!next.ledger) return { ...next, ...reportedLate(state, next, run) };
-		const outcome = outcomes[result.type];
+		const outcome = outcomeOf(result);
 		return { ...next, ...concluded(state, next, { ...run, outcome, detail }) };
 	}
 	function settled(
@@ -1039,7 +1069,7 @@ export function ticketOrchestrator(options: {
 			};
 		const ledger = settleRun(
 			state.ledger,
-			{ ...run, outcome: outcomes[result.type] },
+			{ ...run, outcome: outcomeOf(result) },
 			now().toISOString(),
 		);
 		const attemptsLeft =
@@ -1047,7 +1077,9 @@ export function ticketOrchestrator(options: {
 		const event =
 			result.type === "failed"
 				? { ...result, id, runId, attemptsLeft }
-				: { ...result, id, runId };
+				: result.type === "stopped"
+					? { type: "released" as const, id, runId }
+					: { ...result, id, runId };
 		const next = advance(current, clean(event));
 		// Trying forever would cost money and hide what is wrong.
 		if (
@@ -1102,11 +1134,40 @@ export function ticketOrchestrator(options: {
 		result: RunResult;
 	}) {
 		const { ticket, result, ...run } = input;
-		const answer = await update(ticket, (state) =>
+		const answer = await note(ticket, (state) =>
 			settle(state, ticket, run, result),
 		);
-		await carryOut(ticket);
+		await carryOutWhatMay(ticket);
 		return answer;
+	}
+
+	/**
+	 * Ends a run whose work may not be published any more, with what it used. If
+	 * GitHub already has all of it, that is what gets written down.
+	 */
+	async function stop(
+		ticket: number,
+		{ outcome, ...run }: Settlement & { detail: string },
+	) {
+		const { document } = await load(await options.store.snapshot(), ticket);
+		const { record } = document ?? {};
+		const published =
+			record?.runId === run.runId
+				? await pulls.completePublication(record, run.runId)
+				: undefined;
+		const { detail, ...settlement } = clean(run);
+		return published
+			? finish({
+					ticket,
+					...settlement,
+					result: { type: "published", ...published, previous: record?.head },
+				})
+			: finish({
+					ticket,
+					...settlement,
+					detail,
+					result: { type: "stopped", outcome },
+				});
 	}
 
 	/**
@@ -1240,7 +1301,7 @@ export function ticketOrchestrator(options: {
 				),
 			};
 		});
-		await carryOut(ticket);
+		await carryOutWhatMay(ticket);
 		if (waits) await tracker.commentOnce(ticket, waits.id, waits.text);
 		return result;
 	}
@@ -1261,7 +1322,7 @@ export function ticketOrchestrator(options: {
 	}) {
 		const { ticket, result, detail, ...settlement } = input;
 		const { runId } = settlement;
-		await update(ticket, (state) => {
+		await note(ticket, (state) => {
 			const current = known(state, ticket);
 			const message = `Finish review of #${ticket}`;
 			const entry = state.ledger.runs.find((run) => run.runId === runId);
@@ -1311,7 +1372,7 @@ export function ticketOrchestrator(options: {
 				...concluded(state, next, { ...settlement, detail }),
 			};
 		});
-		await carryOut(ticket);
+		await carryOutWhatMay(ticket);
 	}
 
 	/**
@@ -1729,7 +1790,7 @@ export function ticketOrchestrator(options: {
 		return undefined;
 	}
 
-	async function recoverTicket(ticket: number) {
+	async function recoverTicket(ticket: number, isByHand = false) {
 		await releaseExpired(ticket);
 		await carryOut(ticket);
 		// One finding can hide another, such as a push before a merge.
@@ -1765,7 +1826,7 @@ export function ticketOrchestrator(options: {
 		const isUnderway =
 			JSON.stringify(scheduled?.operation) === JSON.stringify(work) &&
 			now().getTime() - new Date(scheduled?.at ?? 0).getTime() < patience;
-		if (isUnderway) return;
+		if (isUnderway && !isByHand) return;
 		if (work.task === "triage" && awaitingAuthorization === contentDigest) {
 			// Assessing the same words again would only cost money.
 			const authorization = await tracker.authorization(ticket);
@@ -1801,8 +1862,9 @@ export function ticketOrchestrator(options: {
 	 * Puts right whatever went missing: runs that died, events that never came,
 	 * steps that were interrupted. Run it on a schedule. It is safe to run at any
 	 * time and more than once. A problem with one ticket does not stop the rest.
+	 * Started by hand, it does not wait for work that should have begun already.
 	 */
-	async function recover() {
+	async function recover({ isByHand = false } = {}) {
 		const failures: { ticket?: number; message: string }[] = [];
 		const failed = (ticket?: number) => (error: unknown) => {
 			const message = error instanceof Error ? error.message : String(error);
@@ -1822,7 +1884,7 @@ export function ticketOrchestrator(options: {
 			try {
 				if (!existing.includes(ticket)) await open(ticket);
 				else if (!isFinished(await load(snapshot, ticket), ticket))
-					await recoverTicket(ticket);
+					await recoverTicket(ticket, isByHand);
 			} catch (error) {
 				failed(ticket)(error);
 			}
@@ -1842,6 +1904,7 @@ export function ticketOrchestrator(options: {
 		claim,
 		claimReviews,
 		finish,
+		stop,
 		answer,
 		finishReview,
 		review,

@@ -331,8 +331,9 @@ async function tryFactory(walk: Walk, project: Project) {
 				: actions,
 		);
 		walk.say(
-			"If it names a secret or an App, start this guide again and replace that one.",
+			'If it names a permission that an App needs, open that App with "Edit" on the page below. Add the permission under "Permissions & events" and save. Then press "Install App", then the gear, and accept it. If it names a secret or an App, start this guide again and replace that one.',
 		);
+		walk.show(pages(project).apps);
 		return false;
 	}
 	walk.warn("It has not ended after 15 minutes. You can follow it here:");

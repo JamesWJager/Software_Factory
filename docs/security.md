@@ -140,7 +140,9 @@ Counting repeated rollbacks and incidents is part of the [recovery proposal](spe
 
 ### Switches
 
-A pause comes from the factory. A person who wants to stop the factory uses one of the [switches](delivery.md#emergency-controls), which are planned from [v0.2.0](specs/v0.2.0.md) on. Until then, disable the workflow in GitHub Actions to stop the factory at once.
+A pause comes from the factory. A person who wants to stop the factory uses a switch. [`FACTORY_ENABLED` stops all of it](delivery.md#stop-the-factory-and-start-it-again). The [others](delivery.md#emergency-controls) are planned for [v0.2.0](specs/v0.2.0.md).
+
+The factory asks GitHub for the value right before every write, with a token that can only read variables. A value other than `true`, and one that it cannot read, holds it back. Only a variable that does not exist leaves it on.
 
 The switches are repository variables, so these can change them:
 
