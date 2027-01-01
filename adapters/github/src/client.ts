@@ -85,8 +85,6 @@ export function createClient(options: {
 		wait,
 		repository,
 		owner,
-		/** The same access to another repository, such as a fork. */
-		at: (other: string) => createClient({ ...options, repository: other }),
 		async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
 			return (await perform(request("GET", root + path), schema)).data;
 		},

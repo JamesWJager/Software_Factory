@@ -25,8 +25,14 @@ const pullSchema = z.object({
 });
 const moveSchema = z.object({
 	ref: z.string(),
+	before: z.string(),
 	after: z.string(),
 	timestamp: z.iso.datetime(),
+});
+const closedSchema = z.object({
+	head: z.object({ sha: z.string() }),
+	labels: z.array(z.object({ name: z.string() })),
+	updated_at: z.iso.datetime(),
 });
 const ruleSchema = z.object({
 	type: z.string(),
@@ -40,8 +46,16 @@ const ruleSchema = z.object({
 		.nullish(),
 });
 
-/** What GitHub answers about a log that this App may not see. */
-const unreadable = ["forbidden", "not-found"];
+/** GitHub may not show its log of the branches. Then there is no such proof. */
+const orNothing = <T>(answer: Promise<T[]>) =>
+	answer.catch((error): T[] => {
+		if (
+			error instanceof GitHubError &&
+			["forbidden", "not-found"].includes(error.kind)
+		)
+			return [];
+		throw error;
+	});
 
 /**
  * Reads what a clearance depends on. `factory` are the logins of the factory's
@@ -90,30 +104,50 @@ export function proposals(
 				id: String(last.id),
 				by: actor?.login ?? "ghost",
 				at: new Date(last.created_at),
+				isReopened: last.isReopened,
 				// An App that acts for an admin can do so without them seeing it.
 				isByAdmin:
 					actor?.type === "User" && !app && (await isAdmin(actor.login)),
 			};
 		},
 
-		async headsOf({ branch, repository }) {
-			if (repository === undefined) return [];
+		async headSince({ head, branch, repository }) {
+			// The owner of a fork can give its name to another repository.
+			if (!isHere(repository)) return undefined;
 			const ref = `refs/heads/${branch}`;
-			const source = isHere(repository) ? client : client.at(repository);
-			// GitHub keeps this log itself. Its first page has the latest moves.
-			const moves = await source
-				.get(`/activity?ref=${encodeURIComponent(ref)}`, moveSchema.array())
-				.catch((error) => {
-					if (error instanceof GitHubError && unreadable.includes(error.kind))
-						return [];
-					throw error;
-				});
-			return moves
-				.filter((move) => move.ref === ref)
-				.map(({ after, timestamp }) => ({
-					head: after,
-					since: new Date(timestamp),
-				}));
+			// The latest move comes first.
+			const [latest] = await orNothing(
+				client.get(
+					`/activity?ref=${encodeURIComponent(ref)}`,
+					moveSchema.array(),
+				),
+			);
+			return latest?.ref === ref && latest.after === head
+				? new Date(latest.timestamp)
+				: undefined;
+		},
+
+		async leftSince(time) {
+			const moves = await orNothing(
+				client.list("/activity?time_period=day", moveSchema),
+			);
+			const closed = await client.get(
+				"/pulls?state=closed&sort=updated&direction=desc&per_page=100",
+				closedSchema.array(),
+			);
+			return [
+				...new Set([
+					...moves
+						.filter(({ timestamp }) => new Date(timestamp) >= time)
+						.map(({ before }) => before),
+					...closed
+						.filter(
+							({ labels, updated_at: updated }) =>
+								labels.some(isClearingLabel) && new Date(updated) >= time,
+						)
+						.map(({ head }) => head.sha),
+				]),
+			].filter((sha) => !/^0+$/.test(sha));
 		},
 
 		async removeLabel(pullRequest) {

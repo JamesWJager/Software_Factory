@@ -87,13 +87,14 @@ export const reviewApp: User = { login: "factory-review[bot]", type: "Bot" };
 
 class LoggedRefs extends Map<string, string> {
 	// The field of a class does not exist yet while its parent is made.
-	readonly #log: (ref: string, after: string) => void;
-	constructor(log: (ref: string, after: string) => void) {
+	readonly #log: (ref: string, before: string, after: string) => void;
+	constructor(log: (ref: string, before: string, after: string) => void) {
 		super();
 		this.#log = log;
 	}
 	override set(ref: string, after: string) {
-		if (this.get(ref) !== after) this.#log(ref, after);
+		const before = this.get(ref) ?? "0".repeat(40);
+		if (before !== after) this.#log(ref, before, after);
 		return super.set(ref, after);
 	}
 }
@@ -129,10 +130,15 @@ export class FakeGitHub {
 	/** Commits made here, the way Git stores them. */
 	readonly rawCommits = new Map<string, string>();
 	/** Every time a reference moved, newest first, as GitHub's log shows it. */
-	readonly moves: { ref: string; after: string; timestamp: string }[] = [];
+	readonly moves: {
+		ref: string;
+		before: string;
+		after: string;
+		timestamp: string;
+	}[] = [];
 	/** Full reference names, such as `refs/heads/main`, to commits. */
-	readonly refs = new LoggedRefs((ref, after) =>
-		this.moves.unshift({ ref, after, timestamp: this.#second() }),
+	readonly refs = new LoggedRefs((ref, before, after) =>
+		this.moves.unshift({ ref, before, after, timestamp: this.#second() }),
 	);
 	readonly labels: {
 		name: string;
@@ -658,9 +664,6 @@ export class FakeGitHub {
 		});
 	}
 
-	/** The log of a fork, which GitHub shows where anybody can read the fork. */
-	readonly forks = new Map<string, FakeGitHub["moves"]>();
-
 	/** The latest commit of a branch, or nothing when it is gone. */
 	branch(name: string) {
 		return this.refs.get(`refs/heads/${name}`);
@@ -691,6 +694,16 @@ export class FakeGitHub {
 							head: { repo: { full_name: this.repository }, ...pull.head },
 						})),
 				};
+			if (query.get("state") === "closed" && !query.has("head"))
+				return {
+					body: [...this.pulls.values()]
+						.filter((pull) => pull.state === "closed")
+						.map((pull) => ({
+							labels: [],
+							updated_at: this.now.toISOString(),
+							...inList(pull),
+						})),
+				};
 			const [owner, branch] = (query.get("head") ?? "").split(":");
 			if (owner !== "acme" || query.get("state") !== "all")
 				throw Error("Unexpected pull request list");
@@ -705,20 +718,12 @@ export class FakeGitHub {
 			const pull = this.pulls.get(Number(n));
 			return pull ? { body: describe(pull) } : notFound;
 		});
-		const logged = (moves: FakeGitHub["moves"], path: string) => ({
-			body: moves.filter(
-				({ ref }) => ref === new URLSearchParams(path.split("?")[1]).get("ref"),
-			),
+		this.route("GET", "/activity", (_, { path }) => {
+			const query = new URLSearchParams(path.split("?")[1]);
+			return {
+				body: this.moves.filter(({ ref }) => (query.get("ref") ?? ref) === ref),
+			};
 		});
-		this.route("GET", "/activity", (_, { path }) => logged(this.moves, path));
-		this.#routes.push([
-			"GET",
-			/^\/repos\/(?!acme\/shop\/)([^/]+\/[^/]+)\/activity$/,
-			([fork = ""], { path }) => {
-				const moves = this.forks.get(fork);
-				return moves ? logged(moves, path) : notFound;
-			},
-		]);
 		this.route("GET", "/pulls/:n/reviews", ([n]) => ({
 			body: this.reviews.get(Number(n)) ?? [],
 		}));

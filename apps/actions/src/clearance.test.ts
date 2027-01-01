@@ -266,28 +266,100 @@ it("waits when GitHub's log does not know the latest commit yet", async () => {
 	expect(passes(world)).toBe(true);
 });
 
-it("reads the log of a fork, and never that of a branch here with its name", async () => {
+it("does not go by the log for a fork, whose owner can give its name away", async () => {
 	const world = await proposed();
-	const at = (after: string) => ({
-		ref: "refs/heads/feature",
-		after,
-		timestamp: world.github.moves[0]?.timestamp ?? "",
-	});
-	Object.assign(world.pull.head, { repo: { full_name: "stranger/shop" } });
-	world.github.forks.set("stranger/shop", [at("e".repeat(40))]);
+	for (const repo of [{ full_name: "stranger/shop" }, null]) {
+		Object.assign(world.pull.head, { repo });
+		world.labeling("owner");
+		await world.tell("schedule");
+		expect(world.gate()).toBeUndefined();
+	}
+});
+
+it("does not cover what was pushed while the pull request was closed", async () => {
+	const world = await proposed();
+	world.pull.state = "closed";
+	// The page of a closed pull request goes on showing its last commit.
+	const hidden = world.push();
+	world.labeling("owner");
+	world.reopen();
+	await world.tell("schedule");
+	expect(world.gate(hidden)).toBeUndefined();
+	expectRefusal(world, "add the label again");
+	world.later();
+	await world.label("owner");
+	expect(passes(world, hidden)).toBe(true);
+});
+
+/** Somebody let a commit through, and GitHub reports nothing that follows. */
+async function unreported() {
+	const world = await proposed();
 	world.labeling("owner");
 	await world.tell("schedule");
-	expect(world.gate()).toBeUndefined();
-	world.github.forks.set("stranger/shop", [at(world.head())]);
-	await world.tell("schedule");
 	expect(passes(world)).toBe(true);
+	return { ...world, first: world.head() };
+}
+it("takes it back from a replaced commit, whatever became of the label", async () => {
+	const off = await unreported();
+	off.push();
+	off.labeling("owner", { action: "unlabeled" });
+	await off.tell("schedule");
+	expect(passes(off, off.first)).toBe(false);
 
-	// Somebody deleted theirs.
-	const gone = await proposed();
-	Object.assign(gone.pull.head, { repo: null });
-	gone.labeling("owner");
-	await gone.tell("schedule");
-	expect(gone.gate()).toBeUndefined();
+	const moved = await unreported();
+	moved.push();
+	moved.labeling("owner", { action: "unlabeled" });
+	moved.labeling("owner");
+	await moved.tell("schedule");
+	expect(passes(moved, moved.first)).toBe(false);
+	expect(passes(moved)).toBe(true);
+
+	const many = await unreported();
+	for (let count = 0; count < 120; count++) many.push();
+	await many.tell("schedule");
+	expect(passes(many, many.first)).toBe(false);
+});
+
+it("takes it back from a closed pull request that nobody reported", async () => {
+	const world = await unreported();
+	world.pull.state = "closed";
+	await world.tell("schedule");
+	expect(passes(world)).toBe(false);
+});
+
+it("does not say that a commit is newer when it does not know", async () => {
+	const world = await proposed();
+	world.withoutLog();
+	world.github.pushedAt.delete(world.head());
+	world.labeling("owner");
+	await world.tell("schedule");
+	expectRefusal(world, "GitHub did not tell the factory");
+});
+
+it("reads the log of exactly this branch", async () => {
+	const world = await proposed();
+	const name = "fix/a&ref=refs/heads/main#1+2";
+	world.push(name, world.base);
+	const other = world.open(51, name);
+	world.labeling("owner", { about: other });
+	await world.tell("schedule");
+	expect(passes(world, world.github.branch(name))).toBe(true);
+
+	// A log that leaves the question for a branch aside tells nothing about it.
+	const mixed = await proposed();
+	const hidden = mixed.push("elsewhere", mixed.head());
+	mixed.labeling("owner");
+	mixed.github.refs.set("refs/heads/feature", hidden);
+	const elsewhere = mixed.github.moves.filter(({ ref }) =>
+		ref.endsWith("elsewhere"),
+	);
+	mixed.github.refuse("GET", "/activity", () => ({
+		status: 200,
+		headers: {},
+		body: elsewhere,
+	}));
+	await mixed.tell("schedule");
+	expect(mixed.gate(hidden)).toBeUndefined();
 });
 
 it("only works for the branch that the merge rule protects", async () => {
@@ -798,7 +870,7 @@ it("counts the second label where GitHub does not know when a commit came", asyn
 	world.withoutLog();
 	world.github.pushedAt.delete(world.head());
 	await world.label("owner");
-	expectRefusal(world, "add the label again");
+	expectRefusal(world, "An admin can add it once more");
 	world.later();
 	await world.label("owner");
 	expect(passes(world)).toBe(true);

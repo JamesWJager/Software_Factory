@@ -10,7 +10,7 @@ import { code } from "./texts.js";
 export type Proposal = {
 	number: number;
 	head: string;
-	/** The branch that it comes from, and where that is. A fork can be gone. */
+	/** The branch that it comes from, and the repository. A fork can be gone. */
 	branch: string;
 	repository: string | undefined;
 	/** Whether it has the label that asks for a clearance. */
@@ -27,6 +27,8 @@ export type Labeling = {
 	at: Date;
 	/** Whether an admin did it by hand, and no App for them. */
 	isByAdmin: boolean;
+	/** Whether somebody closed the pull request and opened it again since. */
+	isReopened: boolean;
 };
 /** What the Git host says about pull requests that wait for a merge. */
 export type Proposals = {
@@ -34,10 +36,15 @@ export type Proposals = {
 	labeling(pullRequest: number): Promise<Labeling | undefined>;
 	removeLabel(pullRequest: number): Promise<void>;
 	/**
-	 * The latest commits that its branch had, newest first, by the Git host's own
-	 * log. None when that cannot be read.
+	 * When its branch got the commit it has now, by the Git host's own log. Nothing
+	 * when that cannot be read, proves nothing or does not know the commit yet.
 	 */
-	headsOf(pull: Proposal): Promise<{ head: string; since: Date }[]>;
+	headSince(pull: Proposal): Promise<Date | undefined>;
+	/**
+	 * Commits that a branch no longer has since some time, and the last ones of
+	 * labeled pull requests that somebody closed or merged.
+	 */
+	leftSince(time: Date): Promise<string[]>;
 	/** Whether the factory made a commit from the work of an agent. */
 	isByAgent(head: string): Promise<boolean>;
 	/**
@@ -92,12 +99,14 @@ const objections = {
 	isElsewhere: `${label} only works on pull requests into the default branch. The factory's merge rule holds back no others.`,
 	isByOther: `Only an admin of this repository can let a pull request through with the label \`${clearingLabel}\`, and they have to add it themselves. A label added by an App or a bot does not count, even when it acts for an admin.`,
 	isFromAbove: `${label} does not help here. The rule that holds this pull request back comes from outside this repository, for example from its organization, and an admin of this repository cannot change it.`,
-	isOutdated: `${label} came off, because it covers only the commit that it was added to, and there is a newer one now. Look at the latest changes. If they can go in without a factory review, an admin can add the label again.`,
-	isUnclear: `${label} came off, because GitHub did not tell the factory which commit it was added to. An admin can add it once more. If it comes off again, turn the factory's merge rule off to merge this pull request, and then on again.`,
+	isOutdated: `${label} came off, because it covers only the commit that it was added to, and the pull request has changed since. Look at the latest changes. If they can go in without a factory review, an admin can add the label again.`,
+	isUnclear: `${label} came off, because GitHub did not tell the factory which commit it was added to. An admin can add it once more. If it comes off again, for example because this pull request comes from a fork of a public repository, turn the factory's merge rule off to merge it, and then on again.`,
 };
 
 /** GitHub may take this long to say which commit got a label. */
 const patience = 3_600_000;
+/** How far the hourly look goes back, in case one or two of them failed. */
+const memory = 3 * 3_600_000;
 
 /**
  * Lets an admin clear a pull request that the factory did not open. The label
@@ -156,7 +165,7 @@ export function clearanceSteps({
 		given: Given | undefined,
 	): Promise<keyof typeof objections | "early" | undefined> => {
 		const { number, head, isFromFactory, isIntoDefault } = pull;
-		const { by, at, isByAdmin } = labeling;
+		const { by, at, isByAdmin, isReopened } = labeling;
 		// It may have decided on this commit, or made it, for a pull request that is
 		// closed now and can be opened again.
 		if (
@@ -168,16 +177,19 @@ export function clearanceSteps({
 		if (!isIntoDefault) return "isElsewhere";
 		if (!isByAdmin) return "isByOther";
 		if (await proposals.isRuleFromAbove()) return "isFromAbove";
+		// While it is closed, its page does not show what is pushed.
+		if (isReopened) return "isOutdated";
 		const known = shown.findLast(isFor(number, labeling));
 		if (known) return stands(known) ? undefined : "isOutdated";
 		// The history of a label does not name a commit. The log of the branch shows
 		// which one it had then. Both only know the second.
-		const [latest] = await proposals.headsOf(pull);
-		if (latest?.head === head)
-			return latest.since < at ? undefined : "isOutdated";
+		const since = await proposals.headSince(pull);
+		if (since) return since < at ? undefined : "isOutdated";
 		// Without the log, GitHub's report at that moment says so, if it arrives. The
 		// commit may already be a newer one by then.
-		if (at.getTime() <= (await reviews.pushedAt(head))) return "isOutdated";
+		const pushed = await reviews.pushedAt(head);
+		if (at.getTime() <= pushed)
+			return Number.isFinite(pushed) ? "isOutdated" : "isUnclear";
 		if (given?.head === head && given.by === by && given.at >= at)
 			return undefined;
 		return Date.now() - at.getTime() < patience ? "early" : "isUnclear";
@@ -279,7 +291,7 @@ export function clearanceSteps({
 			// Without any check, GitHub may not know when this commit came. Then the
 			// next label would not count either.
 			if (
-				(objection === "isOutdated" || objection === "isUnclear") &&
+				objection === "isUnclear" &&
 				(await reviews.pushedAt(head)) === Number.POSITIVE_INFINITY
 			)
 				await withdraw(head, {
@@ -288,12 +300,6 @@ export function clearanceSteps({
 					state: "waiting",
 				});
 			await proposals.removeLabel(number);
-			if (objection === "isOutdated") {
-				// GitHub may not have reported that a newer one replaced it.
-				const heads = await proposals.headsOf(pull);
-				const covered = heads.find(({ since }) => since < labeling.at);
-				if (covered && covered.head !== head) await release(covered.head);
-			}
 			return { note: `The label on #${number} does not count: ${objection}` };
 		}
 
@@ -323,11 +329,15 @@ export function clearanceSteps({
 	}: Occasion = {}): Promise<string | undefined> {
 		const notes: string[] = [];
 		const problems: string[] = [];
-		const attempt = async (number: number, action: () => Promise<void>) => {
+		const attempt = async (
+			about: number | string,
+			action: () => Promise<void>,
+		) => {
 			try {
 				await action();
 			} catch (error) {
-				problems.push(`#${number}: ${messageOf(error)}`);
+				const name = typeof about === "number" ? `#${about}` : about;
+				problems.push(`${name}: ${messageOf(error)}`);
 			}
 		};
 
@@ -357,6 +367,21 @@ export function clearanceSteps({
 			!open.some(({ number }) => number === pullRequest)
 		)
 			await attempt(pullRequest, () => releaseUnmerged(pullRequest));
+
+		// GitHub may not have reported that a commit was replaced, or that its pull
+		// request was closed. In public repositories it never does.
+		if (everywhere)
+			await attempt("Earlier commits", async () => {
+				for (const head of await proposals.leftSince(
+					new Date(Date.now() - memory),
+				))
+					await attempt(head, async () => {
+						const latest = (await shownOn(head)).at(-1);
+						if (!stands(latest)) return;
+						const { mergeCommit } = await pulls.read(latest.pullRequest);
+						if (!mergeCommit) await release(head);
+					});
+			});
 
 		// While this ran, somebody may have pushed, taken the label off or closed
 		// it, or merges were paused. Their own runs saw nothing to take back yet.
