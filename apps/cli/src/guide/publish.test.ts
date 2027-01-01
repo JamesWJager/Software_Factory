@@ -129,6 +129,84 @@ it("pushes nothing the person did while the guide waited", async () => {
 	expect(world.git("log", "--format=%s", "origin/main")).toBe("Start");
 });
 
+/** A project in use: its rule is on, and a limit changed here. */
+async function inUse() {
+	await world.walk(...everything);
+	const [ruleset] = world.github.rulesets;
+	if (!ruleset) throw Error("No rule");
+	const turn = (enforcement: "active" | "disabled") => {
+		ruleset.enforcement = enforcement;
+		world.protectMain(enforcement === "active");
+		return "";
+	};
+	const config = ".factory/config.yml";
+	world.write(
+		config,
+		world.read(config).replace("PerTicket: 5", "PerTicket: 6"),
+	);
+	turn("active");
+	return turn;
+}
+const untilPushed: Answer[] = [
+	[/number/, "1"],
+	[/after you edited it/, ""],
+	...keepSaved,
+	[/together with what I do/, "yes"],
+];
+const openRules: Answer = [/open it in your browser/, ""];
+
+it("has the rule turned off for a push that it would refuse, and on again", async () => {
+	const turn = await inUse();
+	const { ending, text } = await world.walk(
+		...untilPushed,
+		openRules,
+		[/look again/, () => turn("disabled")],
+		openRules,
+		// Somebody who only presses Enter is asked again.
+		[/look again/, ""],
+		openRules,
+		[/look again/, () => turn("active")],
+		test,
+	);
+	expect(ending).toBe("finished");
+	expect(text).toContain("It refuses these files");
+	expect(text).not.toContain("Use a pull request instead");
+	expect(text).toContain("is still off. Turn it on again");
+	expect(text).toContain("is on, so nobody can merge before");
+	expect(text).not.toContain("set it to Active and press");
+	expect(elsewhere()).toEqual([]);
+	expect(world.git("show", "origin/main:.factory/config.yml")).toContain(
+		"PerTicket: 6",
+	);
+});
+
+it("says how to merge its pull request while the rule holds it back", async () => {
+	const turn = await inUse();
+	Object.assign(world.github.rulesets[0] ?? {}, { enforcement: "disabled" });
+	// Another rule of the project takes only pull requests.
+	await world.walk(...untilPushed, [/number/, "2"], openRules);
+	const branch = world.git("branch", "--show-current");
+	world.propose(branch);
+	turn("active");
+	const { ending, text } = await world.walk(
+		openRules,
+		[
+			/number/,
+			() => {
+				turn("disabled");
+				world.squash(branch);
+				return "1";
+			},
+		],
+		openRules,
+		[/look again/, () => turn("active")],
+	);
+	expect(ending).toBe("stopped");
+	expect(text).toContain("GitHub does not let you merge this one");
+	expect(text).toContain("The pull request is merged");
+	expect(text).toContain("is still off. Turn it on again");
+});
+
 /** Walks until GitHub refuses the push, and the guide asks how to go on. */
 const untilRefused: Answer[] = [
 	suggested,

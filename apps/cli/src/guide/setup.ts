@@ -28,6 +28,7 @@ import {
 import { Approval, approveTheRest, publish } from "./publish.js";
 import {
 	hasSecret,
+	isRuleOn,
 	prepareGitHub,
 	saveSecret,
 	turnRuleOff,
@@ -412,12 +413,19 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	await writeFiles(walk, project, choices, factory);
 
 	start(6);
+	let isRuleActive = false;
 	if (reviews) {
 		await prepareGitHub(walk, project, choices.config);
+		isRuleActive = await isRuleOn(project);
+	}
+	if (isRuleActive)
+		walk.say(
+			`The rule "${rulesetName}" is on, so nobody can merge before the factory is done.`,
+		);
+	else if (reviews)
 		walk.say(
 			`The rule "${rulesetName}" stays off for now, so you have nothing to do there yet. You turn it on when your first ticket has worked, because it holds back every pull request until the factory has reported on it.`,
 		);
-	}
 	const { goesOn, untouched } = await ticketsAtStart(project, choices);
 	walk.say(
 		goesOn.length
@@ -442,16 +450,17 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	walk.say(passed === false ? "After the test passes:" : "What comes next:");
 	walk.steps([
 		"Write a small first ticket with clear acceptance criteria. Give it the label ready-for-agent when it may start. From then on it costs money, up to your limits.",
-		...(reviews
+		...(reviews && !isRuleActive
 			? [
 					`When that ticket worked, open the rule "${rulesetName}", set it to Active and press "Save changes". Then nobody can merge before the factory is done. The rule holds back pull requests by people too.`,
 				]
 			: []),
 	]);
 	walk.show(
-		[pages(project).issues, ...(reviews ? [pages(project).rules] : [])].join(
-			"\n",
-		),
+		[
+			pages(project).issues,
+			...(reviews && !isRuleActive ? [pages(project).rules] : []),
+		].join("\n"),
 	);
 	walk.say(
 		"Start this guide again whenever you want to check the setup, change it or remove the factory.",
