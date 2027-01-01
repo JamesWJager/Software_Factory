@@ -16,19 +16,28 @@ import { hasSecret, saveSecret } from "./settings.js";
 import type { Problem, Walk } from "./walk.js";
 
 export type AppRole = "engineering" | "review";
+/** The guide names each App the same way everywhere, and says whose work it carries. */
 const roles = {
 	engineering: {
+		label: "engineering App",
+		an: "an engineering App",
+		agents: "the agents that write code",
 		setting: "engineering-app-id",
 		suffix: "engineering",
 		secret: "FACTORY_ENGINEERING_KEY",
-		description: "Publishes the changes of the software factory",
+		description:
+			"Engineering App of the software factory, for the agents that write code",
 		other: "review",
 	},
 	review: {
+		label: "review App",
+		an: "a review App",
+		agents: "the agents that review code",
 		setting: "review-app-id",
 		suffix: "review",
 		secret: "FACTORY_REVIEW_KEY",
-		description: "Publishes the reviews of the software factory",
+		description:
+			"Review App of the software factory, for the agents that review code",
 		other: "engineering",
 	},
 } as const satisfies Record<
@@ -71,6 +80,7 @@ export function newAppPage(project: Project, role: AppRole) {
 async function askAppId(
 	walk: Walk,
 	question: string,
+	role: AppRole,
 	taken: number | undefined,
 	current?: number,
 ) {
@@ -86,17 +96,17 @@ async function askAppId(
 			walk.warn("An App ID is a number, such as 1234567.");
 		else if (id === taken)
 			walk.warn(
-				"That is the App you already connected. The factory needs two different ones, because GitHub lets no App approve its own pull request.",
+				`App ${id} is already your ${roles[roles[role].other].label}. This step needs another App, for ${roles[role].agents}, because GitHub lets no App approve its own pull request.`,
 			);
 		else return id;
 	}
 }
 
 /** Reads the file GitHub gave out. What it holds is never shown. */
-async function askKey(walk: Walk) {
+async function askKey(walk: Walk, role: AppRole) {
 	for (;;) {
 		const typed = await walk.ask(
-			"Drag the .pem file into this window, or type its path:",
+			`Drag the .pem file of the ${roles[role].label} into this window, or type its path:`,
 		);
 		if (!typed.trim()) continue;
 		if (/-----BEGIN|PRIVATE KEY/.test(typed)) {
@@ -124,33 +134,33 @@ function problemOf(
 	{ repository }: Project,
 	{ role, appId, page }: { role: AppRole; appId: number; page: string },
 ): Problem | undefined {
+	const { label, other } = roles[role];
 	if (found.status === "suspended")
 		return {
-			text: `App ${appId} is suspended on ${repository}. End that on the page of its installation.`,
+			text: `Your ${label}, App ${appId}, is suspended on ${repository}. End that on the page of its installation.`,
 			page,
 		};
 	if (found.status !== "installed")
 		return {
-			text: `The key is right, but App ${appId} is not installed on ${repository} yet.`,
+			text: `The key is right, but your ${label}, App ${appId}, is not installed on ${repository} yet.`,
 			steps: [
-				'Press "Edit" next to the App, then "Install App" on the left.',
+				`Press "Edit" next to your ${label}, then "Install App" on the left.`,
 				`Choose "Only select repositories" and pick ${repository}.`,
 			],
 			page,
 		};
 	const missing = missingPermissions(role, found.permissions);
 	if (!Object.keys(missing).length) return undefined;
-	const { other } = roles[role];
 	const fitsOther = !Object.keys(missingPermissions(other, found.permissions))
 		.length;
 	return {
-		text: `App ${appId} still needs these permissions: ${listed(missing)}.${
+		text: `To be your ${label}, App ${appId} still needs these permissions: ${listed(missing)}.${
 			fitsOther
-				? ` It looks like the App for the ${other} part. If you mixed them up, stop with Ctrl+C, start again and type the other App ID.`
+				? ` It looks like your ${roles[other].label}. If you mixed them up, stop with Ctrl+C, start again and type the App ID of your ${label}.`
 				: ""
 		}`,
 		steps: [
-			'Press "Edit" next to the App, then "Permissions & events" on the left.',
+			`Press "Edit" next to your ${label}, then "Permissions & events" on the left.`,
 			'Under "Repository permissions", set what is missing. Then save at the bottom.',
 			'Press "Install App" on the left, then the gear, and accept the new permissions.',
 		],
@@ -165,8 +175,9 @@ async function verifyApp(
 	target: { role: AppRole; appId: number; page: string },
 ) {
 	const { repository } = project;
-	const { appId, page } = target;
-	let file = await askKey(walk);
+	const { role, appId, page } = target;
+	const { label, other } = roles[role];
+	let file = await askKey(walk, role);
 	for (;;) {
 		const found = await checkApp({
 			transport: walk.machine.github,
@@ -177,9 +188,9 @@ async function verifyApp(
 		});
 		if (found.status === "wrong-key") {
 			walk.warn(
-				`GitHub does not accept this key for App ${appId}. It may belong to your other App, or somebody deleted it. A wrong clock on this computer also causes this.`,
+				`GitHub does not accept this key for your ${label}, App ${appId}. It may belong to your ${roles[other].label}, or somebody deleted it. A wrong clock on this computer also causes this.`,
 			);
-			file = await askKey(walk);
+			file = await askKey(walk, role);
 			continue;
 		}
 		let problem = problemOf(found, project, target);
@@ -191,7 +202,7 @@ async function verifyApp(
 				problem = {
 					text: "This is how to limit it.",
 					steps: [
-						'Press "Edit" next to the App, then "Install App" on the left, then the gear.',
+						`Press "Edit" next to your ${label}, then "Install App" on the left, then the gear.`,
 						`Choose "Only select repositories", pick ${repository} and any other project that uses this App, and save.`,
 					],
 					page,
@@ -200,7 +211,7 @@ async function verifyApp(
 		if (!problem) {
 			if (found.status === "installed")
 				walk.done(
-					`Signed in as ${found.slug}. It is installed on ${repository} and may do all it needs to`,
+					`Signed in as ${found.slug}, your ${label}. It is installed on ${repository} and may do all it needs to`,
 				);
 			return file;
 		}
@@ -216,7 +227,7 @@ export async function connectApp(
 	choices: Choices,
 	role: AppRole,
 ) {
-	const { setting, secret: usualName, other } = roles[role];
+	const { setting, secret: usualName, other, label, an } = roles[role];
 	const { apps } = pages(project);
 	const identity = () => choices.config.identities[role];
 	const secretName = () => identity()?.privateKeySecret ?? usualName;
@@ -225,22 +236,29 @@ export async function connectApp(
 
 	const hasKey = await hasSecret(project, trustedEnvironment, secretName());
 	if (known && hasKey) {
-		walk.done(`App ${known} is chosen, and GitHub has a key for it`);
+		walk.done(`Your ${label} is App ${known}, and GitHub has a key for it`);
 		walk.say(
 			"GitHub shows nobody a saved key, so I can't look at it. If you stopped while you replaced it, please replace it again. The test at the end tries it.",
 		);
 		const isReplaced = await walk.orType(
-			"Press Enter to keep both, or type replace for another App or key:",
+			`Press Enter to keep both, or type replace for another ${label} or key:`,
 			"replace",
 		);
 		if (!isReplaced) return;
 	}
 
+	if (!known) {
+		walk.say(
+			'This page lists the Apps you already have. The App ID is behind "Edit":',
+		);
+		walk.show(apps);
+	}
 	let appId = await askAppId(
 		walk,
 		known
-			? `Press Enter to go on with App ${known}, or type the App ID of another one:`
-			: "If you already have an App for this, type its App ID. Otherwise press Enter, and we make one:",
+			? `Press Enter to go on with App ${known} as your ${label}, or type the App ID of another one:`
+			: `If you already have ${an}, type its App ID. Otherwise press Enter, and we make one:`,
+		role,
 		otherId,
 		known,
 	);
@@ -248,7 +266,7 @@ export async function connectApp(
 	if (isNew) {
 		walk.say("GitHub has a form for this, and I fill it in. On that page:");
 		walk.steps([
-			"If GitHub says the name is taken, choose another one. Any name works.",
+			`If GitHub says the name is taken, choose another one. Keep the word ${role} in it, so that you can tell your two Apps apart.`,
 			'Leave everything else as it is, and press "Create GitHub App" at the bottom.',
 			'On the page that follows, copy the number next to "App ID".',
 		]);
@@ -259,21 +277,26 @@ export async function connectApp(
 		await walk.openPage(newAppPage(project, role), "The form");
 	}
 	while (appId === undefined)
-		appId = await askAppId(walk, "Type the App ID:", otherId);
+		appId = await askAppId(
+			walk,
+			`Type the App ID of the ${label}:`,
+			role,
+			otherId,
+		);
 	const answers = { [setting]: String(appId) };
 	// A saved key belongs to the App before, until the new one takes its place.
 	if (!hasKey) await choices.set(answers);
 	walk.say(
 		isNew
 			? "Now two more things, on the same page:"
-			: `Two things on the page of App ${appId}:`,
+			: `Two things on the page of your ${label}, App ${appId}:`,
 	);
 	walk.steps([
-		'Scroll down to "Private keys" and press "Generate a private key". Your browser saves a file that ends in .pem.',
+		`Scroll down to "Private keys" and press "Generate a private key". Your browser saves a file that ends in .pem.${isNew ? "" : " If you still have such a file of this App, you can use that one instead."}`,
 		`Press "Install App" on the left, then "Install", or the gear if it is installed already. Choose "Only select repositories", pick ${project.repository} and save.`,
 	]);
 	if (!isNew)
-		await walk.openPage(apps, 'Your Apps. Press "Edit" next to the right one');
+		await walk.openPage(apps, `Your Apps. Press "Edit" next to your ${label}`);
 	const { path, key } = await verifyApp(walk, project, {
 		role,
 		appId,
@@ -288,7 +311,7 @@ export async function connectApp(
 	});
 	await choices.set(answers);
 	walk.say(
-		"Nobody needs the file any more. You can always make a new key on the page of the App.",
+		`Nobody needs the file any more. You can always make a new key on the page of the ${label}.`,
 	);
 	if (await walk.confirm(`Should I delete ${path}?`)) {
 		rmSync(path);

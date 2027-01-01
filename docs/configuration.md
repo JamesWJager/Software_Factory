@@ -48,8 +48,10 @@ given; it does not verify that the file comes from a trusted revision.
 
 ## Connect the GitHub Apps
 
-The factory acts on GitHub as two Apps: `engineering` publishes changes and manages
-tickets, and `review` publishes reviews and checks. They must have different App IDs
+The factory acts on GitHub as two Apps. The `engineering` App publishes the work
+of the agents that write code, and manages tickets. The `review` App publishes the work
+of the agents that review code, and the checks. Many agents can do both, so what an agent did
+decides which App publishes it, not its name. The two Apps must have different App IDs
 and keys, because GitHub does not let the App that publishes a pull request approve it.
 Neither key may be the provider credential, which agents receive. Giving individual
 specialists their own App is not supported yet. Keep each private key

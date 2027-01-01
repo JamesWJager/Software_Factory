@@ -78,14 +78,16 @@ export const settings = {
 		optional: true,
 	},
 	"engineering-app-id": {
-		question: "ID of the GitHub App that publishes changes",
+		question:
+			"App ID of the engineering App on GitHub, for the agents that write code",
 		path: ["identities", "engineering", "appId"],
 		clear: ["identities", "engineering"],
 		parse: Number,
 		optional: true,
 	},
 	"review-app-id": {
-		question: "ID of the other GitHub App, which publishes reviews",
+		question:
+			"App ID of the review App on GitHub, for the agents that review code. It has to be another App",
 		path: ["identities", "review", "appId"],
 		clear: ["identities", "review"],
 		parse: Number,

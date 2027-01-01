@@ -193,8 +193,8 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/already have an App/, "Iv23abc"],
-		[/already have an App/, "11"],
+		[/already have an engineering App/, "Iv23abc"],
+		[/already have an engineering App/, "11"],
 		[/open it in your browser/, ""],
 		[/\.pem file/, join(world.folder, "none.pem")],
 		[/\.pem file/, join(world.project, "package.json")],
@@ -231,23 +231,39 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 			},
 		],
 		[/delete/, "no"],
-		[/already have an App/, "11"],
+		[/already have a review App/, "11"],
 	);
 	for (const said of [
 		"That is the Client ID",
 		"There is no file at",
 		"holds no key of an App",
 		"That is the key itself",
-		"GitHub does not accept this key for App 11",
+		"GitHub does not accept this key for your engineering App, App 11",
 		"not installed on acme/shop yet",
 		"Contents: Read and write, Issues: Read and write",
-		"It looks like the App for the review part",
+		"It looks like your review App",
 		"installed on all your repositories",
-		"That is the App you already connected",
+		"App 11 is already your engineering App",
 	])
 		expect(text).toContain(said);
 	expect(world.saved.size).toBe(1);
 	expect(existsSync(join(world.folder, "right.private-key.pem"))).toBe(true);
+});
+
+it("says for which agents each App is wherever it asks for one", async () => {
+	const { text } = await world.walk(...everything);
+	for (const [name, agents] of [
+		["engineering", "agents that write code"],
+		["review", "agents that review code"],
+	]) {
+		expect(text).toContain(`The ${name} App, for the ${agents}`);
+		expect(text).toContain(`Type the App ID of the ${name} App:`);
+		expect(text).toContain(`Drag the .pem file of the ${name} App`);
+		expect(text).toContain(`your ${name} App. It is installed on`);
+	}
+	const again = await world.walk([/number/, "1"], suggested, [/keep both/, ""]);
+	expect(again.text).toContain("Your engineering App is App 11");
+	expect(again.text).toContain("another review App or key");
 });
 
 it("takes only a complete Claude key that Anthropic accepts", async () => {
@@ -353,7 +369,7 @@ it("leaves a configuration to the person who wrote it", async () => {
 	const { text } = await world.walk(
 		[/type again after you edited/, ""],
 		github,
-		[/already have an App/, "11"],
+		[/already have an engineering App/, "11"],
 		[
 			/look again/,
 			() => {

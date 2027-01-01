@@ -366,7 +366,7 @@ export const newApp = (
 	role: "engineering" | "review",
 	key: { privateKey: string },
 ): Answer[] => [
-	[/already have an App/, ""],
+	[/already have an? \w+ App/, ""],
 	[/open it in your browser/, ""],
 	[/Type the App ID/, String(id)],
 	[/\.pem file/, (world) => world.saveKey(role, key)],

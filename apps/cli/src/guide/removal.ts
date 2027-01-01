@@ -26,7 +26,7 @@ function showWhatStays(walk: Walk, project: Project) {
 	const { environments, apps, rules } = pages(project);
 	walk.steps([
 		`Your keys, in the environments factory-trusted and factory-agents. Deleting an environment deletes its keys: ${environments}`,
-		`The two Apps: ${apps}`,
+		`The engineering App and the review App: ${apps}`,
 		`The rule "${rulesetName}": ${rules}`,
 		"The labels of the factory. They do nothing by themselves.",
 	]);

@@ -33,8 +33,8 @@ It first checks that both folders are clean and up to date. Then it goes through
 | --- | --- |
 | 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter to use all of it, or type the number of a choice to change that one |
 | 2. GitHub | It creates the labels and the two environments that will hold your keys |
-| 3. First App | It opens GitHub's form for the App that writes the changes, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
-| 4. Second App | The same for the App that publishes the reviews |
+| 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. If you already have one, type its App ID. Otherwise the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
+| 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
 | 6. Your project | It writes the factory's files, commits only them, and pushes. If a rule protects your default branch, it uses a pull request |
 | 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless tickets are already waiting, and it tells you if there are any |
@@ -47,9 +47,9 @@ It first checks that both folders are clean and up to date. Then it goes through
 
 ### Check, change or remove it later
 
-Start the guide again with the same command. It asks whether you want to go through the setup again or remove the factory. Going through it again finds what is missing, and lets you replace an App or a key.
+Start the guide again with the same command. It asks whether you want to go through the setup again or remove the factory. Going through it again finds what is missing, and lets you replace the engineering App, the review App or a key.
 
-The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the Apps, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
+The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
 
 ## Choose an entry point
 
@@ -108,7 +108,7 @@ Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name
 | Setting | What is created |
 | --- | --- |
 | Labels | One for each ticket state |
-| Environment `factory-trusted` | Holds the App keys. Only jobs on the default branch can use it |
+| Environment `factory-trusted` | Holds the keys of the engineering App and the review App. Only jobs on the default branch can use it |
 | Environment `factory-agents` | Holds the provider credential, with the same limit |
 | Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. Its rule "Require branches to be up to date before merging" follows [your choice](configuration.md#choose-whether-pull-requests-must-be-up-to-date). It starts turned off |
 
