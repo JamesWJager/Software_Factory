@@ -19,6 +19,83 @@
 			"runId": "actions-53189695475-1",
 			"from": "ready-for-agent",
 			"to": "in-progress"
+		},
+		{
+			"type": "run-started",
+			"at": "2027-01-01T19:43:44.070Z",
+			"runId": "actions-53189695475-1",
+			"task": "implement",
+			"agent": "general",
+			"initiator": "JamesWJager",
+			"permissions": [
+				"read-source",
+				"edit-files",
+				"run-tests",
+				"propose-tickets"
+			],
+			"provider": "claude-code",
+			"limits": {
+				"aiCost": 5,
+				"runtimeSeconds": 4500
+			},
+			"revision": "8d74f2b9b8a6ac114bd1e65fa51f265f6a475280",
+			"projectRevision": "8d74f2b9b8a6ac114bd1e65fa51f265f6a475280",
+			"factoryRevision": "b57156e897d548cb1df01df7a241e688884546b3",
+			"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+			"sources": [
+				{
+					"kind": "agent",
+					"name": "general",
+					"origin": "factory",
+					"version": "0.1.0",
+					"digest": "902d5c8270aa6678bf24585835897522a83665b3e9a887cd0ebd03968d623097"
+				},
+				{
+					"kind": "guidance",
+					"name": "AGENTS.md",
+					"origin": "project",
+					"digest": "bcf50b0c3be999bb2a4d5fb820ce1b60c6f5f5fe01e5015f41a03d214eed7c31"
+				},
+				{
+					"kind": "skill",
+					"name": "codebase-design",
+					"origin": "factory",
+					"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+				},
+				{
+					"kind": "skill",
+					"name": "tdd",
+					"origin": "factory",
+					"digest": "e40a9b9e45219555cb06ff82133d74748811f35ae92b54abb2b1f0eed085337d"
+				},
+				{
+					"kind": "skill",
+					"name": "code-review",
+					"origin": "factory",
+					"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+				},
+				{
+					"kind": "skill",
+					"name": "implement",
+					"origin": "factory",
+					"digest": "c84861cf6c9e4041c2e76d663331b44610068f5607dac3d75a35c70e080bab97"
+				},
+				{
+					"kind": "skill",
+					"name": "diagnosing-bugs",
+					"origin": "factory",
+					"digest": "033cd47ca2199a39f966f54bbb1de67ae1b667fdf9311c2b6ef36b6f2489bb0e"
+				},
+				{
+					"kind": "skill",
+					"name": "pr",
+					"origin": "factory",
+					"digest": "de0b065444ffefc1fcecab369c780f759cee0a51269306a8aa92d031d327c7e8"
+				}
+			],
+			"instructionsDigest": "59598a193f6d24b1d02da3a958574c52abbb69fe4d0194f2963a3899d475393f",
+			"promptDigest": "bc58585a4e4e7e444f0235e17597c7aca9e814af9e20cbf4ed37cc7cd752df80",
+			"contentDigest": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae"
 		}
 	]
 }
