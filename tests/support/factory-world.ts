@@ -42,12 +42,16 @@ export function temporary() {
 	roots.push(root);
 	return root;
 }
+/** Git tidies up in the background, which a copy of the folder can run into. */
+const settings = [
+	...["-c", "user.name=x", "-c", "user.email=x@localhost"],
+	...["-c", "maintenance.auto=false"],
+];
 export const git = (cwd: string, ...args: string[]) =>
-	execFileSync(
-		"git",
-		["-c", "user.name=x", "-c", "user.email=x@localhost", ...args],
-		{ cwd, encoding: "utf8" },
-	).trim();
+	execFileSync("git", [...settings, ...args], {
+		cwd,
+		encoding: "utf8",
+	}).trim();
 export function write(root: string, path: string, content: string) {
 	mkdirSync(dirname(join(root, path)), { recursive: true });
 	writeFileSync(join(root, path), content);
