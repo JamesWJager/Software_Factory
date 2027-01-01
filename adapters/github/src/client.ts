@@ -78,6 +78,21 @@ export function createClient(options: {
 		return url.search;
 	}
 
+	async function graphql<T>(
+		query: string,
+		variables: object,
+		schema: z.ZodType<T>,
+	): Promise<T> {
+		const call = request("POST", "/graphql", { query, variables });
+		const { response, data } = await perform(call, graphqlSchema);
+		if (data.errors?.length)
+			throw GitHubError.refused(response, call, data.errors, now());
+		const parsed = schema.safeParse(data.data);
+		if (!parsed.success)
+			throw Error("Unexpected answer from GitHub to /graphql");
+		return parsed.data;
+	}
+
 	let repositoryId: Promise<string> | undefined;
 
 	return {
@@ -104,23 +119,10 @@ export function createClient(options: {
 			});
 		},
 		/** Does what only the GraphQL API can. It counts as a write. */
-		async mutate<T>(
-			query: string,
-			input: unknown,
-			schema: z.ZodType<T>,
-		): Promise<T> {
-			const mutation = request("POST", "/graphql", {
-				query,
-				variables: { input },
-			});
-			const { response, data } = await perform(mutation, graphqlSchema);
-			if (data.errors?.length)
-				throw GitHubError.refused(response, mutation, data.errors, now());
-			const parsed = schema.safeParse(data.data);
-			if (!parsed.success)
-				throw Error("Unexpected answer from GitHub to /graphql");
-			return parsed.data;
-		},
+		mutate: <T>(query: string, input: unknown, schema: z.ZodType<T>) =>
+			graphql(query, { input }, schema),
+		/** Reads what the REST API would need many requests for. */
+		query: graphql,
 		/** Reads a whole list, or fails. It never returns only part of one. */
 		async list<T>(
 			path: string,

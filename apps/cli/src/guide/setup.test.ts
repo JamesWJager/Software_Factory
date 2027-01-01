@@ -255,6 +255,145 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 	expect(existsSync(join(world.folder, "right.private-key.pem"))).toBe(true);
 });
 
+it("offers the Apps that another project of the same owner uses", async () => {
+	world.addApp(4711, "engineering");
+	world.addApp(4712, "review");
+	world.addNeighbor(
+		"blog",
+		{ engineering: 4711, review: 4712 },
+		{
+			checkSuites: [{ id: 4712, slug: "acme-review" }],
+			comments: [null, { id: 4711, slug: "acme-engineering" }],
+		},
+	);
+	const { text } = await world.walk(
+		suggested,
+		github,
+		[/its number.*Enter to make a new one/, "1"],
+		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		[/delete/, "no"],
+		[/its number.*Enter to make a new one/, "1"],
+		[/\.pem file/, () => world.saveKey("review", reviewKey)],
+		[/delete/, "no"],
+	);
+	const [engineeringPart, reviewPart = ""] = text.split("Step 4 of 7");
+	expect(engineeringPart).toContain("acme-engineering, App 4711, used by blog");
+	expect(engineeringPart).not.toContain("4712");
+	expect(reviewPart).toContain("acme-review, App 4712, used by blog");
+	expect(reviewPart).not.toContain("App 4711");
+	const draft = world.read(".git/software-factory-draft.yml");
+	expect(draft).toContain("appId: 4711");
+	expect(draft).toContain("appId: 4712");
+	expect(world.opened).toEqual([]);
+});
+
+it("offers each App only for the part it has in every project", async () => {
+	world.addNeighbor("blog", { engineering: 4711, review: 4712 });
+	// Without a name too, when GitHub refuses to say what was active there.
+	world.addNeighbor("silent", { engineering: 4718 }, { isSilent: true });
+	world.addNeighbor("wiki", { engineering: 4711, review: 4714 });
+	world.addNeighbor("mixed", { engineering: 4714, review: 4715 });
+	world.addNeighbor(
+		"later",
+		{},
+		{
+			config: "newSetting: 1\nidentities: {engineering: {appId: 4716}}\n",
+		},
+	);
+	world.addNeighbor("broken", {}, { config: "identities: [" });
+	world.addNeighbor("odd", {}, { config: "identities: {engineering: 7}" });
+	world.addNeighbor("empty", {}, { config: "" });
+	world.addNeighbor("copy", { engineering: 4717 }, { isFork: true });
+	world.addApp(4716, "engineering");
+	const { text } = await world.walk(
+		suggested,
+		github,
+		[/its number/, "4"],
+		[/its number/, "3"],
+		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		[/delete/, "no"],
+		[/its number/, "4716"],
+		[/its number/, "4713"],
+	);
+	const [engineeringPart = "", reviewPart = ""] = text.split("Step 4 of 7");
+	const offered = (part: string) =>
+		[...part.matchAll(/^.*App (\d+), used by .*$/gm)].map(([line]) => line);
+	expect(offered(engineeringPart)).toEqual([
+		"App 4711, used by blog and wiki",
+		"App 4718, used by silent",
+		"App 4716, used by later",
+	]);
+	expect(engineeringPart).toContain("! There is no number 4 in this list");
+	expect(offered(reviewPart)).toEqual([
+		"App 4712, used by blog",
+		"App 4715, used by mixed",
+	]);
+	expect(reviewPart).toContain("App 4716 is already your engineering App");
+	expect(world.read(".git/software-factory-draft.yml")).toContain("4713");
+});
+
+it("looks through many repositories and does not fill the screen", async () => {
+	for (let number = 1; number <= 150; number++)
+		world.neighbors.set(`other-${number}`, {});
+	for (let number = 1; number <= 12; number++)
+		world.addNeighbor(`shop-${number}`, { engineering: 5000 + number });
+	for (const name of ["a", "b", "c"])
+		world.addNeighbor(name, { engineering: 5001 });
+	const { text } = await world.walk(suggested, github);
+	expect(text).toContain("App 5001, used by shop-1, a and 2 more");
+	expect(text).toContain("App 5009, used by shop-9");
+	expect(text).not.toContain("App 5010");
+	expect(world.searches).toHaveLength(2);
+});
+
+it.each([
+	[
+		"finds no App",
+		() => world.addNeighbor("blog", {}, { config: "version: 1" }),
+		"I found none there",
+	],
+	[
+		"may not look",
+		() => {
+			world.searchAnswer = () => ({
+				status: 403,
+				headers: {},
+				body: { message: "Resource protected by organization SAML" },
+			});
+		},
+		"! I could not look",
+	],
+	[
+		"is refused inside an answer",
+		() => {
+			world.searchAnswer = () => ({
+				status: 200,
+				headers: {},
+				body: { data: null, errors: [{ message: "Something went wrong" }] },
+			});
+		},
+		"Something went wrong",
+	],
+	[
+		"gets an answer it does not know",
+		() => {
+			world.searchAnswer = () => ({
+				status: 200,
+				headers: {},
+				body: { data: { repositoryOwner: null } },
+			});
+		},
+		"! I could not look",
+	],
+])("asks as before when it %s", async (_name, arrange, said) => {
+	arrange();
+	const { ending, text } = await world.walk(...everything);
+	expect(ending).toBe("finished");
+	expect(text).toContain(said);
+	expect(text).toContain("If you already have an engineering App");
+	expect(text).not.toContain("its number to use");
+});
+
 it("says for which agents each App is wherever it asks for one", async () => {
 	const { text } = await world.walk(...everything);
 	for (const [name, agents] of [

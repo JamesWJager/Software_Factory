@@ -33,7 +33,7 @@ It first checks that both folders are clean and up to date. Then it goes through
 | --- | --- |
 | 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter to use all of it, or type the number of a choice to change that one |
 | 2. GitHub | It creates the labels, each in [its own color](ticket-lifecycle.md#what-the-colors-mean), and the two environments that will hold your keys |
-| 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. If you already have one, type its App ID and drag its key file in. Otherwise the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
+| 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. The guide [finds the one your other projects use](#use-the-apps-you-already-have) and lets you choose it by its number. You can also type the App ID of any other. Drag its key file in then. Without an App, the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
 | 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
 | 6. Your project | It writes the factory's files, commits only them, and pushes. If a rule protects your default branch, it uses a pull request |
@@ -44,6 +44,18 @@ It first checks that both folders are clean and up to date. Then it goes through
 **Stop whenever you like** with Ctrl+C. Start the guide again, and it goes on from there. Until your project has its files, your choices wait in `.git/software-factory-draft.yml`, which Git never commits. No key is in it.
 
 **Your keys go to GitHub and nowhere else.** The guide holds them in memory only, and hands them to the GitHub CLI, which encrypts them before it sends them. It never shows, logs or stores one. [Why it handles them at all](adr/0015-guided-setup.md).
+
+#### Use the Apps you already have
+
+GitHub has no list of your Apps that the guide could read with your sign-in. Instead, it reads `.factory/config.yml` on the default branch of your other repositories, which names the two Apps of a project and what each is for. It looks at the 500 repositories of the project's owner that changed last and that your sign-in can see, and leaves out forks. This only reads, needs no new permission, and reads no key.
+
+- An App with the other part in any of these projects is not offered, so that the two don't get mixed up. You can still type its App ID.
+- GitHub shows an App's name only beside what it did, such as a comment on a ticket. Until it did something, you see only its App ID and its projects.
+- An App that no set up project uses is not found, and neither is one whose project your sign-in can't see. Type its App ID then.
+- The guide can't tell whether somebody deleted an App. It finds that out with the key.
+- It still asks for a key file, because GitHub shows nobody a saved key. If you no longer have the file, make a new key for the App. The old key goes on working in your other projects.
+
+Read [what sharing a pair of Apps means](configuration.md#use-the-same-apps-for-several-projects) before you choose.
 
 ### Check, change or remove it later
 

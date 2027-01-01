@@ -11,6 +11,7 @@ import { trustedEnvironment } from "../../../../packages/distribution/src/index.
 import type { SettingName } from "../../../../packages/onboarding/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
 import type { Choices } from "./choices.js";
+import { describeApp, type FoundApp, findApps } from "./found-apps.js";
 import { cleanPath } from "./paths.js";
 import { type Project, pages } from "./project.js";
 import { hasSecret, saveSecret } from "./settings.js";
@@ -87,7 +88,10 @@ async function askAppId(
 	role: AppRole,
 	files: KeyFiles,
 	taken: number | undefined,
-	current?: number,
+	{
+		current,
+		found = [],
+	}: { current?: number; found?: FoundApp[] | undefined } = {},
 ) {
 	for (;;) {
 		const answer = (await walk.ask(question)).trim();
@@ -98,8 +102,14 @@ async function askAppId(
 				`I have the key file ${files.name}, and use it in a moment. First this question`,
 			);
 		if (early !== "other") continue;
+		const picked = /^\d$/.test(answer) ? found[Number(answer) - 1] : undefined;
+		if (picked) return picked.id;
 		const id = Number(answer);
-		if (/^Iv/.test(answer))
+		if (found.length && /^\d$/.test(answer))
+			walk.warn(
+				`There is no number ${answer} in this list. An App ID is longer, such as 1234567.`,
+			);
+		else if (/^Iv/.test(answer))
 			walk.warn(
 				'That is the Client ID. The App ID is the number above it, next to "App ID".',
 			);
@@ -111,6 +121,50 @@ async function askAppId(
 			);
 		else return id;
 	}
+}
+
+/** Lets somebody choose an App they have. Nothing means that they want a new one. */
+async function offerApps(
+	walk: Walk,
+	project: Project,
+	role: AppRole,
+	files: KeyFiles,
+	taken: number | undefined,
+) {
+	const { label, an } = roles[role];
+	walk.say(`I'm looking for ${an} in your other projects.`);
+	const found = await findApps(project, role).catch((error) => {
+		walk.warn(
+			`I could not look, so I can't offer you one from there. ${error instanceof Error ? error.message : error}.`,
+		);
+		return undefined;
+	});
+	if (found?.length) {
+		walk.say("These work for you already, and you can use one here too:");
+		walk.steps(found.map(describeApp));
+		walk.say(
+			"Projects that share an App hold the same key. If this project is sensitive, or if other people manage it, a new App is safer.",
+		);
+	} else if (found) walk.say("I found none there.");
+	walk.say(
+		'This page lists the Apps you already have. The App ID is behind "Edit":',
+	);
+	walk.show(pages(project).apps);
+	const appId = await askAppId(
+		walk,
+		found?.length
+			? `Type its number to use it as your ${label}, or press Enter to make a new one. For any other App, type its App ID:`
+			: `If you already have ${an}, type its App ID. Otherwise press Enter, and we make one:`,
+		role,
+		files,
+		taken,
+		{ found },
+	);
+	if (found?.some(({ id }) => id === appId) && !files.name)
+		walk.say(
+			"GitHub shows nobody a saved key, so I need the key file here once more. If you no longer have it, make a new key. Your other projects go on with the one they have.",
+		);
+	return appId;
 }
 
 /** A key file of GitHub, read into memory. What it holds is never shown. */
@@ -297,7 +351,7 @@ export async function connectApp(
 	choices: Choices,
 	role: AppRole,
 ) {
-	const { setting, secret: usualName, other, label, an } = roles[role];
+	const { setting, secret: usualName, other, label } = roles[role];
 	const { apps } = pages(project);
 	const identity = () => choices.config.identities[role];
 	const secretName = () => identity()?.privateKeySecret ?? usualName;
@@ -319,22 +373,16 @@ export async function connectApp(
 		if (!isReplaced) return;
 	}
 
-	if (!known) {
-		walk.say(
-			'This page lists the Apps you already have. The App ID is behind "Edit":',
-		);
-		walk.show(apps);
-	}
-	let appId = await askAppId(
-		walk,
-		known
-			? `Press Enter to go on with App ${known} as your ${label}, or type the App ID of another one:`
-			: `If you already have ${an}, type its App ID. Otherwise press Enter, and we make one:`,
-		role,
-		files,
-		otherId,
-		known,
-	);
+	let appId = known
+		? await askAppId(
+				walk,
+				`Press Enter to go on with App ${known} as your ${label}, or type the App ID of another one:`,
+				role,
+				files,
+				otherId,
+				{ current: known },
+			)
+		: await offerApps(walk, project, role, files, otherId);
 	const isNew = appId === undefined;
 	if (isNew) {
 		walk.say("GitHub has a form for this, and I fill it in. On that page:");

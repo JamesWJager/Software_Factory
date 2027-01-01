@@ -163,15 +163,32 @@ export const projectConfigSchema = z
 
 export type ProjectConfig = z.infer<typeof projectConfigSchema>;
 
-export function parseProjectConfig(source: string) {
-	let input: unknown;
+function parseYaml(source: string): unknown {
 	try {
 		const document = parseDocument(source);
 		if (document.errors.length || document.warnings.length) throw Error();
-		input = document.toJS({ maxAliasCount: 0 });
+		return document.toJS({ maxAliasCount: 0 });
 	} catch {
 		throw Error("Invalid project configuration YAML");
 	}
+}
+
+/**
+ * The Apps another project uses. Its factory can have another version, so the
+ * rest of its configuration does not have to fit this one. An unreadable one
+ * names none.
+ */
+export function parseIdentities(source: string): ProjectConfig["identities"] {
+	const { identities } = projectConfigSchema.shape;
+	try {
+		return z.object({ identities }).parse(parseYaml(source)).identities;
+	} catch {
+		return {};
+	}
+}
+
+export function parseProjectConfig(source: string) {
+	const input = parseYaml(source);
 	const result = projectConfigSchema.safeParse(input);
 	if (!result.success) {
 		const paths = [
