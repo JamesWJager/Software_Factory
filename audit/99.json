@@ -151,6 +151,171 @@
 			"from": "in-review",
 			"to": "in-review",
 			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0"
+		},
+		{
+			"type": "run-started",
+			"at": "2027-01-01T19:51:15.826Z",
+			"runId": "actions-53190601792-1/reviewer",
+			"task": "review",
+			"agent": "reviewer",
+			"initiator": "JamesWJager",
+			"permissions": [
+				"read-source",
+				"run-tests",
+				"propose-tickets",
+				"recommend-approval"
+			],
+			"provider": "claude-code",
+			"limits": {
+				"aiCost": 1.4546716666666668,
+				"runtimeSeconds": 4500
+			},
+			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
+			"projectRevision": "4ea29657982392ed3a1157e0da13e1c72e8c1198",
+			"factoryRevision": "b57156e897d548cb1df01df7a241e688884546b3",
+			"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+			"sources": [
+				{
+					"kind": "agent",
+					"name": "reviewer",
+					"origin": "factory",
+					"version": "0.1.0",
+					"digest": "353114db330c08c116de75c38e0307cea2ffbf0884e67548d4362cd0ad046874"
+				},
+				{
+					"kind": "guidance",
+					"name": "AGENTS.md",
+					"origin": "project",
+					"digest": "bcf50b0c3be999bb2a4d5fb820ce1b60c6f5f5fe01e5015f41a03d214eed7c31"
+				},
+				{
+					"kind": "skill",
+					"name": "codebase-design",
+					"origin": "factory",
+					"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+				},
+				{
+					"kind": "skill",
+					"name": "pr",
+					"origin": "factory",
+					"digest": "de0b065444ffefc1fcecab369c780f759cee0a51269306a8aa92d031d327c7e8"
+				},
+				{
+					"kind": "skill",
+					"name": "code-review",
+					"origin": "factory",
+					"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+				}
+			],
+			"instructionsDigest": "87ed7dbdd2c35db9625bbe9da09bc0d5ab376bc926fe2c56ce6e05e42858e823",
+			"promptDigest": "b3e85e78105d54002590f13abb732949ef0f80fa25dbff7a454767089fd64505",
+			"contentDigest": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae"
+		},
+		{
+			"type": "run-started",
+			"at": "2027-01-01T19:51:15.826Z",
+			"runId": "actions-53190601792-1/security",
+			"task": "review",
+			"agent": "security",
+			"initiator": "JamesWJager",
+			"permissions": [
+				"read-source",
+				"run-tests",
+				"propose-tickets",
+				"recommend-approval"
+			],
+			"provider": "claude-code",
+			"limits": {
+				"aiCost": 1.4546715,
+				"runtimeSeconds": 4500
+			},
+			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
+			"projectRevision": "4ea29657982392ed3a1157e0da13e1c72e8c1198",
+			"factoryRevision": "b57156e897d548cb1df01df7a241e688884546b3",
+			"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+			"sources": [
+				{
+					"kind": "agent",
+					"name": "security",
+					"origin": "factory",
+					"version": "0.1.0",
+					"digest": "b5f25d0c713007b52c989f20a3d3e471ec9875e60f96e3273245c4a5df65af18"
+				},
+				{
+					"kind": "guidance",
+					"name": "AGENTS.md",
+					"origin": "project",
+					"digest": "bcf50b0c3be999bb2a4d5fb820ce1b60c6f5f5fe01e5015f41a03d214eed7c31"
+				},
+				{
+					"kind": "skill",
+					"name": "codebase-design",
+					"origin": "factory",
+					"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+				},
+				{
+					"kind": "skill",
+					"name": "code-review",
+					"origin": "factory",
+					"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+				}
+			],
+			"instructionsDigest": "b293200286e949f60376195d2a78d22c38b361613a7c49444287e555d613f8cd",
+			"promptDigest": "b3e85e78105d54002590f13abb732949ef0f80fa25dbff7a454767089fd64505",
+			"contentDigest": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae"
+		},
+		{
+			"type": "run-started",
+			"at": "2027-01-01T19:51:15.826Z",
+			"runId": "actions-53190601792-1/typescript",
+			"task": "review",
+			"agent": "typescript",
+			"initiator": "JamesWJager",
+			"permissions": [
+				"read-source",
+				"run-tests",
+				"propose-tickets",
+				"recommend-approval"
+			],
+			"provider": "claude-code",
+			"limits": {
+				"aiCost": 1.454672,
+				"runtimeSeconds": 4500
+			},
+			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
+			"projectRevision": "4ea29657982392ed3a1157e0da13e1c72e8c1198",
+			"factoryRevision": "b57156e897d548cb1df01df7a241e688884546b3",
+			"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+			"sources": [
+				{
+					"kind": "agent",
+					"name": "typescript",
+					"origin": "factory",
+					"version": "0.1.0",
+					"digest": "699d8f8110b6b16dcaabf593d243a8b4c5e2401f2a3a6fbc8147ae5b7ea71014"
+				},
+				{
+					"kind": "guidance",
+					"name": "AGENTS.md",
+					"origin": "project",
+					"digest": "bcf50b0c3be999bb2a4d5fb820ce1b60c6f5f5fe01e5015f41a03d214eed7c31"
+				},
+				{
+					"kind": "skill",
+					"name": "codebase-design",
+					"origin": "factory",
+					"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+				},
+				{
+					"kind": "skill",
+					"name": "code-review",
+					"origin": "factory",
+					"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+				}
+			],
+			"instructionsDigest": "d094c89d71d5c6df1cf0812387e6eb78cd01baf41a14c3e7dd7f2606fe9f9559",
+			"promptDigest": "b3e85e78105d54002590f13abb732949ef0f80fa25dbff7a454767089fd64505",
+			"contentDigest": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae"
 		}
 	]
 }
