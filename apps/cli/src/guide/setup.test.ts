@@ -278,7 +278,7 @@ it("offers the Apps that another project of the same owner uses", async () => {
 		[/\.pem file/, () => world.saveKey("review", reviewKey)],
 		[/delete/, "no"],
 	);
-	const [engineeringPart, reviewPart = ""] = text.split("Step 4 of 7");
+	const [engineeringPart, reviewPart = ""] = text.split(/Step 4 of \d/);
 	expect(engineeringPart).toContain("acme-engineering, App 4711, used by blog");
 	expect(engineeringPart).not.toContain("4712");
 	expect(reviewPart).toContain("acme-review, App 4712, used by blog");
@@ -307,7 +307,7 @@ it("offers an App only for the part it has in every project", async () => {
 		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
 	);
-	const [engineeringPart, reviewPart] = text.split("Step 4 of 7");
+	const [engineeringPart, reviewPart] = text.split(/Step 4 of \d/);
 	expect(offers(engineeringPart)).toEqual(["App 4711, used by blog and wiki"]);
 	expect(engineeringPart).toContain("! There is no number 2 in this list");
 	expect(offers(reviewPart)).toEqual([
