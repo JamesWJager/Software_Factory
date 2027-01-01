@@ -2,7 +2,7 @@
 	"version": 1,
 	"record": {
 		"ticket": 99,
-		"state": "verifying",
+		"state": "completed",
 		"pullRequest": 107,
 		"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
 		"mergeCommit": "722819faf7cd728134a972e5ac89863792b6f799",
@@ -14,10 +14,27 @@
 			"run:actions-53189695475-1:published",
 			"review:7f8ce1d214d70371:3",
 			"recovered:4",
-			"recovered:5"
+			"recovered:5",
+			"verify:actions-53194811199-1"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "874e3ee9d24a8be7-0",
+			"operation": {
+				"type": "set-state",
+				"state": "completed"
+			},
+			"at": "2027-01-01T20:25:59.663Z"
+		},
+		{
+			"id": "874e3ee9d24a8be7-1",
+			"operation": {
+				"type": "close-ticket"
+			},
+			"at": "2027-01-01T20:25:59.663Z"
+		}
+	],
 	"authorized": {
 		"grant": "41487184000",
 		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
@@ -102,6 +119,31 @@
 		"agent": "general"
 	},
 	"answers": [],
+	"verifications": [
+		{
+			"at": "2027-01-01T20:25:59.663Z",
+			"mergeCommit": "722819faf7cd728134a972e5ac89863792b6f799",
+			"commit": "722819faf7cd728134a972e5ac89863792b6f799",
+			"passed": true,
+			"checks": [
+				{
+					"name": "verify",
+					"state": "passed",
+					"detail": "success"
+				},
+				{
+					"name": "guide on macos-latest",
+					"state": "passed",
+					"detail": "success"
+				},
+				{
+					"name": "guide on windows-latest",
+					"state": "passed",
+					"detail": "success"
+				}
+			]
+		}
+	],
 	"judgedUnder": "eebf94324b38240ce37ccd35c01c31c4665e06134a8b7da132f7f8e56f0f3924",
 	"scheduled": {
 		"operation": {

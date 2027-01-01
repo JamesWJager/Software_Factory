@@ -392,6 +392,18 @@
 			"pullRequest": 107,
 			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
 			"mergeCommit": "722819faf7cd728134a972e5ac89863792b6f799"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-01T20:25:59.663Z",
+			"event": "verified",
+			"id": "verify:actions-53194811199-1",
+			"from": "verifying",
+			"to": "completed",
+			"pullRequest": 107,
+			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
+			"mergeCommit": "722819faf7cd728134a972e5ac89863792b6f799",
+			"detail": "passed"
 		}
 	]
 }
