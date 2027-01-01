@@ -71,7 +71,9 @@ export const pages = ({ repository, owner }: Project) => ({
 	rules: `https://github.com/${repository}/settings/rules`,
 	variables: `https://github.com/${repository}/settings/variables/actions`,
 	environments: `https://github.com/${repository}/settings/environments`,
+	actions: `https://github.com/${repository}/actions`,
 	issues: `https://github.com/${repository}/issues`,
+	pull: (number: number) => `https://github.com/${repository}/pull/${number}`,
 	compare: (base: string, branch: string) =>
 		`https://github.com/${repository}/compare/${encodeURIComponent(base)}...${branch}?expand=1`,
 });
@@ -349,6 +351,16 @@ export async function isOnGitHub(
 	return code === 0;
 }
 
+/** The copy of the factory that the guide runs from. */
+export type Factory = { root: string; revision: string };
+/** Whether the project is the factory's own repository, which has limits. */
+export const isOwnProject = ({ repository }: Project, { root }: Factory) =>
+	readCompatibility(root).repository.toLowerCase() === repository.toLowerCase();
+
+/** What a file says on the default branch, which is what the factory goes by. */
+export const readOnGitHub = ({ git, branch }: Project, path: string) =>
+	git.read("show", `origin/${branch}:${path}`);
+
 export async function currentBranch({ git }: Project) {
 	return (await git.run("symbolic-ref", "--short", "-q", "HEAD")).stdout.trim();
 }
@@ -397,6 +409,28 @@ const shorten = (files: string[]) =>
 		: files.join(", ");
 
 /**
+ * Whether commits that GitHub's default branch lacks change only the factory's
+ * files. Each one counts by itself, because a later one can hide what it added.
+ */
+export async function isOnlyFactory(project: Project, commit: string) {
+	const { git, branch } = project;
+	const changed = await git.read(
+		"log",
+		"--format=",
+		"--name-only",
+		"--no-renames",
+		"-m",
+		"-z",
+		`origin/${branch}..${commit}`,
+	);
+	const files = await factoryFiles(project);
+	return changed
+		.split("\0")
+		.filter(Boolean)
+		.every((file) => files.includes(file));
+}
+
+/**
  * Makes sure the project's folder is what GitHub has, apart from the factory's
  * own files that an earlier walk left. Otherwise the guide would plan for an
  * outdated project, or send somebody's unfinished work along.
@@ -427,17 +461,7 @@ export async function checkFolder(walk: Walk, project: Project) {
 			};
 		const { ahead, behind } = await distance(project);
 		if (ahead) {
-			// Each commit by itself, because a later one can hide what one added.
-			const sent = await git.read(
-				"log",
-				"--format=",
-				"--name-only",
-				"--no-renames",
-				"-m",
-				"-z",
-				`origin/${branch}..HEAD`,
-			);
-			if (sent.split("\0").filter(Boolean).some(isForeign))
+			if (!(await isOnlyFactory(project, "HEAD")))
 				return {
 					text: `Your project has commits of yours that are not on GitHub yet. Push them first.`,
 					commands: inFolder(`git push origin ${branch}`),

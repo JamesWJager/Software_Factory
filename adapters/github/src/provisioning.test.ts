@@ -12,7 +12,7 @@ import {
 } from "../../../packages/lifecycle/src/index.js";
 import { FakeGitHub } from "../../../tests/support/fake-github.js";
 import { createClient } from "./client.js";
-import { provision, readResources } from "./provisioning.js";
+import { activateRuleset, provision, readResources } from "./provisioning.js";
 
 const labelNames = [...Object.keys(ticketStates), "skip-factory-review"];
 const workflow = ".github/workflows/software-factory.yml";
@@ -428,4 +428,50 @@ it("compares the rule on up-to-date branches with what the project chose", async
 	expect((await preview()).resources).toContainEqual(await found());
 	await run();
 	expect(github.writes).toHaveLength(before);
+});
+
+it("turns on its ruleset after an approval of its own, and changes nothing else", async () => {
+	const { github, client, config, preview, run, actions } = setup();
+	await run();
+	const [made] = github.rulesets;
+	Object.assign(made ?? {}, { bypass_actors: [{ actor_id: 5 }] });
+	const before = structuredClone(made);
+	// An approval of the other settings never does it.
+	await run();
+	expect(made?.enforcement).toBe("disabled");
+
+	const { digest } = await preview();
+	await activateRuleset({ client, config, approval: digest });
+	expect(made).toEqual({
+		...before,
+		enforcement: "active",
+		updated_at: github.now,
+	});
+	expect(actions(await preview())["ruleset Software Factory"]).toBe(
+		"unchanged",
+	);
+});
+
+it("does not turn on a ruleset that changed, does not fit or is not there", async () => {
+	const { github, client, config, preview, run } = setup();
+	const activate = async (approval?: string) =>
+		activateRuleset({
+			client,
+			config,
+			approval: approval ?? (await preview()).digest,
+		});
+	await expect(activate()).rejects.toThrow("cannot be turned on");
+	await run();
+	const { digest } = await preview();
+	const [made] = github.rulesets;
+	const rules = made?.rules;
+	Object.assign(made ?? {}, { rules: [] });
+	await expect(activate(digest)).rejects.toThrow("changed since");
+	await expect(activate()).rejects.toThrow("cannot be turned on");
+	expect(made?.enforcement).toBe("disabled");
+
+	// GitHub's documentation does not say that it keeps what a request leaves out.
+	Object.assign(made ?? {}, { rules });
+	github.keepsRules = false;
+	await expect(activate()).rejects.toThrow("changed more than that");
 });

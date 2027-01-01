@@ -5,6 +5,7 @@ import {
 	everything,
 	files,
 	GuideWorld,
+	rule,
 	workflow,
 } from "../../../../tests/support/guide-world.js";
 
@@ -73,7 +74,7 @@ it("ends a removal through a pull request with what stays on GitHub", async () =
 	expect(ending).toBe("finished");
 	expect(text).toContain("starts no more work");
 	expect(text).toContain("factory-trusted and factory-agents");
-	expect(text).not.toContain("Step 1 of 7");
+	expect(text).not.toMatch(/Step 1 of \d: Choose/);
 });
 
 /** The person changed the workflow, so the removal leaves it there. */
@@ -118,7 +119,10 @@ it("finishes that removal too when it was interrupted", async () => {
 
 it("removes files that never got into a commit", async () => {
 	world.refuseCommits(true);
-	await world.walk(...everything.slice(0, -2), [/try again/, ""]);
+	await world.walk(...everything.slice(0, everything.indexOf(rule)), [
+		/try again/,
+		"",
+	]);
 	expect(world.has(workflow)).toBe(true);
 	const { text } = await world.walk(
 		[/number/, "2"],

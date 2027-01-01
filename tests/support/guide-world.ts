@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import {
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -19,8 +20,12 @@ import type {
 import { guide } from "../../apps/cli/src/guide/index.js";
 import type { Machine } from "../../apps/cli/src/guide/machine.js";
 import { Stopped, type Terminal } from "../../apps/cli/src/guide/terminal.js";
+import {
+	type TicketState,
+	ticketStates,
+} from "../../packages/lifecycle/src/index.js";
 import type { Secret } from "../../packages/secrets/src/index.js";
-import { FakeGitHub } from "./fake-github.js";
+import { app, FakeGitHub } from "./fake-github.js";
 
 const keyPair = () =>
 	generateKeyPairSync("rsa", {
@@ -77,6 +82,8 @@ export class GuideWorld {
 	readonly project = join(this.folder, "project");
 	/** The folder the person names as the project. */
 	given = this.project;
+	/** The copy of the factory that the guide runs from. */
+	factoryRoot = process.cwd();
 	readonly #settings = join(this.folder, "gitconfig");
 	readonly runs: object[] = [];
 
@@ -95,8 +102,19 @@ export class GuideWorld {
 	factoryChanges = "";
 	credential: Awaited<ReturnType<Machine["checkCredential"]>> = "works";
 	runConclusion = "success";
+	/** Whether the guide just dropped what was typed before its question. */
+	isTypedDropped = false;
+	/** What happens elsewhere each time the guide waits, one thing at a time. */
+	readonly meanwhile: (() => void)[] = [];
+	/** How the factory answers an admin's label. By default it lets it through. */
+	answerLabel = (pull: number) => this.decide(pull, "success");
+	/** Why GitHub does not merge, if it has a reason of its own. */
+	mergeRefusal: GitHubResponse | undefined;
 
 	constructor() {
+		this.github.actor = { login: "owner", type: "User" };
+		// The branches are those of the real repository.
+		this.github.branch = (name) => this.#onGitHub(name);
 		writeFileSync(
 			this.#settings,
 			`[user]\n\tname = Owner\n\temail = owner@example.com\n[init]\n\tdefaultBranch = main\n[url "${pathToFileURL(this.origin)}"]\n\tinsteadOf = https://github.com/acme/shop.git\n`,
@@ -158,6 +176,88 @@ export class GuideWorld {
 			{ mode: 0o755 },
 		);
 	}
+	#inOrigin(...args: string[]) {
+		return spawnSync("git", ["-C", this.origin, ...args], {
+			env: this.#environment,
+			encoding: "utf8",
+		}).stdout.trim();
+	}
+	#onGitHub(branch: string) {
+		const ref = `refs/heads/${branch}`;
+		return this.#inOrigin("rev-parse", "--verify", "-q", ref) || undefined;
+	}
+	/** The one pull request that the guide opened. */
+	get pull() {
+		const [pull, ...others] = this.github.pulls.values();
+		if (!pull || others.length) throw Error("Not exactly one pull request");
+		return pull;
+	}
+	/** The review App reports the merge check on the commit of a pull request. */
+	decide(
+		pull: number,
+		conclusion: "success" | "failure" | "action_required",
+		title = "owner let this through without a factory review",
+		state = conclusion === "success" ? "passed" : "failed",
+	) {
+		const checks = this.github.checkRuns;
+		checks.push({
+			id: 9000 + checks.length,
+			name: "Factory / merge-eligibility",
+			head_sha: this.github.pulls.get(pull)?.head.sha ?? "",
+			external_id: `clearance-${pull}-1-${state}-1`,
+			status: "completed",
+			conclusion,
+			completed_at: "2027-03-10T12:00:00Z",
+			output: { title },
+			app: { id: 22 },
+		});
+	}
+	/** Somebody else adds a commit to a branch on GitHub. */
+	pushElsewhere(branch: string, path = "extra.txt") {
+		const copy = join(this.folder, `copy-${this.commands.length}`);
+		const git = (cwd: string, ...args: string[]) =>
+			execFileSync("git", args, { cwd, env: this.#environment });
+		git(this.folder, "clone", "-q", "-b", branch, this.origin, copy);
+		writeFileSync(join(copy, path), "theirs");
+		git(copy, "add", "-A");
+		git(copy, "commit", "-qm", "Theirs");
+		git(copy, "push", "-q", "origin", branch);
+	}
+	/** Merges only what GitHub would merge. */
+	#merge(number: number, body: unknown) {
+		const answer = (status: number, message: string) => ({
+			status,
+			headers: {},
+			body: status === 200 ? { merged: true, message } : { message },
+		});
+		const { sha, merge_method: method } = body as Record<string, string>;
+		const pull = this.github.pulls.get(number);
+		if (!pull) return answer(404, "Not Found");
+		const head = this.github.branch(pull.head.ref);
+		if (pull.state !== "open") return answer(405, "Pull Request is not open");
+		if (sha !== head)
+			return answer(409, "Head branch was modified. Review and try again.");
+		if (this.mergeRefusal) return this.mergeRefusal;
+		const isAllowed = this.methods.includes(method ?? "merge");
+		if (!isAllowed) return answer(405, `${method} merges are not allowed`);
+		const required = this.github.rulesets
+			.filter(({ enforcement }) => enforcement === "active")
+			.some(({ rules }) => JSON.stringify(rules).includes("merge-eligibility"));
+		const latest = this.github.checkRuns.findLast(
+			({ head_sha, app }) => head_sha === head && app.id === 22,
+		);
+		if (required && latest?.conclusion !== "success")
+			return answer(
+				405,
+				'Required status check "Factory / merge-eligibility" is expected.',
+			);
+		this.#squash(pull.head.ref);
+		Object.assign(pull, { state: "closed", merged: true });
+		return answer(200, "Pull Request successfully merged");
+	}
+	/** Ways to merge that the repository allows. */
+	methods = ["merge", "squash", "rebase"];
+
 	/** Opens a pull request on GitHub for a branch, or changes its state. */
 	propose(branch: string, state: "open" | "closed" | "merged" = "open") {
 		this.github.pulls.set(1, {
@@ -172,14 +272,70 @@ export class GuideWorld {
 			user: { login: "owner", type: "User" },
 		});
 	}
+	/** Gives a ticket its next state, the way the factory does. */
+	move(ticket: number, state: TicketState) {
+		const { github } = this;
+		const { labels = [] } = github.issues.get(ticket) ?? {};
+		if (!labels.some(({ name }) => name === state))
+			github.label(ticket, state, app);
+		for (const { name } of github.issues.get(ticket)?.labels ?? [])
+			if (name !== state && Object.hasOwn(ticketStates, name))
+				github.label(ticket, name, app, "unlabeled");
+	}
+	/** The factory's pull request for a ticket, with the check of an App on it. */
+	deliver(ticket: number, { merged = false, by = 22 } = {}) {
+		const sha = String(ticket).padStart(40, "b");
+		this.github.pulls.set(900 + ticket, {
+			number: 900 + ticket,
+			title: "Change",
+			body: "",
+			state: merged ? "closed" : "open",
+			merged,
+			merge_commit_sha: null,
+			head: { ref: `factory/ticket-${ticket}`, sha },
+			base: { ref: "main" },
+			user: app,
+		});
+		this.github.checkRuns.push({
+			id: ticket,
+			name: "Factory / merge-eligibility",
+			head_sha: sha,
+			external_id: "",
+			status: "completed",
+			conclusion: "success",
+			completed_at: "2027-03-10T12:00:00Z",
+			output: {},
+			app: { id: by },
+		});
+	}
+	/** A ticket that went all the way, from its pull request to its end. */
+	complete(ticket: number, by?: number) {
+		this.deliver(ticket, { merged: true, ...(by !== undefined && { by }) });
+		this.move(ticket, "completed");
+		this.github.close(ticket, "owner");
+	}
+	/** Makes the project the factory's own repository. */
+	becomeFactory() {
+		const from = this.factoryRoot;
+		this.factoryRoot = join(this.folder, "factory");
+		// Only what the guide reads from it. The code and the packages are large.
+		for (const name of [".agents", "agents", "skills", "teams", "vendor"])
+			cpSync(join(from, name), join(this.factoryRoot, name), {
+				recursive: true,
+			});
+		const manifest = readFileSync(join(from, "compatibility.json"), "utf8");
+		writeFileSync(
+			join(this.factoryRoot, "compatibility.json"),
+			JSON.stringify({ ...JSON.parse(manifest), repository: "acme/shop" }),
+		);
+	}
 	/** Merges a branch on GitHub into one new commit. */
 	squash(branch: string) {
 		this.propose(branch, "merged");
-		const git = (...args: string[]) =>
-			execFileSync("git", ["-C", this.origin, ...args], {
-				env: this.#environment,
-				encoding: "utf8",
-			}).trim();
+		this.#squash(branch);
+	}
+	#squash(branch: string) {
+		const git = (...args: string[]) => this.#inOrigin(...args);
 		const commit = git(
 			...["-c", "user.name=GitHub", "-c", "user.email=github@example.com"],
 			...["commit-tree", `${branch}^{tree}`, "-p", "main", "-m", "Merged"],
@@ -322,7 +478,7 @@ export class GuideWorld {
 		});
 		const factory = "/repos/JamesWJager/Software_Factory";
 		if (path === factory) return answer({ default_branch: "main" });
-		if (path === `${factory}/compare/main...${factoryRevision}`)
+		if (path.endsWith(`/compare/main...${factoryRevision}`))
 			return this.comparison === undefined
 				? answer({ message: "Not Found" }, 404)
 				: answer(this.comparison);
@@ -343,7 +499,15 @@ export class GuideWorld {
 				owner,
 				visibility,
 				permissions: { admin },
+				allow_merge_commit: this.methods.includes("merge"),
+				allow_squash_merge: this.methods.includes("squash"),
+				allow_rebase_merge: this.methods.includes("rebase"),
 			});
+		const merge = /^\/repos\/acme\/shop\/pulls\/(\d+)\/merge$/.exec(path);
+		if (merge && method === "PUT") {
+			this.github.requests.push({ method, path, body: request.body });
+			return this.#merge(Number(merge[1]), request.body);
+		}
 		const workflow = "/repos/acme/shop/actions/workflows/software-factory.yml";
 		if (path === `${workflow}/dispatches`) {
 			this.github.requests.push({ method, path, body: request.body });
@@ -353,11 +517,27 @@ export class GuideWorld {
 				conclusion: this.runConclusion,
 				html_url: "https://github.com/acme/shop/actions/runs/7",
 			});
+			if (this.repository.visibility === "public") this.#noticeLabels();
 			return answer(undefined, 204);
 		}
 		if (path.startsWith(`${workflow}/runs?`))
 			return answer({ workflow_runs: this.runs.slice(0, 1) });
-		return this.github.transport(request);
+		const response = await this.github.transport(request);
+		// GitHub reports a label to the factory only in a private repository.
+		const isLabel = /^\/repos\/acme\/shop\/issues\/\d+\/labels$/.test(path);
+		if (isLabel && method === "POST" && response.status === 200)
+			if (this.repository.visibility !== "public") this.#noticeLabels();
+		return response;
+	}
+	/** The factory looks for pull requests that an admin lets through. */
+	#noticeLabels() {
+		if (this.github.variables.get("FACTORY_ENABLED")?.value === "false") return;
+		for (const { number, state, labels } of this.github.pulls.values())
+			if (
+				state === "open" &&
+				labels?.some(({ name }) => name === "skip-factory-review")
+			)
+				this.meanwhile.push(() => this.answerLabel(number));
 	}
 
 	readonly machine: Machine = {
@@ -385,7 +565,7 @@ export class GuideWorld {
 				if (!found.secrets.includes(name)) found.secrets.push(name);
 				return ended(0);
 			}
-			if (cwd === process.cwd())
+			if (cwd === this.factoryRoot)
 				return ended(0, args[0] === "rev-parse" ? cwd : this.factoryChanges);
 			const { status, stdout, stderr } = spawnSync(command, args, {
 				cwd,
@@ -400,7 +580,7 @@ export class GuideWorld {
 		},
 		github: (request) => this.#answer(request),
 		checkCredential: async () => this.credential,
-		wait: async () => {},
+		wait: async () => this.meanwhile.shift()?.(),
 		now: () => new Date("2027-03-10T12:00:00Z"),
 	};
 
@@ -415,6 +595,13 @@ export class GuideWorld {
 		};
 		const ask = async (question: string) => {
 			show(question);
+			const isSerious =
+				/create this ticket|factory start on|turn the rule|work on them|start it\?|the merge\?/.test(
+					question,
+				) || this.shown.slice(-5).some((text) => /^Finish it/.test(text));
+			if (isSerious && !this.isTypedDropped)
+				throw Error(`Something typed earlier could answer: ${question}`);
+			this.isTypedDropped = false;
 			const next = answers.shift();
 			if (!next) throw new Stopped();
 			if (!next[0].test(question))
@@ -433,12 +620,15 @@ export class GuideWorld {
 			warn: (text) => show(`! ${text}`),
 			ask,
 			askSecret: ask,
+			dropTyped: async () => {
+				this.isTypedDropped = true;
+			},
 		};
 		let ending: "finished" | "stopped" = "finished";
 		await guide({
 			terminal,
 			machine: this.machine,
-			factory: { root: process.cwd(), revision: factoryRevision },
+			factory: { root: this.factoryRoot, revision: factoryRevision },
 			project: this.given,
 		}).catch((error) => {
 			if (!(error instanceof Stopped)) throw error;
@@ -483,6 +673,8 @@ export const claude: Answer[] = [
 export const files: Answer = [/Should I do that/, "yes"];
 export const rule: Answer = [/create this on GitHub/, "yes"];
 export const test: Answer = [/Should I start it/, "yes"];
+/** Leaves the first ticket for another day. */
+export const later: Answer = [/number/, "3"];
 export const everything = [
 	suggested,
 	github,
@@ -492,7 +684,14 @@ export const everything = [
 	files,
 	rule,
 	test,
+	later,
 ];
+/** All of the setup but its last step. */
+export const beforeLastStep = everything.slice(0, everything.indexOf(later));
+/** Picks an entry of a menu. */
+export const pick = (number: number): Answer => [/number/, String(number)];
+/** Goes straight to the last step, after a setup that is done. */
+export const comeBack = pick(3);
 export const keepSaved: Answer[] = [
 	[/keep both/, ""],
 	[/keep both/, ""],

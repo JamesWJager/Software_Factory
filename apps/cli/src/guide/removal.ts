@@ -54,7 +54,7 @@ export async function remove(
 	factoryRoot: string,
 	isHere: boolean,
 ) {
-	const { root, branch } = project;
+	const { root } = project;
 	walk.heading("Step 1 of 2: Free your default branch");
 	await turnRuleOff(
 		walk,
@@ -76,10 +76,15 @@ export async function remove(
 			walk.warn(
 				"The workflow that stays can go on starting the factory. Delete it yourself to stop that.",
 			);
+		const more = await approval.include(walk, project);
 		walk.say(
-			`I commit only the factory's files, and push the commit to ${branch}. Your issues, pull requests and all other files stay as they are.`,
+			`I commit only the factory's files${more ? "" : ", and push the commit to GitHub"}. Your issues, other pull requests and all other files stay as they are.`,
 		);
-		if (!(await walk.approve("Should I do that?", () => renderRemoval(plan))))
+		if (
+			!(await walk.approve(`Should I do that${more}?`, () =>
+				renderRemoval(plan),
+			))
+		)
 			walk.stop("Nothing was removed.");
 		removeInstallation(factoryRoot, root, plan.digest);
 		for (const { path } of plan.files) approval.files.add(path);

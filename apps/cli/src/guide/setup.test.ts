@@ -13,6 +13,7 @@ import {
 	github,
 	installed,
 	keepSaved,
+	later,
 	review,
 	reviewKey,
 	rule,
@@ -169,6 +170,7 @@ it("finds a finished setup complete when it is walked again", async () => {
 		suggested,
 		...keepSaved,
 		[/Should I start it/, "no"],
+		later,
 	);
 	expect(ending).toBe("finished");
 	expect(text).not.toContain("Created");
@@ -276,7 +278,7 @@ it("offers the Apps that another project of the same owner uses", async () => {
 		[/\.pem file/, () => world.saveKey("review", reviewKey)],
 		[/delete/, "no"],
 	);
-	const [engineeringPart, reviewPart = ""] = text.split("Step 4 of 7");
+	const [engineeringPart, reviewPart = ""] = text.split(/Step 4 of \d/);
 	expect(engineeringPart).toContain("acme-engineering, App 4711, used by blog");
 	expect(engineeringPart).not.toContain("4712");
 	expect(reviewPart).toContain("acme-review, App 4712, used by blog");
@@ -305,7 +307,7 @@ it("offers an App only for the part it has in every project", async () => {
 		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
 	);
-	const [engineeringPart, reviewPart] = text.split("Step 4 of 7");
+	const [engineeringPart, reviewPart] = text.split(/Step 4 of \d/);
 	expect(offers(engineeringPart)).toEqual(["App 4711, used by blog and wiki"]);
 	expect(engineeringPart).toContain("! There is no number 2 in this list");
 	expect(offers(reviewPart)).toEqual([
@@ -683,6 +685,8 @@ it("warns before the factory could go on with old tickets", async () => {
 		files,
 		rule,
 		test,
+		// Ticket 20 is a way to start as well.
+		[/number/, "4"],
 	);
 	expect(ending).toBe("finished");
 	expect(text).toContain("approved or already under way: #19.");
@@ -741,10 +745,14 @@ it("says which tickets the test goes on with", async () => {
 
 it("says where to look when the factory cannot sign in", async () => {
 	world.runConclusion = "failure";
-	const { ending, text } = await world.walk(...everything);
+	// A ticket could not work either, so it offers none.
+	const { ending, text } = await world.walk(
+		...everything.slice(0, everything.indexOf(later)),
+	);
 	expect(ending).toBe("finished");
 	expect(text).toContain("https://github.com/acme/shop/actions/runs/7");
 	expect(text).not.toContain("Your software factory is set up");
+	expect(text).toContain("After the test passes, I help you");
 });
 
 it("has the rule follow another review App", async () => {
