@@ -1,8 +1,9 @@
-import type {
-	Answer,
-	RunResult,
-	TicketTracker,
-	ticketOrchestrator,
+import {
+	type Answer,
+	operationOf,
+	type RunResult,
+	type TicketTracker,
+	type ticketOrchestrator,
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { Change } from "../../contracts/src/index.js";
@@ -18,6 +19,7 @@ import {
 } from "../../routing/src/index.js";
 import {
 	HeldBack,
+	type MayStart,
 	type MayWork,
 	unlessHeldBack,
 } from "../../switches/src/index.js";
@@ -129,6 +131,8 @@ export function ticketPipeline(options: {
 	nameOf: NameOf;
 	/** Asked before agents start, and before what they made is published. */
 	mayWork: MayWork;
+	/** Asked before agents start, for the kind of work that they do. */
+	mayStart: MayStart;
 }) {
 	const {
 		config,
@@ -141,6 +145,7 @@ export function ticketPipeline(options: {
 		times,
 		nameOf,
 		mayWork,
+		mayStart,
 	} = options;
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
@@ -327,7 +332,7 @@ export function ticketPipeline(options: {
 				detail: messageOf(error),
 				result:
 					error instanceof HeldBack
-						? { type: "stopped", outcome: "infrastructure-failure" }
+						? { type: "stopped", outcome: "infrastructure-failure", by: error }
 						: { type: "released" },
 			});
 			throw error;
@@ -443,19 +448,23 @@ export function ticketPipeline(options: {
 		const note = await withFollowUps(answer.note, runId, event);
 		const { handoff } = answer;
 		if (!handoff) return { note };
+		// The last moment before the jobs with the agents start.
+		const nothing = {
+			usage: nothingUsed,
+			outcome: "infrastructure-failure" as const,
+		};
 		try {
-			// The last moment before the jobs with the agents start.
 			await mayWork();
 		} catch (error) {
-			const nothing = {
-				usage: nothingUsed,
-				outcome: "infrastructure-failure" as const,
-				detail: messageOf(error),
-			};
-			await stopAll(handoff, () => nothing);
+			if (error instanceof HeldBack)
+				await stopAll(handoff, error, () => nothing);
 			throw error;
 		}
-		return { handoff, note };
+		const operation = operationOf[handoff.runs[0]?.request.task ?? ""];
+		const { refusal } = operation ? await mayStart(operation) : {};
+		if (!refusal) return { handoff, note };
+		await stopAll(handoff, refusal, () => nothing);
+		return { note: `${note}\nIt does not start after all. ${refusal.message}` };
 	}
 
 	/**
@@ -557,7 +566,7 @@ export function ticketPipeline(options: {
 		} catch (error) {
 			// After a fault, this job can run again and publish what was paid for.
 			if (error instanceof HeldBack && error.reason !== "unreadable")
-				await stopAll(handoff, (index) =>
+				await stopAll(handoff, error, (index) =>
 					unpublished(verdicts[index] as Verdict, error.message),
 				);
 			throw error;
@@ -572,17 +581,23 @@ export function ticketPipeline(options: {
 			`Its result was not published. ${reason}`,
 		].join(" "),
 	});
-	/** Ends runs because the factory may not go on, and publishes nothing. */
+	/** Ends runs because a switch does not let them go on. Publishes nothing. */
 	async function stopAll(
 		{ runs }: Handoff,
-		endOf: (index: number) => Omit<Parameters<typeof factory.stop>[1], "runId">,
+		by: HeldBack,
+		endOf: (index: number) => Omit<
+			Parameters<typeof factory.stop>[1],
+			"runId" | "detail"
+		> & {
+			detail?: string;
+		},
 	) {
 		for (const [index, { request }] of runs.entries()) {
 			const { ticket, runId, task } = request;
-			const run = { ...endOf(index), runId };
+			const run = { detail: by.message, ...endOf(index), runId };
 			if (task === "review")
-				await factory.finishReview({ ticket, ...run, isStopped: true });
-			else await factory.stop(ticket, run);
+				await factory.finishReview({ ticket, ...run, stoppedBy: by });
+			else await factory.stop(ticket, run, by);
 		}
 	}
 

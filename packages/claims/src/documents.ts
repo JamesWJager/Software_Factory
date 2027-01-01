@@ -144,6 +144,8 @@ export const ticketDocumentSchema = z.strictObject({
 			since: z.iso.datetime(),
 		})
 		.optional(),
+	/** Names what a switch last held back here, so that it is told only once. */
+	held: z.string().optional(),
 	/** Work that was started and has not shown up yet. */
 	scheduled: z
 		.strictObject({ operation: plannedOperationSchema, at: z.iso.datetime() })

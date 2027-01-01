@@ -2,6 +2,7 @@ import { z } from "zod";
 import { limitsSchema, settlementSchema } from "../../budget/src/index.js";
 import type { TicketEvent, TicketRecord } from "../../lifecycle/src/index.js";
 import { redact } from "../../secrets/src/index.js";
+import type { HeldBack } from "../../switches/src/index.js";
 
 const text = z.string().min(1);
 const at = z.iso.datetime();
@@ -50,6 +51,14 @@ export type RunDescription = Omit<
 	"type" | "at" | "initiator" | "initiatedVia"
 >;
 
+/** A switch that stopped something, as GitHub reported it at that moment. */
+const heldBySchema = z.strictObject({
+	switch: text,
+	value: z.string(),
+	/** When somebody last changed it. GitHub does not say who. */
+	changedAt: at,
+});
+
 const entrySchema = z.discriminatedUnion("type", [
 	/** Something that moved the ticket. */
 	z.strictObject({
@@ -76,6 +85,15 @@ const entrySchema = z.discriminatedUnion("type", [
 		at,
 		/** What came of it, or why nothing did. */
 		detail: text.optional(),
+		heldBy: heldBySchema.optional(),
+	}),
+	/** Work that could not start, because a switch was off. */
+	z.strictObject({
+		type: z.literal("held-back"),
+		at,
+		task: text,
+		revision: commit.optional(),
+		heldBy: heldBySchema,
 	}),
 ]);
 export type AuditEntry = z.infer<typeof entrySchema>;
@@ -89,6 +107,17 @@ export const auditSchema = z.strictObject({
 
 /** Text can come from agents and tickets, so it is shortened and cleaned. */
 export const auditText = (words: string) => redact(words).slice(0, 500);
+
+/** Names the switch behind a refusal. An outage has none. */
+export const switchBehind = ({
+	name,
+	value,
+	changedAt,
+}: NonNullable<HeldBack["found"]>) => ({
+	switch: name,
+	value: auditText(value),
+	changedAt: changedAt.toISOString(),
+});
 
 /** The person behind an event, as GitHub reported them. */
 function personBehind(event: TicketEvent) {

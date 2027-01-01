@@ -52,7 +52,7 @@ Within the configured autonomy level, investigate the cause, create deduplicated
 
 ## Emergency controls
 
-An owner stops the factory, or one kind of its work, with a switch. Each switch is a [GitHub repository variable](adr/0014-switches-in-repository-variables.md). `FACTORY_ENABLED` works. The others are planned. A project whose pinned version is older than that has to disable the workflow in GitHub Actions instead.
+An owner stops the factory, or one kind of its work, with a switch. Each switch is a [GitHub repository variable](adr/0014-switches-in-repository-variables.md). `FACTORY_ENABLED`, `IMPLEMENTATION_ENABLED`, `REVIEW_ENABLED` and `TICKET_CREATION_ENABLED` work. The others are planned. A project whose pinned version is older than that has to disable the workflow in GitHub Actions instead.
 
 Recheck applicable controls immediately before consequential operations. Turning off forward deployments leaves investigation, development, review, and separately authorized automatic rollback available. Turning off the master switch blocks both forward deployments and automatic rollback. Neither switch grants authority on its own. A disabled mandatory review blocks progression.
 
@@ -79,6 +79,19 @@ To start the factory again, set the value to `true`, rather than deleting the va
 - **Comments on a pull request:** one that the factory was about to write at that very moment can be missing afterwards, such as an agent's answer to its reviewers. The result itself is complete.
 - **The merge rule:** it stays on, and waits for a check that the factory does not report meanwhile. A pull request that already has its green check can still be merged. For any other, turn the rule off while the factory is off.
 - **New labels:** add `ready-for-agent` after you turn the factory on. An approval covers the words that the factory finds when it first looks, and others may have edited the ticket until then. The label that [lets a pull request through](ticket-lifecycle.md#pull-requests-by-people) counts for nothing if you add it while the factory is off.
+
+### Stop one kind of work
+
+Add the variable of that kind in the same place, with the value `false`. The rest of the factory goes on. To start that work again, set the value to `true`, and press **Run workflow** if it should go on at once.
+
+| While this is `false` | What waits | What goes on |
+| --- | --- | --- |
+| `IMPLEMENTATION_ENABLED` | New code, and corrections after a review, failed checks or a conflict | Triage, reviews, and bringing finished pull requests up to date |
+| `REVIEW_ENABLED` | Reviews by agents. A change that needs one cannot become ready to merge | New code, and corrections of what reviews or checks found before |
+| `TICKET_CREATION_ENABLED` | Nothing. The ticket of a broken merge says what failed, and no other ticket for the repair is opened, also not later | Everything else, and the issue that announces a pause |
+
+- **What you see:** a ticket whose work waits gets one comment that names the switch and its value. The log of each run says it too. A run is red when the value is neither `true` nor `false` or cannot be read, unless it also started other work.
+- **Approvals:** work that waited needs no new one. If somebody edits the ticket meanwhile, it does, as always.
 
 ### How a switch behaves
 

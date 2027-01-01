@@ -16,7 +16,7 @@ it("goes on without a switch, and with one that says true", async () => {
 	const { keeper } = saying(undefined, "true");
 	expect(await keeper.mayWork()).toBeUndefined();
 	expect(await keeper.mayWork()).toEqual(changedAt);
-	expect(keeper.refusal).toBeUndefined();
+	expect(keeper.refusals()).toEqual([]);
 });
 
 it("stays with a refusal for the rest of a job", async () => {
@@ -24,7 +24,7 @@ it("stays with a refusal for the rest of a job", async () => {
 	await keeper.mayWork();
 	await expect(keeper.mayWork()).rejects.toThrow("is turned off");
 	await expect(keeper.mayWork()).rejects.toThrow("is turned off");
-	expect(keeper.refusal?.reason).toBe("off");
+	expect(keeper.refusals()).toMatchObject([{ reason: "off" }]);
 	expect(asked).toEqual(["true", "false"]);
 });
 

@@ -125,6 +125,7 @@ it("does not publish what an agent made after the factory was turned off", async
 	const work = await claimed(world);
 	await work.agent();
 	github.variables.put(name, "false");
+	const turnedOff = github.variables.get(name);
 	const before = visible(world).length;
 	expect(await work.publish()).toContain("The factory is turned off");
 	expect(visible(world)).toHaveLength(before);
@@ -145,6 +146,11 @@ it("does not publish what an agent made after the factory was turned off", async
 			type: "run-ended",
 			outcome: "succeeded",
 			detail: expect.stringContaining("Its result was not published"),
+			heldBy: {
+				switch: name,
+				value: "false",
+				changedAt: turnedOff?.updated_at,
+			},
 		}),
 	);
 });

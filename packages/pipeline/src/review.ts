@@ -443,7 +443,7 @@ export function reviewSteps(options: {
 					usage: nothingUsed,
 					detail: messageOf(error),
 					outcome: "infrastructure-failure",
-					isStopped: error instanceof HeldBack,
+					stoppedBy: error instanceof HeldBack ? error : undefined,
 				});
 			throw error;
 		}
