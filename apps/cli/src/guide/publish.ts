@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
+import { clearingLabel } from "../../../../packages/contracts/src/index.js";
 import { manifestPath } from "../../../../packages/installation/src/index.js";
 import {
 	changedFiles,
@@ -9,10 +9,17 @@ import {
 	factoryFiles,
 	fetchBranch,
 	isOnGitHub,
+	isOnlyFactory,
 	type Project,
 	pages,
 	reasonOf,
 } from "./project.js";
+import {
+	explainWorkflowScope,
+	isCleared,
+	mergeForPerson,
+	pullRequestState,
+} from "./pull-request.js";
 import {
 	explainHeldBack,
 	explainLabel,
@@ -21,25 +28,62 @@ import {
 	turnRuleOff,
 } from "./settings.js";
 import type { Walk } from "./walk.js";
+import { explainWay, included, type OwnWay, type Way, wayTo } from "./way.js";
 
 /** Branches of the guide itself, for projects that take only pull requests. */
 const ownBranch = /^software-factory-files-([a-f0-9]{12})$/;
 
-/** What became of the pull request for a branch, by GitHub's own account. */
-async function pullRequestState({ client }: Project, branch: string) {
-	const found = await client.list(
-		`/pulls?state=all&head=${client.owner}:${branch}`,
-		z.object({ state: z.string(), merged_at: z.string().nullable() }),
-	);
-	if (found.some(({ merged_at }) => merged_at)) return "merged";
-	if (found.some(({ state }) => state === "open")) return "open";
-	return found.length ? "closed" : "none";
-}
 const waiting = {
 	open: "The pull request with the factory's files is not merged yet.",
 	closed: "Somebody closed the pull request without merging it.",
 	none: "There is no pull request for the factory's files yet.",
 };
+
+/** Goes back to the default branch, with the pull request if it was merged. */
+async function comeBack(
+	walk: Walk,
+	project: Project,
+	proposed: string,
+	isMerged: boolean,
+) {
+	const { git, branch } = project;
+	await fetchBranch(project);
+	if (!(await isOwnCommit(project, proposed)))
+		walk.warn(
+			`The branch ${proposed} has commits that I did not make. They stay on that branch, so look there if you miss something.`,
+		);
+	const switched = await git.run("switch", "--quiet", branch);
+	if (switched.code !== 0)
+		throw Error(`Git could not go back to ${branch}: ${reasonOf(switched)}`);
+	if (!isMerged) return;
+	await git.read("merge", "--ff-only", "--quiet", `origin/${branch}`);
+	walk.done(`The pull request is merged, and your folder has it`);
+}
+
+/** Whether a branch ends with the commit that the guide made it for. */
+async function isOwnCommit({ git }: Project, proposed: string) {
+	// The name says which commit that was.
+	const latest = await git.read("rev-parse", proposed);
+	return latest.startsWith(ownBranch.exec(proposed)?.[1] ?? latest);
+}
+
+/** What the guide can finish alone, if it may: its commit, and the way. */
+async function whatIsOwn(project: Project, proposed: string) {
+	const way = await wayTo(project);
+	if (way.kind !== "pull-request" || way.obstacle) return undefined;
+	const { git } = project;
+	const commit = await git.read("rev-parse", proposed);
+	const onGitHub = await git.run(
+		"ls-remote",
+		"origin",
+		`refs/heads/${proposed}`,
+	);
+	return onGitHub.stdout.startsWith(commit) &&
+		(await isOwnCommit(project, proposed)) &&
+		(await isOnlyFactory(project, commit))
+		? { commit, way }
+		: undefined;
+}
 
 /**
  * Waits for the pull request, then goes back to the default branch. A rule that
@@ -51,45 +95,70 @@ async function waitForMerge(
 	proposed: string,
 	wasRulePaused = false,
 ) {
-	const { git, branch } = project;
-	let isMerged = true;
+	const { branch } = project;
+	let isMerged = false;
 	let isRulePaused = wasRulePaused;
-	for (;;) {
+	while (!isMerged) {
 		const state = await pullRequestState(project, proposed);
-		if (state === "merged") break;
+		if (state === "merged") {
+			isMerged = true;
+			break;
+		}
 		walk.warn(waiting[state]);
 		walk.show(pages(project).compare(branch, proposed));
 		const rule = state === "open" ? await ruleForPeople(project) : "off";
-		if (rule === "takes-label") explainLabel(walk, project);
+		if (rule === "takes-label") await explainRule(walk, project, proposed);
 		if (rule === "blocks") {
 			isRulePaused = true;
 			await explainHeldBack(walk, project);
 		}
-		const answer = await walk.choose("How do you want to go on?", [
-			"I merged it. Look again",
-			`Forget it, and go back to ${branch}. The files stay on the branch ${proposed}`,
-		]);
-		if (answer === 1) {
-			isMerged = false;
-			break;
-		}
-	}
-	await fetchBranch(project);
-	// The name says which commit the guide made.
-	const latest = await git.read("rev-parse", proposed);
-	if (!latest.startsWith(ownBranch.exec(proposed)?.[1] ?? latest))
-		walk.warn(
-			`The branch ${proposed} has commits that I did not make. They stay on that branch, so look there if you miss something.`,
+		// Whoever closed it may have had a reason.
+		const own =
+			state === "closed" ? undefined : await whatIsOwn(project, proposed);
+		const options = [
+			...(own
+				? [
+						{
+							text: `Finish it for me. I ${own.way.needsLabel ? `wait for your project's checks, add the label ${clearingLabel} in your name, and merge it` : "wait for your project's checks, and merge it"}`,
+							does: "finish",
+						},
+					]
+				: []),
+			{ text: "I merged it. Look again", does: "look" },
+			{
+				text: `Forget it, and go back to ${branch}. The files stay on the branch ${proposed}`,
+				does: "forget",
+			},
+		];
+		const answer = await walk.choose(
+			"How do you want to go on?",
+			options.map(({ text }) => text),
 		);
-	const switched = await git.run("switch", "--quiet", branch);
-	if (switched.code !== 0)
-		throw Error(`Git could not go back to ${branch}: ${reasonOf(switched)}`);
-	if (isMerged) {
-		await git.read("merge", "--ff-only", "--quiet", `origin/${branch}`);
-		walk.done(`The pull request is merged, and your folder has it`);
+		const choice = options[answer]?.does;
+		if (choice === "forget") break;
+		if (choice === "finish" && own)
+			isMerged = await mergeForPerson(walk, project, {
+				...own,
+				proposed,
+				title: await titleOf(project, own.commit),
+			});
 	}
+	await comeBack(walk, project, proposed, isMerged);
 	if (isRulePaused) await turnRuleBackOn(walk, project);
 	return isMerged;
+}
+
+const titleOf = ({ git }: Project, commit: string) =>
+	git.read("log", "-1", "--format=%s", commit);
+
+/** Shows how to get past the rule, or that it does not stand in the way. */
+async function explainRule(walk: Walk, project: Project, proposed: string) {
+	const commit = await project.git.read("rev-parse", proposed);
+	if (await isCleared(project, commit))
+		walk.say(
+			"The rule lets it through now. Only the merge is left, on the page of the pull request.",
+		);
+	else explainLabel(walk, project);
 }
 
 /**
@@ -104,12 +173,15 @@ export async function finishPullRequest(walk: Walk, project: Project) {
 	return isMerged && wasRemoval && !(await isOnGitHub(project));
 }
 
-/** Brings a commit to a branch of its own, and asks for a merge on GitHub. */
+/**
+ * Brings a commit to a branch of its own, and from there to the default branch:
+ * alone if the person said yes to that, or else with their help on GitHub.
+ */
 async function proposePullRequest(
 	walk: Walk,
 	project: Project,
 	commit: string,
-	isRulePaused: boolean,
+	{ isRulePaused, way }: { isRulePaused: boolean; way: OwnWay | undefined },
 ) {
 	const { git, branch } = project;
 	const proposed = `software-factory-files-${commit.slice(0, 12)}`;
@@ -121,7 +193,11 @@ async function proposePullRequest(
 		`${commit}:refs/heads/${proposed}`,
 	);
 	if (pushed.code !== 0) {
-		walk.warn(`GitHub refused that too. It said: ${reasonOf(pushed)}`);
+		const reason = reasonOf(pushed);
+		walk.warn(
+			`GitHub did not take a branch for the pull request. It said: ${reason}`,
+		);
+		if (/workflow.{0,3} scope/i.test(reason)) explainWorkflowScope(walk);
 		return false;
 	}
 	await git.read("switch", "--quiet", "-C", proposed);
@@ -132,25 +208,57 @@ async function proposePullRequest(
 		`refs/remotes/origin/${branch}`,
 		commit,
 	);
-	const needsLabel = (await ruleForPeople(project)) === "takes-label";
-	walk.say(
-		`The files are on the branch ${proposed}. On the page, press "Create pull request"${needsLabel ? "" : ", and then merge it"}.`,
-	);
-	if (needsLabel) explainLabel(walk, project);
-	await walk.openPage(
-		pages(project).compare(branch, proposed),
-		"Here you can open the pull request",
-	);
-	await walk.pause("Press Enter once it is merged.");
+	// The folder may have got another commit since somebody said yes.
+	if (way && (await isOnlyFactory(project, commit))) {
+		const title = await titleOf(project, commit);
+		const input = { commit, proposed, title, way };
+		if (await mergeForPerson(walk, project, input)) {
+			await comeBack(walk, project, proposed, true);
+			if (isRulePaused) await turnRuleBackOn(walk, project);
+			return true;
+		}
+	} else {
+		const needsLabel = (await ruleForPeople(project)) === "takes-label";
+		walk.say(
+			`The files are on the branch ${proposed}. On the page, press "Create pull request"${needsLabel ? "" : ", and then merge it"}.`,
+		);
+		if (needsLabel) explainLabel(walk, project);
+		await walk.openPage(
+			pages(project).compare(branch, proposed),
+			"Here you can open the pull request",
+		);
+		await walk.pause("Press Enter once it is merged.");
+	}
 	if (!(await waitForMerge(walk, project, proposed, isRulePaused)))
 		walk.stop("The default branch stays as it was.");
 	return true;
 }
 
-/** What a person said yes to: files, and commits that hold only such files. */
+/**
+ * What a person said yes to: files, commits that hold only such files, and the
+ * way these go to the default branch.
+ */
 export class Approval {
 	readonly files = new Set<string>();
 	readonly commits = new Set<string>();
+	#way: Way | undefined;
+
+	/**
+	 * Explains the way, unless that is done, and gives what to add to the question.
+	 * Nobody gets further without a yes to it.
+	 */
+	async include(walk: Walk, project: Project) {
+		const way = await wayTo(project);
+		if (!this.#way || included(this.#way) !== included(way))
+			explainWay(walk, project, way);
+		this.#way = way;
+		return included(way);
+	}
+	/** Whether a yes covered what the guide does on this way. */
+	covers(way: Way) {
+		const said = this.#way && included(this.#way);
+		return said === included(way);
+	}
 }
 
 /** What the factory's files here have that GitHub does not. */
@@ -185,9 +293,10 @@ export async function approveTheRest(
 	if (!files.length && !commits.length) return;
 	walk.say("These changes to the factory's files are not on GitHub yet:");
 	walk.list([...files, ...commits.map(({ title }) => `The commit "${title}"`)]);
+	const more = await approval.include(walk, project);
 	if (
 		!(await walk.confirm(
-			`Should they go to ${project.branch} together with what I do?`,
+			`Should they go to ${project.branch} together with what I do${more}?`,
 		))
 	)
 		walk.stop("Nothing was pushed.");
@@ -233,9 +342,10 @@ export async function publish(
 	approval: Approval,
 ) {
 	const { git, branch } = project;
-	let usePullRequest = false;
+	/** Somebody chose a pull request, or one on which the guide needs help. */
+	let isByHand = false;
 	let isRulePaused = false;
-	let hasTriedLabel = false;
+	let isBranchRefused = false;
 	for (;;) {
 		await checkFolder(walk, project);
 		await approveTheRest(walk, project, approval);
@@ -254,10 +364,32 @@ export async function publish(
 		}
 		const [latest] = commits;
 		if (!latest) return;
-		if (usePullRequest) {
-			if (await proposePullRequest(walk, project, latest.id, isRulePaused))
+		const way = isByHand ? undefined : await wayTo(project);
+		if (way?.kind === "rule-off") {
+			isRulePaused = true;
+			await turnRuleOff(
+				walk,
+				project,
+				"It refuses these files, because it waits for a check that your version of the factory reports only on its own pull requests. Turn it off for a moment. After this update, a label will be enough. I push then, and remind you to turn it on again.",
+			);
+			continue;
+		}
+		if (isByHand || (way?.kind === "pull-request" && !isBranchRefused)) {
+			const own =
+				way?.kind === "pull-request" &&
+				!way.obstacle &&
+				(await mayFinish(walk, project, approval, way))
+					? way
+					: undefined;
+			if (
+				await proposePullRequest(walk, project, latest.id, {
+					isRulePaused,
+					way: own,
+				})
+			)
 				return;
-			usePullRequest = false;
+			isByHand = false;
+			isBranchRefused = true;
 		}
 		const pushed = await git.run(
 			"push",
@@ -275,35 +407,24 @@ export async function publish(
 		walk.warn(
 			`The files are in a commit on your computer, but GitHub did not take it. It said: ${reason}`,
 		);
-		const rule = /GH013|repository rule/i.test(reason)
-			? await ruleForPeople(project)
-			: "off";
-		if (rule === "blocks") {
-			await turnRuleOff(
-				walk,
-				project,
-				"It refuses these files, because it waits for a check that your version of the factory reports only on its own pull requests. Turn it off for a moment. After this update, a label will be enough. I push then, and remind you to turn it on again.",
-			);
-			isRulePaused = true;
-			continue;
-		}
-		if (rule === "takes-label" && !hasTriedLabel) {
-			hasTriedLabel = true;
-			usePullRequest = true;
-			continue;
-		}
-		if (/workflow.{0,3} scope/i.test(reason)) {
-			walk.say(
-				"Git's sign-in may not change workflow files yet. These two commands give it that right, in another window:",
-			);
-			walk.show(
-				"gh auth refresh --hostname github.com --scopes workflow\ngh auth setup-git --hostname github.com",
-			);
-		}
-		usePullRequest =
+		if (/workflow.{0,3} scope/i.test(reason)) explainWorkflowScope(walk);
+		isByHand =
 			(await walk.choose("What should I do?", [
 				"Try again",
 				`Use a pull request instead. Choose this when a rule protects ${branch}`,
 			])) === 1;
+		isBranchRefused = false;
 	}
+}
+
+/** Whether the guide may finish this alone. A rule can come on after the yes. */
+async function mayFinish(
+	walk: Walk,
+	project: Project,
+	approval: Approval,
+	way: OwnWay,
+) {
+	if (approval.covers(way)) return true;
+	explainWay(walk, project, way);
+	return walk.confirm(`Should I do all of that${included(way)}?`);
 }

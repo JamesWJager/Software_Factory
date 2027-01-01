@@ -174,6 +174,8 @@ This is a clearance. The check says who gave it, and that the factory did not re
 
 - **When nothing happens:** the factory has to be running. While it is switched off or its workflow is disabled, the label does nothing.
 
+For an update of the factory itself, [the guide does all of this](installation.md#when-your-default-branch-takes-only-pull-requests) after one yes.
+
 [Who counts](security.md#clearances), and [why it works this way](adr/0016-clearances.md).
 
 ### Keeping pull requests up to date

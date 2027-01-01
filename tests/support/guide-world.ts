@@ -95,8 +95,17 @@ export class GuideWorld {
 	factoryChanges = "";
 	credential: Awaited<ReturnType<Machine["checkCredential"]>> = "works";
 	runConclusion = "success";
+	/** What happens elsewhere each time the guide waits, one thing at a time. */
+	readonly meanwhile: (() => void)[] = [];
+	/** How the factory answers an admin's label. By default it lets it through. */
+	answerLabel = (pull: number) => this.decide(pull, "success");
+	/** Why GitHub does not merge, if it has a reason of its own. */
+	mergeRefusal: GitHubResponse | undefined;
 
 	constructor() {
+		this.github.actor = { login: "owner", type: "User" };
+		// The branches are those of the real repository.
+		this.github.branch = (name) => this.#onGitHub(name);
 		writeFileSync(
 			this.#settings,
 			`[user]\n\tname = Owner\n\temail = owner@example.com\n[init]\n\tdefaultBranch = main\n[url "${pathToFileURL(this.origin)}"]\n\tinsteadOf = https://github.com/acme/shop.git\n`,
@@ -158,6 +167,88 @@ export class GuideWorld {
 			{ mode: 0o755 },
 		);
 	}
+	#inOrigin(...args: string[]) {
+		return spawnSync("git", ["-C", this.origin, ...args], {
+			env: this.#environment,
+			encoding: "utf8",
+		}).stdout.trim();
+	}
+	#onGitHub(branch: string) {
+		const ref = `refs/heads/${branch}`;
+		return this.#inOrigin("rev-parse", "--verify", "-q", ref) || undefined;
+	}
+	/** The one pull request that the guide opened. */
+	get pull() {
+		const [pull, ...others] = this.github.pulls.values();
+		if (!pull || others.length) throw Error("Not exactly one pull request");
+		return pull;
+	}
+	/** The review App reports the merge check on the commit of a pull request. */
+	decide(
+		pull: number,
+		conclusion: "success" | "failure" | "action_required",
+		title = "owner let this through without a factory review",
+		state = conclusion === "success" ? "passed" : "failed",
+	) {
+		const checks = this.github.checkRuns;
+		checks.push({
+			id: 9000 + checks.length,
+			name: "Factory / merge-eligibility",
+			head_sha: this.github.pulls.get(pull)?.head.sha ?? "",
+			external_id: `clearance-${pull}-1-${state}-1`,
+			status: "completed",
+			conclusion,
+			completed_at: "2027-03-10T12:00:00Z",
+			output: { title },
+			app: { id: 22 },
+		});
+	}
+	/** Somebody else adds a commit to a branch on GitHub. */
+	pushElsewhere(branch: string, path = "extra.txt") {
+		const copy = join(this.folder, `copy-${this.commands.length}`);
+		const git = (cwd: string, ...args: string[]) =>
+			execFileSync("git", args, { cwd, env: this.#environment });
+		git(this.folder, "clone", "-q", "-b", branch, this.origin, copy);
+		writeFileSync(join(copy, path), "theirs");
+		git(copy, "add", "-A");
+		git(copy, "commit", "-qm", "Theirs");
+		git(copy, "push", "-q", "origin", branch);
+	}
+	/** Merges only what GitHub would merge. */
+	#merge(number: number, body: unknown) {
+		const answer = (status: number, message: string) => ({
+			status,
+			headers: {},
+			body: status === 200 ? { merged: true, message } : { message },
+		});
+		const { sha, merge_method: method } = body as Record<string, string>;
+		const pull = this.github.pulls.get(number);
+		if (!pull) return answer(404, "Not Found");
+		const head = this.github.branch(pull.head.ref);
+		if (pull.state !== "open") return answer(405, "Pull Request is not open");
+		if (sha !== head)
+			return answer(409, "Head branch was modified. Review and try again.");
+		if (this.mergeRefusal) return this.mergeRefusal;
+		const isAllowed = this.methods.includes(method ?? "merge");
+		if (!isAllowed) return answer(405, `${method} merges are not allowed`);
+		const required = this.github.rulesets
+			.filter(({ enforcement }) => enforcement === "active")
+			.some(({ rules }) => JSON.stringify(rules).includes("merge-eligibility"));
+		const latest = this.github.checkRuns.findLast(
+			({ head_sha, app }) => head_sha === head && app.id === 22,
+		);
+		if (required && latest?.conclusion !== "success")
+			return answer(
+				405,
+				'Required status check "Factory / merge-eligibility" is expected.',
+			);
+		this.#squash(pull.head.ref);
+		Object.assign(pull, { state: "closed", merged: true });
+		return answer(200, "Pull Request successfully merged");
+	}
+	/** Ways to merge that the repository allows. */
+	methods = ["merge", "squash", "rebase"];
+
 	/** Opens a pull request on GitHub for a branch, or changes its state. */
 	propose(branch: string, state: "open" | "closed" | "merged" = "open") {
 		this.github.pulls.set(1, {
@@ -175,11 +266,10 @@ export class GuideWorld {
 	/** Merges a branch on GitHub into one new commit. */
 	squash(branch: string) {
 		this.propose(branch, "merged");
-		const git = (...args: string[]) =>
-			execFileSync("git", ["-C", this.origin, ...args], {
-				env: this.#environment,
-				encoding: "utf8",
-			}).trim();
+		this.#squash(branch);
+	}
+	#squash(branch: string) {
+		const git = (...args: string[]) => this.#inOrigin(...args);
 		const commit = git(
 			...["-c", "user.name=GitHub", "-c", "user.email=github@example.com"],
 			...["commit-tree", `${branch}^{tree}`, "-p", "main", "-m", "Merged"],
@@ -343,7 +433,15 @@ export class GuideWorld {
 				owner,
 				visibility,
 				permissions: { admin },
+				allow_merge_commit: this.methods.includes("merge"),
+				allow_squash_merge: this.methods.includes("squash"),
+				allow_rebase_merge: this.methods.includes("rebase"),
 			});
+		const merge = /^\/repos\/acme\/shop\/pulls\/(\d+)\/merge$/.exec(path);
+		if (merge && method === "PUT") {
+			this.github.requests.push({ method, path, body: request.body });
+			return this.#merge(Number(merge[1]), request.body);
+		}
 		const workflow = "/repos/acme/shop/actions/workflows/software-factory.yml";
 		if (path === `${workflow}/dispatches`) {
 			this.github.requests.push({ method, path, body: request.body });
@@ -357,7 +455,11 @@ export class GuideWorld {
 		}
 		if (path.startsWith(`${workflow}/runs?`))
 			return answer({ workflow_runs: this.runs.slice(0, 1) });
-		return this.github.transport(request);
+		const response = await this.github.transport(request);
+		const labels = /^\/repos\/acme\/shop\/issues\/(\d+)\/labels$/.exec(path);
+		if (labels && method === "POST" && response.status === 200)
+			this.meanwhile.push(() => this.answerLabel(Number(labels[1])));
+		return response;
 	}
 
 	readonly machine: Machine = {
@@ -400,7 +502,7 @@ export class GuideWorld {
 		},
 		github: (request) => this.#answer(request),
 		checkCredential: async () => this.credential,
-		wait: async () => {},
+		wait: async () => this.meanwhile.shift()?.(),
 		now: () => new Date("2027-03-10T12:00:00Z"),
 	};
 

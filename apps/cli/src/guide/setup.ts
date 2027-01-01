@@ -250,10 +250,15 @@ async function writeFiles(
 				`${"".padEnd(9)}${manifestPath}, which records them for a removal`,
 			].join("\n"),
 		);
+		const more = await approval.include(walk, project);
 		walk.say(
-			`I write them, commit only the factory's files, and push the commit to ${project.branch}. No key is in them.`,
+			more
+				? "First I write them, and commit only the factory's files. No key is in them."
+				: `I write them, commit only the factory's files, and push the commit to GitHub. No key is in them.`,
 		);
-		if (!(await walk.approve("Should I do that?", () => renderPlan(plan))))
+		if (
+			!(await walk.approve(`Should I do that${more}?`, () => renderPlan(plan)))
+		)
 			walk.stop("Nothing was written to your project.");
 		applyInstallation(input(), plan.digest);
 		for (const path of paths) approval.files.add(path);

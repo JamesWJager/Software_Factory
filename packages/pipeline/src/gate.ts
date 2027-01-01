@@ -22,7 +22,7 @@ export type ChecksVerdict = {
  * project requires them or not, because a failure is a reason to look.
  */
 export function judgeChecks(
-	{ checks }: ProjectConfig,
+	{ checks }: Pick<ProjectConfig, "checks">,
 	found: ProjectCheck[],
 ): ChecksVerdict {
 	const named = (state: ProjectCheck["state"]) =>

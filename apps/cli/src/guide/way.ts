@@ -1,0 +1,161 @@
+import { z } from "zod";
+import { GitHubError } from "../../../../adapters/github/src/http.js";
+import {
+	clearingLabel,
+	mergeCheck,
+} from "../../../../packages/contracts/src/index.js";
+import { rulesetName } from "../../../../packages/installation/src/index.js";
+import type { Project } from "./project.js";
+import { isRuleOn, takesLabel } from "./settings.js";
+import type { Walk } from "./walk.js";
+
+/** How the factory's files get to the default branch. */
+export type Way =
+	| { kind: "push" }
+	/** The factory in use does not know the label, so the rule has to go off. */
+	| { kind: "rule-off" }
+	| {
+			kind: "pull-request";
+			needsLabel: boolean;
+			/** Ways to merge that the rules leave. Without any, all of them. */
+			methods?: string[];
+			/** Why the guide cannot finish it alone. */
+			obstacle?: string;
+	  };
+/** A way on which the guide can do everything itself. */
+export type OwnWay = Extract<Way, { kind: "pull-request" }>;
+
+const ruleSchema = z.object({
+	type: z.string(),
+	ruleset_id: z.number().optional(),
+	ruleset_source_type: z.string().optional(),
+	parameters: z
+		.object({
+			required_approving_review_count: z.number().optional(),
+			allowed_merge_methods: z.array(z.string()).optional(),
+			required_status_checks: z
+				.array(z.object({ context: z.string() }))
+				.optional(),
+		})
+		.nullish(),
+});
+type Rule = z.infer<typeof ruleSchema>;
+
+const nothingIfRefused = (error: unknown) => {
+	if (error instanceof GitHubError) return undefined;
+	throw error;
+};
+
+/** The rules that refuse a push to the default branch from this person. */
+async function rulesInTheWay({ client, branch }: Project) {
+	// Without an answer, a push shows what GitHub thinks of it.
+	const rules = await client
+		.list(`/rules/branches/${encodeURIComponent(branch)}`, ruleSchema)
+		.catch(nothingIfRefused);
+	const isBypassed = async (id: number) => {
+		const found = await client
+			.get(
+				`/rulesets/${id}`,
+				z.object({ current_user_can_bypass: z.string().nullish() }),
+			)
+			.catch(nothingIfRefused);
+		return ["always", "exempt"].includes(found?.current_user_can_bypass ?? "");
+	};
+	const known = new Map<number, boolean>();
+	const found: Rule[] = [];
+	for (const rule of rules ?? []) {
+		if (!["pull_request", "required_status_checks"].includes(rule.type))
+			continue;
+		const id = rule.ruleset_id;
+		if (id !== undefined) {
+			if (!known.has(id)) known.set(id, await isBypassed(id));
+			if (known.get(id)) continue;
+		}
+		found.push(rule);
+	}
+	return found;
+}
+
+const waitsForFactory = ({ parameters }: Rule) =>
+	parameters?.required_status_checks?.some(
+		({ context }) => context === mergeCheck,
+	) ?? false;
+
+/** Finds the way before anything is pushed, so that no push has to fail first. */
+export async function wayTo(project: Project): Promise<Way> {
+	const rules = await rulesInTheWay(project);
+	if (!rules.length) return { kind: "push" };
+	const waiting = rules.filter(waitsForFactory);
+	const isFromAbove = waiting.some(
+		({ ruleset_source_type: source }) => source !== "Repository",
+	);
+	if (waiting.length && !isFromAbove && !(await takesLabel(project)))
+		return (await isRuleOn(project))
+			? { kind: "rule-off" }
+			: {
+					kind: "pull-request",
+					needsLabel: false,
+					obstacle: `a rule waits for the check "${mergeCheck}", which your version of the factory reports only on its own pull requests`,
+				};
+	const allowed = rules.flatMap(
+		({ parameters }) => parameters?.allowed_merge_methods ?? [],
+	);
+	const limits = rules.filter(
+		({ parameters }) => parameters?.allowed_merge_methods,
+	);
+	const methods = [...new Set(allowed)].filter((method) =>
+		limits.every(({ parameters }) =>
+			parameters?.allowed_merge_methods?.includes(method),
+		),
+	);
+	const needsApproval = rules.some(
+		({ parameters }) => (parameters?.required_approving_review_count ?? 0) > 0,
+	);
+	const obstacle = isFromAbove
+		? `the rule that waits for the factory comes from outside this repository, so an admin here can't let anything past it`
+		: needsApproval
+			? "somebody else has to approve it first"
+			: undefined;
+	return {
+		kind: "pull-request",
+		needsLabel: waiting.length > 0 && !isFromAbove,
+		...(limits.length && { methods }),
+		...(obstacle && { obstacle }),
+	};
+}
+
+/** What the guide does on a way of its own, in the order it does it. */
+const stepsOf = ({ needsLabel }: OwnWay, branch: string) => [
+	"Open a pull request that holds only the factory's files.",
+	"Wait until your project's own checks have passed.",
+	...(needsLabel
+		? [
+				`Add the label ${clearingLabel} in your name. It lets these files in without a review by the factory.`,
+			]
+		: []),
+	`Merge the pull request into ${branch}, and bring your folder up to date.`,
+];
+/** What a yes to this way includes, for the end of a question. */
+export const included = (way: Way) =>
+	way.kind !== "pull-request" || way.obstacle
+		? ""
+		: way.needsLabel
+			? ", including the label and the merge"
+			: ", including the merge";
+
+/** Says how the files get to the default branch, before anybody says yes. */
+export function explainWay(walk: Walk, { branch }: Project, way: Way) {
+	if (way.kind === "push") return;
+	if (way.kind === "rule-off")
+		return walk.say(
+			`The rule "${rulesetName}" is on and would refuse the push to ${branch}. Your version of the factory does not know the label yet that lets an update in. So I ask you to turn that rule off for a moment before I push, and to turn it on again after that.`,
+		);
+	if (way.obstacle)
+		return walk.say(
+			`${branch} takes changes only through pull requests, and ${way.obstacle}. So I bring the files to a branch of their own, and then show you how to open and merge the pull request.`,
+		);
+	walk.say(
+		`${branch} takes changes only through pull requests. With your yes, I do all of this for you:`,
+	);
+	walk.steps(stepsOf(way, branch));
+}

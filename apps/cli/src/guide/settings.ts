@@ -64,7 +64,7 @@ export async function turnRuleBackOn(walk: Walk, project: Project) {
  * Whether the factory in use lets an admin clear a pull request with a label. One
  * from before that is still at work until its update is merged.
  */
-async function takesLabel({ git, branch }: Project) {
+export async function takesLabel({ git, branch }: Project) {
 	const { stdout } = await git.run("show", `origin/${branch}:${workflowPath}`);
 	return stdout.includes(clearingLabel);
 }
