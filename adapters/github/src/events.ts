@@ -79,9 +79,8 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 				ticket: dispatchEvent.parse(payload).client_payload.ticket,
 			};
 		case "schedule":
-			return { kind: "recover" };
 		case "workflow_dispatch":
-			return { kind: "recover", isByHand: true };
+			return { kind: "recover" };
 		default:
 			return { kind: "ignored", reason: `Nothing to do for ${name}` };
 	}

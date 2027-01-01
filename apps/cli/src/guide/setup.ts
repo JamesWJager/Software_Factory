@@ -3,6 +3,7 @@ import { credentialKind } from "../../../../adapters/claude-code/src/credential.
 import { GitHubError } from "../../../../adapters/github/src/http.js";
 import { authorizationReader } from "../../../../adapters/github/src/issues.js";
 import { readResources } from "../../../../adapters/github/src/provisioning.js";
+import { readVariable } from "../../../../adapters/github/src/variables.js";
 import {
 	agentEnvironment,
 	workflowPath,
@@ -16,6 +17,7 @@ import {
 } from "../../../../packages/installation/src/index.js";
 import type { TicketState } from "../../../../packages/lifecycle/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
+import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { connectApp } from "./apps.js";
 import { type Choices, openChoices, settleChoices } from "./choices.js";
 import {
@@ -341,6 +343,34 @@ async function tryFactory(walk: Walk, project: Project) {
 	return false;
 }
 
+/** A factory that is turned off ends its test at once, which shows nothing. */
+async function isTurnedOff(walk: Walk, project: Project) {
+	const found = await readVariable(project.client, masterSwitch);
+	if (!found || found.value === "true") return false;
+	walk.warn(
+		`The factory is turned off, so I can't test it: the variable ${masterSwitch} is not true. Set it to true when the factory may work again, and start this guide once more:`,
+	);
+	walk.show(pages(project).variables);
+	return true;
+}
+
+/** Says what the test starts, and runs it after a yes. */
+async function askAboutTest(walk: Walk, project: Project, choices: Choices) {
+	const { goesOn, untouched } = await ticketsAtStart(project, choices);
+	walk.say(
+		goesOn.length
+			? `The test starts the factory once. It also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`
+			: `The test starts the factory once. ${
+					untouched.length
+						? `Nobody's approval counts for ${numbers(untouched)}, so no agent starts there.`
+						: "No ticket is waiting."
+				} It signs in with its Apps and runs no AI, so it costs nothing but a minute or two of GitHub Actions.`,
+	);
+	return (await walk.confirm("Should I start it?"))
+		? tryFactory(walk, project)
+		: undefined;
+}
+
 const stages = [
 	"Choose how the factory works",
 	"Prepare your repository on GitHub",
@@ -427,26 +457,16 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		walk.say(
 			`The rule "${rulesetName}" stays off for now, so you have nothing to do there yet. You turn it on when your first ticket has worked, because it holds back every pull request until the factory has reported on it.`,
 		);
-	const { goesOn, untouched } = await ticketsAtStart(project, choices);
-	walk.say(
-		goesOn.length
-			? `The test starts the factory once. It also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`
-			: `The test starts the factory once. ${
-					untouched.length
-						? `Nobody's approval counts for ${numbers(untouched)}, so no agent starts there.`
-						: "No ticket is waiting."
-				} It signs in with its Apps and runs no AI, so it costs nothing but a minute or two of GitHub Actions.`,
-	);
-	const passed = (await walk.confirm("Should I start it?"))
-		? await tryFactory(walk, project)
-		: undefined;
+	const passed = (await isTurnedOff(walk, project))
+		? undefined
+		: await askAboutTest(walk, project, choices);
 
 	walk.heading(
 		passed === false ? "Almost there" : "Your software factory is set up",
 	);
 	if (passed === undefined)
 		walk.warn(
-			"You skipped the test, so nobody knows yet whether the saved keys of the Apps work.",
+			"The test did not run, so nobody knows yet whether the saved keys of the Apps work.",
 		);
 	walk.say(passed === false ? "After the test passes:" : "What comes next:");
 	walk.steps([

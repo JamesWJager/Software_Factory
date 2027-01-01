@@ -170,7 +170,7 @@ it("finds a finished setup complete when it is walked again", async () => {
 	);
 	expect(ending).toBe("finished");
 	expect(text).not.toContain("Created");
-	expect(text).toContain("You skipped the test");
+	expect(text).toContain("The test did not run");
 	expect(world.git("rev-parse", "origin/main")).toBe(commit);
 });
 
@@ -280,9 +280,18 @@ it("notices an App from before the switches, which cannot read them", async () =
 	// A saved key tells nothing, so the person gets the list to compare.
 	const again = await world.walk(suggested, [/keep both/, ""]);
 	expect(again.text).toMatch(/It needs: .*Variables: Read-only/);
-	expect(
-		world.github.requests.some(({ path }) => path.includes("variables")),
-	).toBe(false);
+});
+
+it("does not call a test passed while the factory is turned off", async () => {
+	world.github.variables.put("FACTORY_ENABLED", "false");
+	const { ending, text } = await world.walk(
+		...everything.slice(0, everything.indexOf(test)),
+	);
+	expect(ending).toBe("finished");
+	expect(text).toContain("The factory is turned off, so I can't test it");
+	expect(text).toContain("acme/shop/settings/variables/actions");
+	expect(text).not.toContain("The factory started on GitHub");
+	expect(world.runs).toEqual([]);
 });
 
 it("says for which agents each App is wherever it asks for one", async () => {

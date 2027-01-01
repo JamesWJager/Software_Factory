@@ -48,12 +48,12 @@ import {
 	type Handoff,
 	handoffSchema,
 	judgeChecks,
-	messageOf,
 	runnableTasks,
 	ticketPipeline,
 } from "../../../packages/pipeline/src/index.js";
 import { resolveProjectTeam } from "../../../packages/registry/src/index.js";
 import {
+	HeldBack,
 	type MayWork,
 	masterSwitch,
 	switchKeeper,
@@ -109,14 +109,22 @@ async function whileOn(
 	work: (mayWork: MayWork) => Promise<string>,
 ): Promise<string> {
 	let connection: ReturnType<Connect> | undefined;
-	const master = switchKeeper(masterSwitch, async (name) => {
+	const master = switchKeeper(async () => {
 		connection ??= connect("read-switches");
-		return readVariable((await connection).client, name);
+		return readVariable((await connection).client, masterSwitch);
 	});
-	const said = await work(master.mayWork).catch((error) => {
-		if (!master.refusal) throw error;
-		return messageOf(error);
-	});
+	let said: string;
+	try {
+		said = await work(master.mayWork);
+	} catch (error) {
+		// Anything else went wrong by itself, also if the factory is off by now.
+		if (!(error instanceof HeldBack)) {
+			if (!master.refusal) throw error;
+			const message = error instanceof Error ? error.message : String(error);
+			throw Error(`${message}\n${master.refusal.message}`, { cause: error });
+		}
+		said = error.message;
+	}
 	const { refusal } = master;
 	if (!refusal) return said;
 	const text = said.includes(refusal.message)
@@ -136,19 +144,18 @@ async function prepare(
 	mayWork: MayWork,
 ) {
 	const { factoryRoot, environment } = options;
-	/** Every write asks first. The factory's own records have rules of theirs. */
-	const connect: Connect = async (purpose) => {
-		const { client, login } = await options.connect(purpose);
-		return { client: askingBeforeWrites(client, mayWork), login };
-	};
+	const asking = ({ client, login }: Connection) => ({
+		client: askingBeforeWrites(client, mayWork),
+		login,
+	});
+	const connect: Connect = async (purpose) =>
+		asking(await options.connect(purpose));
 	const projectRoot = required(environment, "GITHUB_WORKSPACE");
 	const factoryRevision = required(environment, "FACTORY_REVISION");
 	const config = loadProjectConfig(join(projectRoot, configPath));
+	// The orchestrator itself asks before it saves, apart from the end of a run.
 	const records = await options.connect("manage-tickets");
-	const tickets = {
-		...records,
-		client: askingBeforeWrites(records.client, mayWork),
-	};
+	const tickets = asking(records);
 	const changes = await connect("publish-change");
 	const team = resolveProjectTeam(factoryRoot, projectRoot, config);
 	/** An agent can leave the team while its work is still open. */

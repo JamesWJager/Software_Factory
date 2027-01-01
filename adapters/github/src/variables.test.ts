@@ -17,28 +17,26 @@ const setup = () => {
 it("reads the value a variable has now", async () => {
 	const { github, read } = setup();
 	expect(await read()).toBeUndefined();
-	github.variables.set("FACTORY_ENABLED", "false");
-	expect(await read()).toBe("false");
-	github.variables.set("FACTORY_ENABLED", "true");
-	expect(await read()).toBe("true");
+	for (const value of ["false", "true"]) {
+		github.variables.put("FACTORY_ENABLED", value);
+		expect(await read()).toEqual({ value, changedAt: expect.any(Date) });
+	}
 });
 
-it("does not take an incomplete list for a missing variable", async () => {
+it("does not take a refusal to look for a missing variable", async () => {
 	const { github, read } = setup();
-	github.failures.push(
-		() => undefined,
-		() => ({
-			status: 200,
-			headers: {},
-			body: { total_count: 31, variables: [] },
-		}),
-	);
-	for (let i = 0; i < 31; i++) github.variables.set(`A_${i}`, "x");
-	await expect(read()).rejects.toThrow("did not list every variable");
-});
-
-it("fails when GitHub answers with anything but the list", async () => {
-	const { github, read } = setup();
-	github.failures.push(() => ({ status: 200, headers: {}, body: {} }));
+	const answer = (status: number, body: object) => () => ({
+		status,
+		headers: {},
+		body,
+	});
+	const missing = answer(404, { message: "Not Found" });
+	github.failures.push(missing, missing);
+	await expect(read()).rejects.toThrow("404");
+	github.failures.push(missing, answer(200, {}));
 	await expect(read()).rejects.toThrow("Unexpected answer");
+	// The list knows better than an answer that came from a fault.
+	github.variables.put("FACTORY_ENABLED", "false");
+	github.failures.push(missing);
+	expect(await read()).toMatchObject({ value: "false" });
 });

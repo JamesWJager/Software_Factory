@@ -142,14 +142,14 @@ Counting repeated rollbacks and incidents is part of the [recovery proposal](spe
 
 A pause comes from the factory. A person who wants to stop the factory uses a switch. [`FACTORY_ENABLED` stops all of it](delivery.md#stop-the-factory-and-start-it-again). The [others](delivery.md#emergency-controls) are planned for [v0.2.0](specs/v0.2.0.md).
 
-The factory asks GitHub for the value right before every write, with a token that can only read variables. A value other than `true`, and one that it cannot read, holds it back. Only a variable that does not exist leaves it on.
+The factory asks GitHub for the value before each thing it writes there, with a token that can only read variables. Only [the end of what already happened](delivery.md#how-a-switch-behaves) goes into its records without asking. A value other than `true`, and one that it cannot read, holds it back. Only a variable that does not exist leaves it on.
 
 The switches are repository variables, so these can change them:
 
 - everyone with write access to a repository of an organization, and every collaborator of a personal repository
 - every App and token with write access to Variables
 
-That is no protection against people who can write to the repository. Those people can already authorize work and end a pause. The factory itself may only read the switches, and agents have no access to them at all. The audit record of an operation that a switch stopped will name the switch, its value and when GitHub says it last changed. GitHub does not tell the factory who changed it. [A decision record](adr/0014-switches-in-repository-variables.md) has the reasons.
+That is no protection against people who can write to the repository. Those people can already authorize work and end a pause. The factory itself may only read the switches, and agents have no access to them at all. The audit record of a run that ended while the factory was off says so. From the other switches on, the record of an operation that a switch stopped will name the switch, its value and when GitHub says it last changed. GitHub does not tell the factory who changed it. [A decision record](adr/0014-switches-in-repository-variables.md) has the reasons.
 
 ## Audit records
 

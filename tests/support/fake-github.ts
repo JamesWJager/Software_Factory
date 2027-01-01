@@ -76,6 +76,16 @@ type RefUpdates = {
 };
 type Handler = (match: string[], request: GitHubRequest) => unknown;
 
+/** Every change leaves its time, as on GitHub. */
+class Variables extends Map<
+	string,
+	{ name: string; value: string; updated_at: string }
+> {
+	put(name: string, value: string) {
+		this.set(name, { name, value, updated_at: new Date().toISOString() });
+	}
+}
+
 const notFound = { status: 404, body: { message: "Not Found" } };
 export const app: User = { login: "factory-engineering[bot]", type: "Bot" };
 export const reviewApp: User = { login: "factory-review[bot]", type: "Bot" };
@@ -121,10 +131,10 @@ export class FakeGitHub {
 	readonly rulesets: Ruleset[] = [];
 	readonly workflows: { path: string; state: string }[] = [];
 	actionsEnabled = true;
-	/** The variables on the repository's own page, by name. */
-	readonly variables = new Map<string, string>();
+	/** The variables on the repository's own page. */
+	readonly variables = new Variables();
 	/** What the organization shares with the repository. */
-	readonly organizationVariables = new Map<string, string>();
+	readonly organizationVariables = new Variables();
 	/** The clock on GitHub's side. */
 	now = new Date("2027-03-10T12:00:00Z");
 	readonly pulls = new Map<number, Pull>();
@@ -935,15 +945,14 @@ export class FakeGitHub {
 			this.rulesets.push(ruleset);
 			return { status: 201, body: ruleset };
 		});
-		const listed = (variables: Map<string, string>) => ({
+		const listed = (variables: Variables) => ({
 			list: "variables",
 			most: 30,
-			body: [...variables].map(([name, value]) => ({
-				name,
-				value,
-				created_at: "2027-03-01T12:00:00Z",
-				updated_at: "2027-03-01T12:00:00Z",
-			})),
+			body: [...variables.values()],
+		});
+		this.route("GET", "/actions/variables/:name", ([name = ""]) => {
+			const body = this.variables.get(name);
+			return body ? { body } : notFound;
 		});
 		this.route("GET", "/actions/variables", () => listed(this.variables));
 		this.route("GET", "/actions/organization-variables", () =>

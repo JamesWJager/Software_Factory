@@ -16,7 +16,11 @@ import {
 	type TicketText,
 	triageTicket,
 } from "../../routing/src/index.js";
-import { HeldBack, type MayWork } from "../../switches/src/index.js";
+import {
+	HeldBack,
+	type MayWork,
+	unlessHeldBack,
+} from "../../switches/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
 import {
 	type Assemble,
@@ -62,20 +66,11 @@ export type FactoryEvent =
 	/** The factory asked itself to do what a ticket needs next. */
 	| { kind: "work"; ticket: number }
 	/** Time to look for whatever went missing. */
-	| {
-			kind: "recover";
-			/** A person started it, so nothing waits for a start that got lost. */
-			isByHand?: true;
-	  }
+	| { kind: "recover" }
 	| { kind: "ignored"; reason: string };
 
 export { gateCheck, judgeChecks } from "./gate.js";
-export {
-	attemptOf,
-	type Handoff,
-	handoffSchema,
-	messageOf,
-} from "./handoff.js";
+export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader &
@@ -124,7 +119,7 @@ export function ticketPipeline(options: {
 	base: string;
 	times: Times;
 	nameOf: NameOf;
-	/** Asked before the work of a run is published. */
+	/** Asked before agents start, and before what they made is published. */
 	mayWork: MayWork;
 }) {
 	const {
@@ -321,7 +316,10 @@ export function ticketPipeline(options: {
 				runId,
 				usage: nothingUsed,
 				detail: messageOf(error),
-				result: { type: "released" },
+				result:
+					error instanceof HeldBack
+						? { type: "stopped", outcome: "infrastructure-failure" }
+						: { type: "released" },
 			});
 			throw error;
 		}
@@ -394,8 +392,8 @@ export function ticketPipeline(options: {
 		);
 	}
 
-	async function recover(runId: string, isByHand = false) {
-		const { failures } = await factory.recover({ isByHand });
+	async function recover(runId: string) {
+		const { failures } = await factory.recover();
 		const verified = await verifyAll(runId);
 		return summary("All tickets are up to date", {
 			notes: verified.notes,
@@ -410,10 +408,26 @@ export function ticketPipeline(options: {
 	): Promise<{ handoff?: Handoff; note: string }> {
 		if (event.kind === "ignored") return react(event, runId);
 		const answer = await react(event, runId).catch(async (error) => {
+			unlessHeldBack(error);
 			// Trouble with one ticket must not keep the others behind.
 			throw Error(await withUpdate(messageOf(error), runId), { cause: error });
 		});
-		return { ...answer, note: await withUpdate(answer.note, runId) };
+		const note = await withUpdate(answer.note, runId);
+		const { handoff } = answer;
+		if (!handoff) return { note };
+		try {
+			// The last moment before the jobs with the agents start.
+			await mayWork();
+		} catch (error) {
+			const nothing = {
+				usage: nothingUsed,
+				outcome: "infrastructure-failure" as const,
+				detail: messageOf(error),
+			};
+			await stopAll(handoff, () => nothing);
+			throw error;
+		}
+		return { handoff, note };
 	}
 
 	/**
@@ -464,7 +478,7 @@ export function ticketPipeline(options: {
 			case "work":
 				return work(event.ticket, runId);
 			case "recover":
-				return recover(runId, event.isByHand);
+				return recover(runId);
 		}
 	}
 
@@ -500,29 +514,31 @@ export function ticketPipeline(options: {
 			);
 		} catch (error) {
 			if (error instanceof HeldBack)
-				await stopAll(handoff, verdicts, error.message);
+				await stopAll(handoff, (index) =>
+					unpublished(verdicts[index] as Verdict, error.message),
+				);
 			throw error;
 		}
 	}
 
-	/** Ends runs without publishing them, so that only their cost remains. */
+	/** What is recorded about a run whose result was held back. */
+	const unpublished = (verdict: Verdict, reason: string) => ({
+		...verdict.settlement,
+		detail: [
+			...("reason" in verdict ? [`${verdict.reason}.`] : []),
+			`Its result was not published. ${reason}`,
+		].join(" "),
+	});
+	/** Ends runs because the factory may not go on, and publishes nothing. */
 	async function stopAll(
 		{ runs }: Handoff,
-		verdicts: Verdict[],
-		reason: string,
+		endOf: (index: number) => Omit<Parameters<typeof factory.stop>[1], "runId">,
 	) {
 		for (const [index, { request }] of runs.entries()) {
 			const { ticket, runId, task } = request;
-			const verdict = verdicts[index] as Verdict;
-			const run = {
-				...verdict.settlement,
-				runId,
-				detail: [
-					...("reason" in verdict ? [`${verdict.reason}.`] : []),
-					`Its result was not published. ${reason}`,
-				].join(" "),
-			};
-			if (task === "review") await factory.finishReview({ ticket, ...run });
+			const run = { ...endOf(index), runId };
+			if (task === "review")
+				await factory.finishReview({ ticket, ...run, isStopped: true });
 			else await factory.stop(ticket, run);
 		}
 	}
