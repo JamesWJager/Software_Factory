@@ -18,23 +18,7 @@
 			"verify:actions-53194811199-1"
 		]
 	},
-	"pending": [
-		{
-			"id": "874e3ee9d24a8be7-0",
-			"operation": {
-				"type": "set-state",
-				"state": "completed"
-			},
-			"at": "2027-01-01T20:25:59.663Z"
-		},
-		{
-			"id": "874e3ee9d24a8be7-1",
-			"operation": {
-				"type": "close-ticket"
-			},
-			"at": "2027-01-01T20:25:59.663Z"
-		}
-	],
+	"pending": [],
 	"authorized": {
 		"grant": "41487184000",
 		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
