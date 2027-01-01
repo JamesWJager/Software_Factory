@@ -8,28 +8,18 @@
 			"triage:actions-53189628270-1"
 		]
 	},
-	"pending": [
-		{
-			"id": "4d33f978fb26e83b-0",
-			"operation": {
-				"type": "set-state",
-				"state": "ready-for-agent"
-			},
-			"at": "2027-01-01T19:42:54.801Z"
-		},
-		{
-			"id": "4d33f978fb26e83b-1",
-			"operation": {
-				"type": "schedule",
-				"task": "implement"
-			},
-			"at": "2027-01-01T19:42:54.802Z"
-		}
-	],
+	"pending": [],
 	"authorized": {
 		"grant": "41487184000",
 		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
 		"reported": true
 	},
-	"assessedGrant": "41487184000"
+	"assessedGrant": "41487184000",
+	"scheduled": {
+		"operation": {
+			"type": "schedule",
+			"task": "implement"
+		},
+		"at": "2027-01-01T19:43:01.152Z"
+	}
 }
