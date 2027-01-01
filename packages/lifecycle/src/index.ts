@@ -168,6 +168,8 @@ export const plannedOperationSchema = z.union([
 		mergeCommit: commit,
 	}),
 	z.strictObject({ type: z.literal("close-ticket") }),
+	/** Says on the ticket and its pull request what the work has cost so far. */
+	z.strictObject({ type: z.literal("show-cost") }),
 ]);
 export type PlannedOperation = z.infer<typeof plannedOperationSchema>;
 export type ScheduledWork = Extract<PlannedOperation, { type: "schedule" }>;

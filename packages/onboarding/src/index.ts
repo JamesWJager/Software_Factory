@@ -1,6 +1,7 @@
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import {
+	defaultWeekStart,
 	type ProjectConfig,
 	parseProjectConfig,
 } from "../../config/src/index.js";
@@ -65,11 +66,36 @@ export const settings = {
 		parse: Number,
 		optional: true,
 	},
+	"pause-at-daily-ai-cost": {
+		question:
+			"Pause the agents when they cost this much within 24 hours, in dollars. You end the pause by closing the issue it opens",
+		path: ["breakers", "dailyAiCost"],
+		parse: Number,
+		optional: true,
+	},
+	"max-weekly-ai-cost": {
+		question: "Most to spend on AI in a week, in dollars",
+		path: ["budgets", "maxWeeklyAiCost"],
+		parse: Number,
+		optional: true,
+	},
+	"week-starts-on": {
+		question: "Day on which the weekly limit starts again, at 00:00 UTC",
+		path: ["budgets", "weekStartsOn"],
+		parse: (answer) => answer.toLowerCase(),
+		unset: defaultWeekStart,
+	},
 	"max-monthly-ai-cost": {
 		question: "Most to spend on AI in a month, in dollars",
 		path: ["budgets", "maxMonthlyAiCost"],
 		parse: Number,
 		optional: true,
+	},
+	"show-costs": {
+		question:
+			"Say on each ticket and its pull request what the work has cost so far? Everybody who can see them can read it (yes or no)",
+		path: ["showCosts"],
+		parse: yesOrNo,
 	},
 	"provider-secret": {
 		question:

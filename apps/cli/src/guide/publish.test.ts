@@ -546,6 +546,7 @@ it("goes on with its pull request after an interruption", async () => {
 	world.answerLabel = () => {};
 	const { text } = await world.walk(...untilPushed);
 	expect(text).toContain("has not answered");
+	expect(text).toContain("while the variable FACTORY_ENABLED is not true");
 	world.answerLabel = (number) => world.decide(number, "success");
 	const again = await world.walk([/number/, "1"]);
 	expect(again.text).toContain("skip-factory-review in your name");

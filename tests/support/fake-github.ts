@@ -239,6 +239,21 @@ export class FakeGitHub {
 		return this.now.toISOString().replace(/\.\d+Z$/, "Z");
 	}
 
+	/** What was written there, apart from the cost, which changes in place. */
+	said(number: number) {
+		return (this.comments.get(number) ?? [])
+			.map(({ body }) => body ?? "")
+			.filter((body) => !body.startsWith("<!-- factory:cost -->"));
+	}
+
+	/** A comment by its ID, and the issue or pull request it is on. */
+	comment(id: number) {
+		for (const [on, comments] of this.comments)
+			for (const comment of comments)
+				if (comment.id === id) return { on, comment };
+		return undefined;
+	}
+
 	/** Everything but the GraphQL API is below the repository. */
 	#at(path: string) {
 		return path === "/graphql" ? path : `/repos/${this.repository}${path}`;
@@ -509,6 +524,12 @@ export class FakeGitHub {
 			const existing = this.comments.get(Number(n)) ?? [];
 			this.comments.set(Number(n), [...existing, comment]);
 			return { status: 201, body: comment };
+		});
+		this.route("PATCH", "/issues/comments/:id", ([id], { body }) => {
+			const found = this.comment(Number(id));
+			return found
+				? { body: Object.assign(found.comment, body) }
+				: { status: 404, body: { message: "Not Found" } };
 		});
 		this.route("GET", "/issues/:n/timeline", ([n]) => ({
 			body: this.timeline.get(Number(n)) ?? [],
@@ -1093,6 +1114,13 @@ export class FakeGitHub {
 			return body ? { body } : notFound;
 		});
 		this.route("GET", "/actions/variables", () => listed(this.variables));
+		this.route("POST", "/actions/variables", (_, { body }) => {
+			const { name, value } = body as { name: string; value: string };
+			if (this.variables.has(name))
+				return { status: 409, body: { message: "Already exists" } };
+			this.variables.put(name, value);
+			return { status: 201, body: {} };
+		});
 		this.route("GET", "/actions/organization-variables", () =>
 			listed(this.organizationVariables),
 		);

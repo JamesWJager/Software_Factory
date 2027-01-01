@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { ProjectConfig } from "../../config/src/index.js";
+import {
+	defaultWeekStart,
+	type ProjectConfig,
+	weekdays,
+} from "../../config/src/index.js";
 import { parseInput } from "../../contracts/src/index.js";
 import type { Role } from "../../policy/src/index.js";
 
@@ -96,6 +100,7 @@ const caps = [
 	["maxTokensPerTicket", "tokens", "ticket", "ticket-tokens"],
 	["maxRequestsPerTicket", "requests", "ticket", "ticket-requests"],
 	["maxCostPerTicket", "aiCost", "ticket", "ticket-cost"],
+	["maxWeeklyAiCost", "aiCost", "week", "weekly-ai-cost"],
 	["maxMonthlyAiCost", "aiCost", "month", "monthly-ai-cost"],
 	[
 		"maxMonthlyInfrastructureCost",
@@ -106,7 +111,7 @@ const caps = [
 ] as const satisfies [
 	keyof ProjectConfig["budgets"],
 	Meter,
-	"ticket" | "month",
+	"ticket" | "week" | "month",
 	string,
 ][];
 const slots = {
@@ -120,7 +125,40 @@ const slots = {
 	},
 } as const;
 
-const month = (at: string) => new Date(at).toISOString().slice(0, 7);
+/** A week or month in UTC. A run counts toward the one it started in. */
+type Period = { name: "week" | "month"; start: Date; end: Date };
+function periodAt(
+	{ weekStartsOn = defaultWeekStart }: ProjectConfig["budgets"],
+	name: Period["name"],
+	at: string,
+): Period {
+	const date = new Date(at);
+	/** Midnight on a day that is counted from the start of this month. */
+	const midnight = (day: number, monthsLater = 0) =>
+		new Date(
+			Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + monthsLater, day),
+		);
+	if (name === "month")
+		return { name, start: midnight(1), end: midnight(1, 1) };
+	const daysSinceStart =
+		(date.getUTCDay() - weekdays.indexOf(weekStartsOn) + 7) % 7;
+	const first = date.getUTCDate() - daysSinceStart;
+	return { name, start: midnight(first), end: midnight(first + 7) };
+}
+/** The runs that count toward the same cap as a request. */
+function countedWith(
+	budgets: ProjectConfig["budgets"],
+	scope: (typeof caps)[number][2],
+	{ ticket, at }: Pick<RunRequest, "ticket" | "at">,
+	runs: LedgerRun[],
+) {
+	if (scope === "ticket") return runs.filter((run) => run.ticket === ticket);
+	const { start, end } = periodAt(budgets, scope, at);
+	return runs.filter(
+		(run) => start <= new Date(run.at) && new Date(run.at) < end,
+	);
+}
+
 // Costs are sums of decimal fractions, so drop binary noise below a micro-unit.
 const total = (values: number[]) =>
 	Math.round(values.reduce((sum, value) => sum + value, 0) * 1e6) / 1e6;
@@ -182,8 +220,8 @@ export type Admission =
 	| {
 			admitted: false;
 			reasons: DenialReason[];
-			/** Active runs hold what is missing, so it may be released. */
-			waitForActiveRuns: boolean;
+			/** The reasons that remain when every active run has ended. */
+			spent: DenialReason[];
 			ledger: Ledger;
 	  };
 
@@ -210,7 +248,7 @@ export function admitRun(
 			throw Error(`Run ID reused: ${request.runId}`);
 		if (!known.settled) return { admitted: true, limits: known.limits, ledger };
 		const reasons: DenialReason[] = ["run-already-settled"];
-		return { admitted: false, reasons, waitForActiveRuns: false, ledger };
+		return { admitted: false, reasons, spent: reasons, ledger };
 	}
 	const { budgets } = config;
 	const denials: { reason: DenialReason; releasable: boolean }[] = [];
@@ -247,13 +285,10 @@ export function admitRun(
 	for (const [budget, meter, scope, reason] of caps) {
 		const cap = budgets[budget];
 		if (cap === undefined) continue;
-		const inMonth = ledger.runs.filter(
-			(run) => month(run.at) === month(request.at),
-		);
 		const { unspent, free } = remaining(
 			cap,
 			meter,
-			scope === "ticket" ? onTicket : inMonth,
+			countedWith(budgets, scope, request, ledger.runs),
 		);
 		if (free <= 0) deny(reason, unspent > 0);
 		else limits[meter] = Math.min(free, limits[meter] ?? free);
@@ -268,7 +303,10 @@ export function admitRun(
 		return {
 			admitted: false,
 			reasons: denials.map((denial) => denial.reason),
-			waitForActiveRuns: denials.every((denial) => denial.releasable),
+			// Active runs hold what the others miss, and may release it.
+			spent: denials
+				.filter((denial) => !denial.releasable)
+				.map((denial) => denial.reason),
 			ledger,
 		};
 	return {
@@ -278,11 +316,34 @@ export function admitRun(
 	};
 }
 
+const capOf = (reason: DenialReason) =>
+	caps.find(([, , , name]) => name === reason);
+
+/** The period whose end lifts a denial, if the limit behind it has one. */
+export function periodOfLimit(
+	{ budgets }: ProjectConfig,
+	reason: DenialReason,
+	at: string,
+): Period | undefined {
+	const scope = capOf(reason)?.[2];
+	return scope === undefined || scope === "ticket"
+		? undefined
+		: periodAt(budgets, scope, at);
+}
+
 const amounts: Partial<Record<Meter, (value: number) => string>> = {
 	tokens: (value) => `${value.toLocaleString("en-US")} tokens`,
 	requests: (value) => `${value.toLocaleString("en-US")} requests`,
 };
 const dollars = (value: number) => `$${value.toFixed(2)}`;
+/** It is charged with all it was given, and nobody knows what it used. */
+const isSilent = ({ settled }: LedgerRun) => settled?.usage === "unknown";
+const withoutReport = ({ length }: LedgerRun[]) =>
+	length === 1
+		? "1 run did not say in time what it used"
+		: `${length} runs did not say in time what they used`;
+const setAside = (amount: string, silent: LedgerRun[]) =>
+	`${amount} is set aside, because ${withoutReport(silent)}. The real use can be lower.`;
 
 /**
  * Says to a person which limit stands in the way. What runs reported is kept
@@ -291,34 +352,71 @@ const dollars = (value: number) => `$${value.toFixed(2)}`;
 export function explainLimit(
 	{ budgets }: ProjectConfig,
 	{ runs }: Ledger,
-	{ ticket, at }: Pick<RunRequest, "ticket" | "at">,
+	request: Pick<RunRequest, "ticket" | "at">,
 	reason: DenialReason,
 ): string {
 	if (reason === "attempts")
 		return `All ${budgets.maxAttempts} attempts at this ticket came to nothing (\`maxAttempts\`).`;
-	const found = caps.find(([, , , name]) => name === reason);
+	const found = capOf(reason);
 	if (!found) return `The project allows no more at the moment: ${reason}.`;
 	const [budget, meter, scope] = found;
 	const amount = amounts[meter] ?? dollars;
-	const counted = runs.filter((run) =>
-		scope === "ticket" ? run.ticket === ticket : month(run.at) === month(at),
-	);
-	const silent = counted.filter(
-		(run) => run.settled?.usage === "unknown" && used(run, meter) > 0,
-	);
+	const counted = countedWith(budgets, scope, request, runs);
+	const silent = counted.filter((run) => isSilent(run) && used(run, meter) > 0);
 	const sum = (some: LedgerRun[]) => total(some.map((run) => used(run, meter)));
 	const limit = `limit of ${amount(budgets[budget] ?? 0)}`;
 	return [
 		scope === "ticket"
 			? `This ticket reached its ${limit} (\`${budget}\`).`
-			: `The project reached its ${limit} for this month (\`${budget}\`).`,
+			: `The project reached its ${limit} for this ${scope} (\`${budget}\`).`,
 		`Its runs reported ${amount(total([sum(counted), -sum(silent)]))}.`,
 		...(silent.length
-			? [
-					`Another ${amount(sum(silent))} is set aside, because ${silent.length} ${silent.length === 1 ? "run" : "runs"} ended without saying what ${silent.length === 1 ? "it" : "they"} used. The real use can be lower.`,
-				]
+			? [`Another ${setAside(amount(sum(silent)), silent)}`]
 			: []),
 	].join(" ");
+}
+
+/**
+ * Says to people what a ticket has cost, if anything. It reads the same on the
+ * ticket and on its pull request.
+ */
+export function costOfTicket(
+	{ budgets }: ProjectConfig,
+	{ runs }: Ledger,
+	ticket: number,
+): string | undefined {
+	const ended = runs.filter((run) => run.ticket === ticket && run.settled);
+	const silent = ended.filter(isSilent);
+	const reported = ended.filter((run) => !isSilent(run));
+	const sum = (some: LedgerRun[]) =>
+		total(some.map((run) => used(run, "aiCost")));
+	const cost = sum(reported);
+	if (!cost && !silent.length) return undefined;
+	const isEstimated = reported.some((run) => run.settled?.estimated);
+	const { maxCostPerTicket: limit } = budgets;
+	const work = `AI work on ticket ${ticket}`;
+	const amount =
+		cost < 0.01
+			? `less than ${dollars(0.01)}`
+			: `${isEstimated ? "about " : ""}${dollars(cost)}`;
+	const headline = cost
+		? `**${work} has cost ${amount} so far.**`
+		: `**The factory does not know what ${work} has cost.**`;
+	const besideIt =
+		limit === undefined
+			? "The project sets no limit for one ticket."
+			: `The limit is ${dollars(limit)}.`;
+	const held = sum(silent);
+	const unknown = held
+		? `${cost ? "Another " : ""}${setAside(dollars(held), silent)}`
+		: `${withoutReport(silent)}, so the real cost can be higher.`;
+	const estimate =
+		" The costs are estimates, so your bill can differ. With a subscription, there is no bill for them.";
+	return [
+		`${headline} ${besideIt}`,
+		...(silent.length ? [unknown] : []),
+		`This covers every run of an agent that has ended, for writing and for reviewing.${isEstimated ? estimate : ""}`,
+	].join("\n\n");
 }
 
 const replaceRun = (ledger: Ledger, next: LedgerRun): Ledger => ({

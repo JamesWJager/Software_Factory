@@ -1,13 +1,18 @@
-import type {
-	Answer,
-	RunResult,
-	TicketTracker,
-	ticketOrchestrator,
+import {
+	type Answer,
+	operationOf,
+	type RunResult,
+	type TicketTracker,
+	type ticketOrchestrator,
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { Change } from "../../contracts/src/index.js";
 import { type Dispute, isBlocking } from "../../execution/src/index.js";
-import { nextWork, type TicketRecord } from "../../lifecycle/src/index.js";
+import {
+	nextWork,
+	type ScheduledWork,
+	type TicketRecord,
+} from "../../lifecycle/src/index.js";
 import { authorize } from "../../policy/src/index.js";
 import { canDo } from "../../registry/src/index.js";
 import {
@@ -18,6 +23,7 @@ import {
 } from "../../routing/src/index.js";
 import {
 	HeldBack,
+	type MayStart,
 	type MayWork,
 	unlessHeldBack,
 } from "../../switches/src/index.js";
@@ -129,6 +135,8 @@ export function ticketPipeline(options: {
 	nameOf: NameOf;
 	/** Asked before agents start, and before what they made is published. */
 	mayWork: MayWork;
+	/** Asked before agents start, for the kind of work that they do. */
+	mayStart: MayStart;
 }) {
 	const {
 		config,
@@ -141,6 +149,7 @@ export function ticketPipeline(options: {
 		times,
 		nameOf,
 		mayWork,
+		mayStart,
 	} = options;
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
@@ -327,7 +336,7 @@ export function ticketPipeline(options: {
 				detail: messageOf(error),
 				result:
 					error instanceof HeldBack
-						? { type: "stopped", outcome: "infrastructure-failure" }
+						? { type: "stopped", outcome: "infrastructure-failure", by: error }
 						: { type: "released" },
 			});
 			throw error;
@@ -365,13 +374,19 @@ export function ticketPipeline(options: {
 		}
 	}
 
-	async function work(ticket: number, runId: string) {
+	async function work(
+		ticket: number,
+		runId: string,
+		/** Set when only this may be done, and something else is left alone. */
+		only?: ScheduledWork["task"],
+	): Promise<{ handoff?: Handoff; note: string }> {
 		const { record: found } = await factory.read(ticket);
 		if (!found) return { note: `#${ticket} is not open here` };
 		await endEarlierAttempt(ticket, runId);
 		const { record = found } = await factory.read(ticket);
 		// The records decide. A message that asks for work can be old or forged.
 		const next = nextWork(config, record)?.task;
+		if (only && next !== only) return { note: `#${ticket} moved on meanwhile` };
 		if (next === "triage") return { note: await triage(ticket, runId) };
 		if (next === "implement") return implement(ticket, runId);
 		if (next === "rework") return rework(ticket, runId);
@@ -401,6 +416,26 @@ export function ticketPipeline(options: {
 		);
 	}
 
+	/**
+	 * Does for these tickets what needs no agent, such as a decision for which all
+	 * reviews are in. The switch for exactly this work refused before and stays
+	 * closed for the rest of the job, so nothing here can claim a run.
+	 */
+	async function withoutAgents(
+		tickets: Awaited<ReturnType<typeof factory.recover>>["heldBack"],
+		runId: string,
+	) {
+		const notes: string[] = [];
+		const failures: { ticket: number; message: string }[] = [];
+		for (const { ticket, work: held } of tickets)
+			await work(ticket, runId, held.task).then(
+				({ note }) => notes.push(note),
+				(error) =>
+					failures.push({ ticket, message: messageOf(unlessHeldBack(error)) }),
+			);
+		return { notes, failures };
+	}
+
 	async function recover(runId: string) {
 		// Each step is for something else, so trouble with one stops no other.
 		const failed = (error: unknown) => ({
@@ -410,7 +445,13 @@ export function ticketPipeline(options: {
 		const steps = [
 			await factory
 				.recover()
-				.then(({ failures }) => ({ notes: [], failures }))
+				.then(async ({ failures, heldBack }) => {
+					const { notes, failures: more } = await withoutAgents(
+						heldBack,
+						runId,
+					);
+					return { notes, failures: [...failures, ...more] };
+				})
 				.catch(failed),
 			await verifyAll(runId).catch(failed),
 			await clearances
@@ -443,19 +484,24 @@ export function ticketPipeline(options: {
 		const note = await withFollowUps(answer.note, runId, event);
 		const { handoff } = answer;
 		if (!handoff) return { note };
+		const nothing = {
+			usage: nothingUsed,
+			outcome: "infrastructure-failure" as const,
+		};
 		try {
 			// The last moment before the jobs with the agents start.
 			await mayWork();
 		} catch (error) {
-			const nothing = {
-				usage: nothingUsed,
-				outcome: "infrastructure-failure" as const,
-				detail: messageOf(error),
-			};
-			await stopAll(handoff, () => nothing);
+			if (error instanceof HeldBack)
+				await stopAll(handoff, error, () => nothing);
 			throw error;
 		}
-		return { handoff, note };
+		const [run] = handoff.runs;
+		if (!run) throw Error("A request needs a run");
+		const { refusal } = await mayStart(operationOf[run.request.task]);
+		if (!refusal) return { handoff, note };
+		await stopAll(handoff, refusal, () => nothing);
+		return { note: `${note}\nIt does not start after all. ${refusal.message}` };
 	}
 
 	/**
@@ -559,7 +605,7 @@ export function ticketPipeline(options: {
 		} catch (error) {
 			// After a fault, this job can run again and publish what was paid for.
 			if (error instanceof HeldBack && error.reason !== "unreadable")
-				await stopAll(handoff, (index) =>
+				await stopAll(handoff, error, (index) =>
 					unpublished(verdicts[index] as Verdict, error.message),
 				);
 			throw error;
@@ -574,17 +620,23 @@ export function ticketPipeline(options: {
 			`Its result was not published. ${reason}`,
 		].join(" "),
 	});
-	/** Ends runs because the factory may not go on, and publishes nothing. */
+	/** Ends runs because a switch does not let them go on. Publishes nothing. */
 	async function stopAll(
 		{ runs }: Handoff,
-		endOf: (index: number) => Omit<Parameters<typeof factory.stop>[1], "runId">,
+		by: HeldBack,
+		endOf: (index: number) => Omit<
+			Parameters<typeof factory.stop>[1],
+			"runId" | "detail"
+		> & {
+			detail?: string;
+		},
 	) {
 		for (const [index, { request }] of runs.entries()) {
 			const { ticket, runId, task } = request;
-			const run = { ...endOf(index), runId };
+			const run = { detail: by.message, ...endOf(index), runId };
 			if (task === "review")
-				await factory.finishReview({ ticket, ...run, isStopped: true });
-			else await factory.stop(ticket, run);
+				await factory.finishReview({ ticket, ...run, stoppedBy: by });
+			else await factory.stop(ticket, run, by);
 		}
 	}
 

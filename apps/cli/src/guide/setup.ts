@@ -40,6 +40,7 @@ import {
 	lastStep,
 	numbers,
 	ticketsAtStart,
+	warnUnseen,
 } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
@@ -311,7 +312,10 @@ async function tryFactory(walk: Walk, project: Project) {
 
 /** A factory that is turned off ends its test at once, which shows nothing. */
 async function isTurnedOff(walk: Walk, project: Project) {
-	if (!(await isFactoryOff(project))) return false;
+	const isOff = await isFactoryOff(project);
+	if (isOff === undefined)
+		warnUnseen(walk, project, "the test passes without showing anything");
+	if (!isOff) return false;
 	walk.warn(
 		`The factory is turned off, so I can't test it: the variable ${masterSwitch} is not true. Set it to true when the factory may work again, and start this guide once more:`,
 	);

@@ -56,8 +56,8 @@ import {
 import { resolveProjectTeam } from "../../../packages/registry/src/index.js";
 import {
 	HeldBack,
+	type MayStart,
 	type MayWork,
-	masterSwitch,
 	switchKeeper,
 } from "../../../packages/switches/src/index.js";
 import {
@@ -100,39 +100,50 @@ const headOf = (directory: string) =>
 const digest = (text: string) =>
 	createHash("sha256").update(text).digest("hex");
 
+type Switches = { mayWork: MayWork; mayStart: MayStart };
+
 /**
- * Does the work of a trusted stage for as long as the switch for the whole
- * factory lets it. The log then says why it stopped. A person who turned the
- * factory off gets no failed job for it. A switch that cannot be read, or has a
- * value that means nothing, needs somebody to look.
+ * Does the work of a trusted stage for as long as the switches let it. The log
+ * then says what was held back, and why. A person who turned something off gets
+ * no failed job for it. A switch that cannot be read, or has a value that means
+ * nothing, needs somebody to look.
  */
 async function whileOn(
 	connect: Connect,
-	work: (mayWork: MayWork) => Promise<string>,
+	work: (switches: Switches) => Promise<{ note: string; handoff?: Handoff }>,
 ): Promise<string> {
 	let connection: ReturnType<Connect> | undefined;
-	const master = switchKeeper(async () => {
+	const keeper = switchKeeper(async (name) => {
 		connection ??= connect("read-switches");
-		return readVariable((await connection).client, masterSwitch);
+		return readVariable((await connection).client, name);
 	});
-	let said: string;
+	/** Adds why something was held back, unless the words say so already. */
+	const withReasons = (said: string) =>
+		[
+			said,
+			...keeper
+				.refusals()
+				.map(({ message }) => message)
+				.filter((message) => !said.includes(message)),
+		].join("\n");
+	let done: Awaited<ReturnType<typeof work>>;
 	try {
-		said = await work(master.mayWork);
+		done = await work(keeper);
 	} catch (error) {
 		// Anything else went wrong by itself, also if the factory is off by now.
 		if (!(error instanceof HeldBack)) {
-			if (!master.refusal) throw error;
+			if (!keeper.refusals().length) throw error;
 			const message = error instanceof Error ? error.message : String(error);
-			throw Error(`${message}\n${master.refusal.message}`, { cause: error });
+			throw Error(withReasons(message), { cause: error });
 		}
-		said = error.message;
+		done = { note: error.message };
 	}
-	const { refusal } = master;
-	if (!refusal) return said;
-	const text = said.includes(refusal.message)
-		? said
-		: `${said}\n${refusal.message}`;
-	if (refusal.reason === "off") return text;
+	const text = withReasons(done.note);
+	const isDeliberate = keeper
+		.refusals()
+		.every(({ reason }) => reason === "off");
+	// A failed job would keep the agents of other work from starting.
+	if (isDeliberate || done.handoff) return text;
 	throw Error(text);
 }
 
@@ -143,7 +154,7 @@ async function prepare(
 		environment: Environment;
 		connect: Connect;
 	},
-	mayWork: MayWork,
+	{ mayWork, mayStart }: Switches,
 ) {
 	const { factoryRoot, environment } = options;
 	const asking = ({ client, login }: Connection) => ({
@@ -175,6 +186,8 @@ async function prepare(
 		nameOf,
 	});
 	const reviews = await reviewsBy(connect, config);
+	// What people are shown decides nothing, so changing it reopens no decision.
+	const { showCosts: _, ...rules } = config;
 	const base = headOf(projectRoot);
 	const pipeline = ticketPipeline({
 		config,
@@ -185,13 +198,15 @@ async function prepare(
 			config,
 			store: stateStore(records.client),
 			mayWork,
+			mayStart,
 			tracker,
 			pulls,
 			gate: reviews?.gate,
-			policy: digest(JSON.stringify([config, team])),
+			policy: digest(JSON.stringify([rules, team])),
 			schedule: workStarter(tickets.client, runnableTasks),
 		}),
 		mayWork,
+		mayStart,
 		tracker,
 		pulls,
 		proposals: proposals(changes.client, {
@@ -335,13 +350,11 @@ export async function decide(options: {
 		),
 	);
 	if (event.kind === "ignored") return event.reason;
-	return whileOn(options.connect, async (mayWork) => {
-		await mayWork();
-		const { pipeline, base } = await prepare(options, mayWork);
-		const { handoff, note } = await pipeline.handle(
-			event,
-			runIdOf(environment),
-		);
+	return whileOn(options.connect, async (switches) => {
+		await switches.mayWork();
+		const { pipeline, base } = await prepare(options, switches);
+		const answer = await pipeline.handle(event, runIdOf(environment));
+		const { handoff } = answer;
 		if (handoff) {
 			const directory = required(environment, "FACTORY_HANDOFF");
 			const text = JSON.stringify(handoff);
@@ -354,7 +367,7 @@ export async function decide(options: {
 					.join(""),
 			);
 		}
-		return note;
+		return answer;
 	});
 }
 
@@ -432,8 +445,8 @@ export async function publish(options: {
 }): Promise<string> {
 	const { environment } = options;
 	const handoff = readHandoff(environment);
-	return whileOn(options.connect, async (mayWork) => {
-		const { pipeline, config } = await prepare(options, mayWork);
+	return whileOn(options.connect, async (switches) => {
+		const { pipeline, config } = await prepare(options, switches);
 		const verdicts: Verdict[] = [];
 		for (const [index, { request }] of handoff.runs.entries()) {
 			const output = arrivedAt(environment, handoff, index);
@@ -448,6 +461,6 @@ export async function publish(options: {
 				}),
 			);
 		}
-		return pipeline.publish(handoff, verdicts);
+		return { note: await pipeline.publish(handoff, verdicts) };
 	});
 }

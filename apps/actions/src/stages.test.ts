@@ -86,7 +86,7 @@ it("works on what a named App passed on, and says so", async () => {
 	await world.run(world.authorize(7, { id: 34, slug: "other" }));
 	await world.settle("needs-rework");
 	expect(world.labels()).toContain("needs-triage");
-	expect(github.comments.get(7)?.at(-1)?.body).toContain("needs approval");
+	expect(github.said(7).at(-1)).toContain("needs approval");
 	expect(github.pulls.size).toBe(0);
 	await world.run(world.authorize(7, { id: 33, slug: "helper" }));
 	await world.settle("needs-rework");
@@ -122,7 +122,7 @@ it("does nothing for a ticket nobody authorized", async () => {
 	await world.settle();
 	expect(world.github.pulls.size).toBe(0);
 	expect(world.labels()).toContain("needs-triage");
-	expect(world.github.comments.get(7)?.[0]?.body).toContain("needs approval");
+	expect(world.github.said(7)[0]).toContain("needs approval");
 });
 
 it("does not work on words that were changed after the approval", async () => {
@@ -161,7 +161,7 @@ it("says why a run came to nothing, and hands the ticket to a person in the end"
 	await world.settle();
 	expect(world.labels()).toEqual(["ready-for-human"]);
 	expect(world.github.pulls.size).toBe(0);
-	const comments = world.github.comments.get(7)?.map(({ body }) => body) ?? [];
+	const comments = world.github.said(7);
 	expect(comments).toHaveLength(4);
 	expect(comments[1]).toContain("only a person can change");
 	expect(comments[3]).toContain("used all its attempts");
@@ -177,7 +177,7 @@ it("says why a run ended without a result", async () => {
 	await world.run(world.authorize());
 	await world.settle();
 	expect(world.labels()).toEqual(["ready-for-human"]);
-	const comments = world.github.comments.get(7)?.map(({ body }) => body) ?? [];
+	const comments = world.github.said(7);
 	expect(comments).toHaveLength(4);
 	expect(comments[0]).toContain("The TypeScript Engineer agent ended without");
 	expect(comments[0]).toContain("refused the credential");
@@ -195,7 +195,7 @@ it("waits for a ticket that a run found to be missing", async () => {
 	await world.run(world.authorize());
 	await world.settle();
 	expect(world.labels()).toEqual(["blocked"]);
-	const comments = world.github.comments.get(7)?.map(({ body }) => body) ?? [];
+	const comments = world.github.said(7);
 	// A ticket that does not exist could never be completed.
 	expect(comments[0]).toContain("named no open ticket");
 	expect(comments[1]).toContain("Needs the schema");
@@ -374,9 +374,7 @@ it("does not pay for work that it could not publish", async () => {
 	await world.run(world.authorize());
 	await world.settle();
 	expect(world.labels()).toEqual(["ready-for-human"]);
-	expect(world.github.comments.get(7)?.at(-1)?.body).toContain(
-		"factory/ticket-7",
-	);
+	expect(world.github.said(7).at(-1)).toContain("factory/ticket-7");
 });
 
 it("runs an agent only once for each claim", async () => {

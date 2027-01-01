@@ -24,6 +24,19 @@ const app = (privateKeySecret: string) =>
 		privateKeySecret: reference.default(privateKeySecret),
 	});
 
+/** In the order JavaScript numbers them. */
+export const weekdays = [
+	"sunday",
+	"monday",
+	"tuesday",
+	"wednesday",
+	"thursday",
+	"friday",
+	"saturday",
+] as const;
+/** Not a default of the schema, so that it stays out of every project's file. */
+export const defaultWeekStart = "monday" satisfies (typeof weekdays)[number];
+
 export const defaultTeam = "fullstack-typescript";
 
 export const projectConfigSchema = z
@@ -54,10 +67,15 @@ export const projectConfigSchema = z
 				maxDisagreementRounds: positiveInteger.optional(),
 				maxGeneratedTickets: positiveInteger.optional(),
 				maxRequestsPerTicket: positiveInteger.optional(),
+				maxWeeklyAiCost: z.number().positive().optional(),
+				/** The day on which the weekly limit starts again. */
+				weekStartsOn: z.enum(weekdays).optional(),
 				maxMonthlyAiCost: z.number().positive().optional(),
 				maxMonthlyInfrastructureCost: z.number().positive().optional(),
 			})
 			.prefault({}),
+		/** Whether tickets and pull requests say what the work has cost so far. */
+		showCosts: z.boolean().default(true),
 		/** How many problems of a kind pause the operation that causes them. */
 		breakers: z
 			.strictObject({

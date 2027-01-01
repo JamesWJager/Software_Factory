@@ -31,7 +31,7 @@ Verify who authorized a ticket before spending project resources. A public submi
 
 A label that an App adds for a person looks like that person's own, but nobody may have looked at the ticket. So it approves nothing by default. A project can [name Apps](configuration.md#let-an-app-approve-work-for-you) whose labels count. This gives away a check on purpose, and the reasons are in [a decision record](adr/0011-approvals-through-named-apps.md):
 
-- Every tool that can act for you through a named App can start work and spend your budget. Set `maxCostPerTicket` and `maxMonthlyAiCost` first.
+- Every tool that can act for you through a named App can start work and spend your budget. Set `maxCostPerTicket` and a [weekly or monthly limit](configuration.md#limit-spending) first.
 - A tool that reads tickets can be talked into approving one by the words of the ticket. In a public repository, anyone can write those words.
 - It covers the words of a ticket, at the start and when they change while work is under way. An App cannot hand back a ticket that waits for a human, or end a pause.
 - The setting has no effect on the approval of a protected change, in either direction. GitHub does not say whether a review was sent through an App. A tool that may write to pull requests for you could therefore approve one in your name, with or without this setting. Do not let it.
@@ -116,13 +116,13 @@ Owners choose permitted providers and models by task, complexity, and risk. Esca
 
 ## Budgets and circuit breakers
 
-Support subscriptions, metered APIs, and local execution. Let owners limit concurrent implementers and reviewers, task runtime, attempts, disagreement rounds, generated tickets, tokens, requests, per-ticket cost, and monthly AI and infrastructure spending. Distinguish enforceable caps from estimated costs. The design sets no universal dollar limits.
+Support subscriptions, metered APIs, and local execution. Let owners limit concurrent implementers and reviewers, task runtime, attempts, disagreement rounds, generated tickets, tokens, requests, per-ticket cost, weekly and monthly AI spending, and monthly infrastructure spending. Distinguish enforceable caps from estimated costs. The design sets no universal dollar limits.
 
 The runtime keeps a ledger with one entry per run. A repeated start or result changes nothing. Starting a run reserves everything its caps have left, unless the caller asks for less so that parallel runs can share it. Finishing it replaces the reservation with actual use.
 
-New work is denied when a concurrency slot, attempt, ticket limit or monthly limit has nothing left. The result names each limit and says whether waiting for active runs could free it. An active implementation counts as an attempt until it finishes. Outages count toward spending but never toward attempts. Reaching `maxGeneratedTickets` stops ticket creation by agents and lets other work on the ticket continue. The one ticket that tracks the repair of a failed merge does not count.
+New work is denied when a concurrency slot, attempt, ticket limit, weekly limit or monthly limit has nothing left. The result names each limit and says whether waiting for active runs could free it. An active implementation counts as an attempt until it finishes. Outages count toward spending but never toward attempts. Reaching `maxGeneratedTickets` stops ticket creation by agents and lets other work on the ticket continue. The one ticket that tracks the repair of a failed merge does not count.
 
-Runtime is a limit the runtime can enforce. Tokens, requests and costs depend on what the provider reports, so a run can exceed its share before it stops, and the next run sees the difference. Totals say when they include estimates. A run whose use is unknown is charged everything it was given. One that got no credential, or whose first request the provider refused, is charged nothing. Months are UTC, and a run counts toward the month it started in.
+Runtime is a limit the runtime can enforce. Tokens, requests and costs depend on what the provider reports, so a run can exceed its share before it stops, and the next run sees the difference. Totals say when they include estimates. A run whose use is unknown is charged everything it was given. One that got no credential, or whose first request the provider refused, is charged nothing. Weeks and months start at 00:00 UTC, a week on [the day the project chose](configuration.md#limit-spending). A run counts toward the week and the month it started in. People see the cost of a ticket [on the ticket and its pull request](configuration.md#show-what-tickets-cost).
 
 `maxDisagreementRounds` limits how often an author can dispute what reviewers keep finding. A cap that is not configured is not enforced.
 
@@ -152,26 +152,27 @@ Counting repeated rollbacks and incidents is part of the [recovery proposal](spe
 
 ### Switches
 
-A pause comes from the factory. A person who wants to stop the factory uses a switch. [`FACTORY_ENABLED` stops all of it](delivery.md#stop-the-factory-and-start-it-again). The [others](delivery.md#emergency-controls) are planned for [v0.2.0](specs/v0.2.0.md).
+A pause comes from the factory. A person who wants to stop the factory uses a switch. [`FACTORY_ENABLED` stops all of it](delivery.md#stop-the-factory-and-start-it-again). [Others stop one kind of work](delivery.md#stop-one-kind-of-work).
 
-The factory asks GitHub for the value before each thing it writes there, with a token that can only read variables. Only [the end of what already happened](delivery.md#how-a-switch-behaves) goes into its records without asking. A value other than `true`, and one that it cannot read, holds it back. Only a variable that does not exist leaves it on.
+The factory asks GitHub for `FACTORY_ENABLED` before each thing it writes there, and for another switch right before what that one governs, with a token that can only read variables. Only [the end of what already happened](delivery.md#how-a-switch-behaves) goes into its records without asking. A value other than `true`, and one that it cannot read, holds it back. Only a variable that does not exist leaves it on.
 
 The switches are repository variables, so these can change them:
 
 - everyone with write access to a repository of an organization, and every collaborator of a personal repository
 - every App and token with write access to Variables
 
-That is no protection against people who can write to the repository. Those people can already authorize work and end a pause. The factory itself may only read the switches, and agents have no access to them at all. The audit record of a run that ended while the factory was off says so. From the other switches on, the record of an operation that a switch stopped will name the switch, its value and when GitHub says it last changed. GitHub does not tell the factory who changed it. [A decision record](adr/0014-switches-in-repository-variables.md) has the reasons.
+That is no protection against people who can write to the repository. Those people can already authorize work and end a pause. The factory itself may only read the switches, and agents have no access to them at all. [Setup](installation.md#provision-github) creates missing ones with the access of the person who runs it, and changes none. The [audit record](#audit-records) of an operation that a switch stopped names the switch, its value and when GitHub says it last changed. GitHub does not tell the factory who changed it. [A decision record](adr/0014-switches-in-repository-variables.md) has the reasons.
 
 ## Audit records
 
 Record the initiator, task, agent, provider, model, skill versions, permissions, revision, supporting evidence, approvers, cost or estimate, and outcome for consequential operations. Exclude secrets, unnecessary private information, and raw reasoning transcripts.
 
-The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git reference](adr/0009-state-on-a-git-reference.md). A decision is saved together with its entry. What a run was given follows before its agent starts. There are three kinds of entries:
+The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git reference](adr/0009-state-on-a-git-reference.md). A decision is saved together with its entry. What a run was given follows before its agent starts. There are four kinds of entries:
 
 - `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided. `via` names the App that passed on an authorization for that person.
 - `run-started`: the agent, task, provider, model, permissions, limits, who authorized the work (`initiator`, and `initiatedVia` when an App passed it on), and the commits and digests of everything the agent was given. Without `model`, the provider chose.
-- `run-ended`: the outcome, a short reason, and what the run used. `estimated` marks costs that nobody billed. A run that reported after it was given up has a second one.
+- `run-ended`: the outcome, a short reason, and what the run used. `estimated` marks costs that nobody billed. A run that reported after it was given up has a second one. `heldBy` names the switch that stopped a run.
+- `held-back`: an `operation` that a switch stopped, such as `review` or `open-corrective-ticket`, and `heldBy`, which has the switch, its value and when it last changed. While `FACTORY_ENABLED` is off, the factory writes no such entry, because it writes nothing. Nor does it for a switch that it could not read.
 
 A [clearance](#clearances) has no ticket, so it is not in these files. The check on its commit names the admin, and GitHub keeps the history of the label.
 

@@ -7,7 +7,11 @@ import {
 } from "../../../../packages/config/src/index.js";
 import { mergeCheck } from "../../../../packages/contracts/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
-import { masterSwitch } from "../../../../packages/switches/src/index.js";
+import {
+	masterSwitch,
+	type SwitchedOperation,
+	switches,
+} from "../../../../packages/switches/src/index.js";
 import { chooseTicket } from "./first-ticket.js";
 import { follow } from "./follow.js";
 import { offerRule, wayForPeople } from "./merge-rule.js";
@@ -21,11 +25,14 @@ import {
 } from "./project.js";
 import {
 	factoryPulls,
+	isFactoryOff,
 	isMissing,
+	isSwitchOff,
 	issueSchema,
 	lastStepChoice,
 	numbers,
 	ticketsAtStart,
+	warnUnseen,
 	whatIsOff,
 } from "./tickets.js";
 import type { Walk } from "./walk.js";
@@ -104,6 +111,10 @@ async function readConfig(project: Project) {
 }
 const reviewAppOf = ({ autonomyLevel, identities }: ProjectConfig) =>
 	autonomyLevel >= 3 ? identities.review?.appId : undefined;
+/** The switches that a first ticket needs besides the one for everything. */
+const parts = switches
+	.filter(({ operation }) => operation && operation !== "ticket-creation")
+	.map(({ name }) => name);
 const again = `start this guide again and choose "${lastStepChoice}"`;
 
 /**
@@ -124,6 +135,22 @@ async function findStandstill(walk: Walk, project: Project) {
 	return `Open the workflow "Software Factory" here and turn it on: ${actions}. Then ${again}.`;
 }
 
+/** The same for kinds of work that have a switch of their own. */
+async function findPause(
+	walk: Walk,
+	project: Project,
+	needed: readonly SwitchedOperation[],
+	effect: string,
+) {
+	for (const { name, operation, off } of switches) {
+		if (!operation || !needed.includes(operation)) continue;
+		if (!(await isSwitchOff(project, name))) continue;
+		walk.say(`${off} now, so ${effect}.`);
+		return `Set the variable ${name} to true when that may go on: ${pages(project).variables}. Then ${again}.`;
+	}
+	return undefined;
+}
+
 /** Leads to a ticket that worked. Returns what is left when none has yet. */
 async function tryTicket(
 	walk: Walk,
@@ -142,6 +169,15 @@ async function tryTicket(
 	const offer = canOffer ? ["After that, I offer you the merge rule."] : [];
 	const { goesOn, asking } = await ticketsAtStart(project, config);
 	const begun = [...goesOn, ...asking];
+	const pause = await findPause(
+		...([walk, project] as const),
+		["implementation", ...(reviewApp ? ["review" as const] : [])],
+		// One under way may need nothing more than a person.
+		begun.length
+			? "I start no other ticket"
+			: "a first ticket would not finish",
+	);
+	if (pause && !begun.length) return [pause];
 	walk.say(
 		begun.length
 			? `These tickets are approved or under way already: ${numbers(begun)}.`
@@ -149,7 +185,7 @@ async function tryTicket(
 	);
 	const ticket = await chooseTicket(
 		{ walk, project, config, isPublic: project.isPublic },
-		begun,
+		...([begun, { onlyBegun: pause !== undefined }] as const),
 	);
 	if (ticket === undefined)
 		return [
@@ -190,6 +226,11 @@ export async function takeLastStep(
 	}
 	const standstill = await findStandstill(walk, project);
 	if (standstill) return [standstill];
+	if ((await isFactoryOff(project)) === undefined)
+		warnUnseen(
+			...([walk, project] as const),
+			`no ticket starts, and the merge rule would hold back every pull request. While ${parts.join(" or ")} is not true, a first ticket does not finish`,
+		);
 
 	const worked = await findWorked(project, reviewAppOf(config));
 	if (worked === undefined) {
@@ -207,7 +248,12 @@ export async function takeLastStep(
 	// Following a ticket can take hours.
 	const latest = await readConfig(project);
 	if (reviewAppOf(latest) === undefined) return [];
-	const meanwhile = await findStandstill(walk, project);
+	const meanwhile =
+		(await findStandstill(walk, project)) ??
+		(await findPause(
+			...([walk, project, ["review"]] as const),
+			"the merge rule would hold back every change of the factory that needs one",
+		));
 	return meanwhile ? [meanwhile] : offerRule(walk, project, latest, factory);
 }
 

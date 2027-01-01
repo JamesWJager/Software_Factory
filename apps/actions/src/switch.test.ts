@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { GitHubRequest } from "../../../adapters/github/src/http.js";
 import { proposed } from "../../../tests/support/clearance-world.js";
 import {
+	before,
 	finding,
 	published,
 	reviewed,
@@ -44,22 +45,6 @@ async function claimed(world: World) {
 	const work = world.nextWork();
 	await work.decide();
 	return work;
-}
-
-/** Lets something happen right before the request with this number. */
-function before(
-	{ github }: World,
-	count: number,
-	matches: (request: GitHubRequest) => boolean,
-	action: () => void,
-) {
-	let seen = 0;
-	const probe = (request: GitHubRequest) => {
-		if (matches(request) && ++seen === count) action();
-		else github.failures.push(probe);
-		return undefined;
-	};
-	github.failures.push(probe);
 }
 
 it.each([
@@ -125,6 +110,7 @@ it("does not publish what an agent made after the factory was turned off", async
 	const work = await claimed(world);
 	await work.agent();
 	github.variables.put(name, "false");
+	const turnedOff = github.variables.get(name);
 	const before = visible(world).length;
 	expect(await work.publish()).toContain("The factory is turned off");
 	expect(visible(world)).toHaveLength(before);
@@ -145,8 +131,40 @@ it("does not publish what an agent made after the factory was turned off", async
 			type: "run-ended",
 			outcome: "succeeded",
 			detail: expect.stringContaining("Its result was not published"),
+			heldBy: {
+				switch: name,
+				value: "false",
+				changedAt: turnedOff?.updated_at,
+			},
 		}),
 	);
+});
+
+it("shows the rest of a cost later when it was turned off in between", async () => {
+	const world = setup([works], { autonomyLevel: 3 });
+	const { github } = world;
+	const costs = (number: number) =>
+		github.comments
+			.get(number)
+			?.filter(({ body }) => body?.startsWith("<!-- factory:cost -->")) ?? [];
+	const work = await claimed(world);
+	await work.agent();
+	github.beforeNext("POST", "/issues/7/comments", async () => {
+		github.variables.put(name, "false");
+	});
+	await work.publish();
+	const [pull = 0] = github.pulls.keys();
+	expect([costs(7).length, costs(pull).length]).toEqual([1, 0]);
+	const started = github.dispatches.length;
+
+	github.variables.put(name, "true");
+	// The start of the review is done already, so it is not repeated at once.
+	expect(github.recorded("tickets/7.json").pending).toEqual([
+		expect.objectContaining({ operation: { type: "show-cost" } }),
+	]);
+	await world.tell("workflow_dispatch");
+	expect([costs(7).length, costs(pull).length]).toEqual([1, 1]);
+	expect(started).toBe(1);
 });
 
 it("counts neither an outage nor an attempt when it was turned off", async () => {

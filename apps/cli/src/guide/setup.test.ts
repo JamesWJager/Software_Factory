@@ -128,27 +128,107 @@ it("changes one choice, and explains itself to somebody who answers in words", a
 		[/use these choices/, "Lets raise the cap to $50 a month"],
 		[/use these choices/, "change"],
 		[/use these choices/, "50"],
-		[/use these choices/, "3"],
+		[/use these choices/, "5"],
 		[/Monthly limit\. Most to spend on AI in a month.*\[25\]/, "a lot"],
 		[/Monthly limit/, "$50"],
-		[/use these choices/, "5"],
+		[/use these choices/, "7"],
 		[/Left out/, "raect"],
 		[/Left out/, ""],
+		[/use these choices/, "12"],
+		[/Show costs\. .*\(yes or no\) \[yes\]/, "no"],
 		[/use these choices/, ""],
 	);
 	expect(ending).toBe("stopped");
-	expect(text.match(/only a number from 1 to 9/g)).toHaveLength(3);
-	expect(text).toContain("To change the monthly limit, for example, type 3.");
+	expect(text.match(/only a number from 1 to 12/g)).toHaveLength(3);
+	expect(text).toContain("To change the monthly limit, for example, type 5.");
 	expect(text).toContain(
 		"! That does not fit here. Type an amount in dollars, such as 50, or none.",
 	);
 	expect(text).toContain("Unknown agent in disabledAgents: raect");
 	expect(text).not.toContain("Invalid project configuration");
 	expect(text).toContain("These are your choices now:");
-	expect(text).toMatch(/3\. Monthly limit +\$50 of AI in a month/);
-	// Only that one changed.
+	expect(text).toMatch(/5\. Monthly limit +\$50 of AI in a month/);
+	expect(text).toMatch(/12\. Show costs +On each ticket and its pull request/);
+	expect(text).toMatch(/12\. Show costs +Only in the factory's own records/);
+	expect(world.read(".git/software-factory-draft.yml")).toContain(
+		"showCosts: false",
+	);
+	// Nothing else changed.
 	expect(world.read(".git/software-factory-draft.yml")).toContain(
 		"maxCostPerTicket: 5\n  maxMonthlyAiCost: 50",
+	);
+});
+
+it("offers a limit for each period, and lets the week start on any day", async () => {
+	const { text } = await world.walk(
+		[/use these choices/, "3"],
+		[/Daily pause\. Pause the agents .*24 hours.*\[none\]/, "$10"],
+		[/use these choices/, "4"],
+		[/Weekly limit\. .*in a week.*\[none\]/, "15"],
+		[/Week start\. .*00:00 UTC.*\[monday\]/, "Wendsday"],
+		[/Week start\. /, "Wednesday"],
+		[/use these choices/, "11"],
+		[/Team\. /, ""],
+		[/use these choices/, ""],
+	);
+	expect(text).toMatch(/3\. Daily pause +None\n/);
+	expect(text).toMatch(/4\. Weekly limit +No limit\n/);
+	expect(text).toMatch(
+		/3\. Daily pause +At \$10 of AI in 24 hours, until you end it/,
+	);
+	expect(text).toMatch(
+		/4\. Weekly limit +\$15 of AI in a week, Wednesday to Tuesday/,
+	);
+	expect(text).toContain("Type a day, such as monday.");
+	expect(text).toContain("Settings > Usage");
+	expect(text).toContain("are estimates");
+	const draft = world.read(".git/software-factory-draft.yml");
+	expect(draft).toContain("dailyAiCost: 10");
+	expect(draft).toContain("maxWeeklyAiCost: 15\n  weekStartsOn: wednesday");
+});
+
+it("asks for no day without a weekly limit, and says which limit is missing", async () => {
+	const ticket = "Without a ticket limit, one ticket could cost a lot.";
+	const period =
+		"Without a weekly or monthly limit, many tickets together could cost a lot.";
+	const shown = () => world.shown.join("\n");
+	const { text } = await world.walk(
+		[/use these choices/, "4"],
+		[/Weekly limit\. /, "20"],
+		[/Week start\. /, ""],
+		[/use these choices/, "5"],
+		[/Monthly limit\. /, "none"],
+		[
+			/use these choices/,
+			() => {
+				expect(shown()).not.toContain("could cost a lot");
+				return "4";
+			},
+		],
+		[/Weekly limit\. .*\[20\]/, "none"],
+		[
+			/use these choices/,
+			() => {
+				expect(shown()).toContain(period);
+				expect(shown()).not.toContain(ticket);
+				return "2";
+			},
+		],
+		[/Ticket limit\. /, "none"],
+		[/use these choices/, ""],
+	);
+	expect(text).toMatch(/Weekly limit +\$20 of AI in a week, Monday to Sunday/);
+	expect(text).toContain(ticket);
+});
+
+it("keeps the weekly limit of somebody who stops at the day it starts", async () => {
+	const { ending } = await world.walk(
+		[/use these choices/, "4"],
+		[/Weekly limit\. /, "20"],
+	);
+	expect(ending).toBe("stopped");
+	expect(world.read(".git/software-factory-draft.yml")).toContain(
+		"maxWeeklyAiCost: 20",
 	);
 });
 
@@ -807,6 +887,7 @@ it("leaves a configuration to the person who wrote it", async () => {
 		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
 	);
+	expect(text).toContain("docs/configuration.md#limit-spending");
 	expect(text).toContain("appId: 11");
 	expect(world.read(".factory/config.yml")).toContain("# mine");
 });
@@ -921,4 +1002,42 @@ it("stops where GitHub offers no environments for the keys", async () => {
 	expect(ending).toBe("stopped");
 	expect(text).toContain("environments need a paid plan");
 	expect(world.saved.size).toBe(0);
+});
+
+it("puts the missing switches on the page where their owner finds them", async () => {
+	world.github.variables.put("REVIEW_ENABLED", "false");
+	const { text } = await world.walk(suggested, github);
+	expect(text).toContain(
+		"Switch FACTORY_ENABLED: Set it to false to stop everything the factory does on GitHub. It starts as true",
+	);
+	expect(text).not.toContain("Switch REVIEW_ENABLED");
+	const values = [...world.github.variables.values()];
+	expect(
+		Object.fromEntries(values.map(({ name, value }) => [name, value])),
+	).toEqual({
+		FACTORY_ENABLED: "true",
+		IMPLEMENTATION_ENABLED: "true",
+		REVIEW_ENABLED: "false",
+		TICKET_CREATION_ENABLED: "true",
+	});
+});
+
+it.each([
+	"GET",
+	"POST",
+])("goes on without the switches when GitHub refuses a %s", async (method) => {
+	world.github.refuse(method, "/actions/variables", () => ({
+		status: 403,
+		headers: {},
+		body: { message: "Resource not accessible" },
+	}));
+	const { ending, text } = await world.walk(...everything);
+	expect(text).toContain("write access to Variables");
+	expect(text).toContain("The factory also works without them");
+	expect(text).toContain("acme/shop/settings/variables/actions");
+	// A factory that is turned off passes the test as well.
+	if (method === "GET")
+		expect(text).toContain("I can't see whether the factory is turned off");
+	expect(text).not.toContain("environments need a paid plan");
+	expect(ending).toBe("finished");
 });

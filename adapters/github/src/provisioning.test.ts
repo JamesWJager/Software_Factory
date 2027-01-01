@@ -47,6 +47,10 @@ it("previews without changing anything", async () => {
 		"environment factory-trusted": "create",
 		"environment factory-agents": "create",
 		"ruleset Software Factory": "create",
+		"variable FACTORY_ENABLED": "create",
+		"variable IMPLEMENTATION_ENABLED": "create",
+		"variable REVIEW_ENABLED": "create",
+		"variable TICKET_CREATION_ENABLED": "create",
 		[`workflow ${workflow}`]: "manual",
 		"secret FACTORY_ENGINEERING_KEY": "manual",
 		"secret FACTORY_REVIEW_KEY": "manual",
@@ -89,6 +93,80 @@ it("applies the approved plan and then has nothing left to do", async () => {
 	expect((await preview()).digest).toBe(plan.digest);
 	await run();
 	expect(github.writes).toHaveLength(before);
+});
+
+const valuesOf = ({ variables }: FakeGitHub) =>
+	Object.fromEntries([...variables.values()].map((v) => [v.name, v.value]));
+
+it("creates the switches that are missing, and never changes one", async () => {
+	const { github, preview, run } = setup();
+	github.variables.put("REVIEW_ENABLED", "false");
+	github.variables.put("TICKET_CREATION_ENABLED", "flase");
+	github.variables.put("OTHER", "1");
+	const existing = structuredClone([...github.variables.values()]);
+	expect(renderProvisioning(await preview())).toContain(
+		"create     variable IMPLEMENTATION_ENABLED (factory): Set it to false to stop agents from writing code, corrections included. It starts as true",
+	);
+	expect((await run()).refused).toEqual([]);
+	expect(valuesOf(github)).toEqual({
+		FACTORY_ENABLED: "true",
+		IMPLEMENTATION_ENABLED: "true",
+		REVIEW_ENABLED: "false",
+		TICKET_CREATION_ENABLED: "flase",
+		OTHER: "1",
+	});
+	expect([...github.variables.values()].slice(0, 3)).toEqual(existing);
+	expect(changesOf(await preview())).toEqual([]);
+});
+
+it("takes a switch that a person adds meanwhile for what it is", async () => {
+	const { github, client, config, preview } = setup();
+	const { digest } = await preview();
+	github.beforeNext("POST", "/actions/variables", async () => {
+		github.variables.put("FACTORY_ENABLED", "false");
+	});
+	const { refused, plan } = await provision({
+		client,
+		config,
+		approval: digest,
+	});
+	expect(refused).toEqual([]);
+	expect(valuesOf(github).FACTORY_ENABLED).toBe("false");
+	expect(changesOf(plan)).toEqual([]);
+});
+
+it("finds a switch whatever its case is", async () => {
+	const { github, preview } = setup();
+	github.variables.put("factory_enabled", "false");
+	expect(
+		(await preview()).resources.find(({ name }) => name === "FACTORY_ENABLED"),
+	).toMatchObject({ action: "unchanged" });
+});
+
+it.each([
+	["read", "GET", 403, "Resource not accessible by personal access token"],
+	["read", "GET", 404, "Not Found"],
+	["create", "POST", 403, "Resource not accessible by personal access token"],
+])("names the access it lacks to %s the switches, and does the rest", async (_, method, status, message) => {
+	const { github, preview, run } = setup();
+	github.refuse(method, "/actions/variables", () => ({
+		status,
+		headers: {},
+		body: { message },
+	}));
+	const plan = await preview();
+	const { refused } = await run();
+	const said =
+		method === "GET"
+			? plan.resources.flatMap(({ kind, step }) =>
+					kind === "variable" ? [step] : [],
+				)
+			: refused.map(({ reason }) => reason);
+	expect(said).toHaveLength(4);
+	for (const text of said) expect(text).toContain("write access to Variables");
+	expect(github.environments.size).toBe(2);
+	expect(github.rulesets).toHaveLength(1);
+	expect(valuesOf(github)).toEqual({});
 });
 
 it("changes nothing without approval of exactly this plan", async () => {

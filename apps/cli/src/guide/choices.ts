@@ -3,10 +3,13 @@ import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { stringify } from "yaml";
 import {
+	defaultWeekStart,
 	type ProjectConfig,
 	parseProjectConfig,
+	weekdays,
 } from "../../../../packages/config/src/index.js";
 import { printable } from "../../../../packages/contracts/src/index.js";
+import { readCompatibility } from "../../../../packages/distribution/src/index.js";
 import {
 	configPath,
 	hasOwnConfig,
@@ -105,15 +108,36 @@ const levels = {
 };
 const dollars = (amount: number | undefined) =>
 	amount === undefined ? "No limit" : `$${amount}`;
+/** Such as "Monday to Sunday". */
+function weekOf({ weekStartsOn = defaultWeekStart }: ProjectConfig["budgets"]) {
+	const first = weekdays.indexOf(weekStartsOn);
+	return [first, first + 6]
+		.map((day) => weekdays[day % 7] ?? "")
+		.map((name) => name.charAt(0).toUpperCase() + name.slice(1))
+		.join(" to ");
+}
 const names = (list: string[] | undefined, none: string) =>
 	list?.length ? printable(list.join(", ")) : none;
 
-type Row = {
+type Question = {
 	setting: SettingName;
 	label: string;
-	value: (config: ProjectConfig) => string;
 	/** What an answer looks like, for somebody whose answer did not fit. */
 	example: string;
+	/** What somebody has to know before they can answer. */
+	advice?: string;
+};
+type Row = Question & {
+	value: (config: ProjectConfig) => string;
+	/** What else there is to settle after the answer. */
+	followUp?: (config: ProjectConfig) => Question | undefined;
+};
+const weekStart: Question = {
+	setting: "week-starts-on",
+	label: "Week start",
+	example: "Type a day, such as monday.",
+	advice:
+		"If you use a Claude subscription, take the day on which Claude's own weekly limit starts again. Claude shows it under Settings > Usage. The factory always starts at 00:00 UTC, so the two can be a day or a little more apart. With a subscription, the dollars here are estimates of what the work would cost with an API key. They do not say how much of your plan is used.",
 };
 /** Everything that step 1 settles, in the order the overview numbers it. */
 const rows: Row[] = [
@@ -129,6 +153,26 @@ const rows: Row[] = [
 		value: ({ budgets }) =>
 			`${dollars(budgets.maxCostPerTicket)} of AI for one ticket`,
 		example: "Type an amount in dollars, such as 5, or none.",
+	},
+	{
+		setting: "pause-at-daily-ai-cost",
+		label: "Daily pause",
+		value: ({ breakers: { dailyAiCost } }) =>
+			dailyAiCost === undefined
+				? "None"
+				: `At ${dollars(dailyAiCost)} of AI in 24 hours, until you end it`,
+		example: "Type an amount in dollars, such as 10, or none.",
+	},
+	{
+		setting: "max-weekly-ai-cost",
+		label: "Weekly limit",
+		value: ({ budgets }) =>
+			budgets.maxWeeklyAiCost === undefined
+				? "No limit"
+				: `${dollars(budgets.maxWeeklyAiCost)} of AI in a week, ${weekOf(budgets)}`,
+		example: "Type an amount in dollars, such as 15, or none.",
+		followUp: ({ budgets }) =>
+			budgets.maxWeeklyAiCost === undefined ? undefined : weekStart,
 	},
 	{
 		setting: "max-monthly-ai-cost",
@@ -182,13 +226,22 @@ const rows: Row[] = [
 		value: ({ team }) => printable(team),
 		example: "Type the name of a team, such as fullstack-typescript.",
 	},
+	{
+		setting: "show-costs",
+		label: "Show costs",
+		value: ({ showCosts }) =>
+			showCosts
+				? "On each ticket and its pull request"
+				: "Only in the factory's own records",
+		example: "Type yes or no.",
+	},
 ];
 const monthly = rows.findIndex((row) => row.setting === "max-monthly-ai-cost");
 
 const describe = (config: ProjectConfig, isNumbered: boolean) =>
 	rows
 		.map(({ label, value }, index) => {
-			const number = isNumbered ? `${index + 1}. ` : "";
+			const number = isNumbered ? `${String(index + 1).padStart(2)}. ` : "";
 			return `${number}${label.padEnd(15)}${value(config)}`;
 		})
 		.join("\n");
@@ -201,7 +254,7 @@ async function pickRow(walk: Walk): Promise<Row | undefined> {
 		);
 		const typed = answer.trim();
 		if (!typed) return undefined;
-		const row = /^\d$/.test(typed) ? rows[Number(typed) - 1] : undefined;
+		const row = /^\d+$/.test(typed) ? rows[Number(typed) - 1] : undefined;
 		if (row) return row;
 		walk.warn(
 			`Please type only a number from 1 to ${rows.length}. I ask for the new value after that. To change the monthly limit, for example, type ${monthly + 1}.`,
@@ -212,10 +265,11 @@ async function pickRow(walk: Walk): Promise<Row | undefined> {
 /** Asks for one choice, until the answer fits or the person keeps it. */
 function change(
 	walk: Walk,
-	{ setting, label, example }: Row,
+	{ setting, label, example, advice }: Question,
 	config: ProjectConfig,
 	check: (config: ProjectConfig) => void,
 ) {
+	if (advice) walk.say(advice);
 	walk.say("Press Enter to keep what is in the square brackets.");
 	return askChoices(
 		config,
@@ -247,10 +301,20 @@ export async function settleChoices(
 		walk.show(describe(choices.config, !isOwn));
 		walk.say();
 		const { budgets } = choices.config;
-		if (!budgets.maxCostPerTicket || !budgets.maxMonthlyAiCost)
-			walk.warn("Without a spending limit, one ticket could cost a lot.");
+		if (!budgets.maxCostPerTicket)
+			walk.warn("Without a ticket limit, one ticket could cost a lot.");
+		if (!budgets.maxWeeklyAiCost && !budgets.maxMonthlyAiCost)
+			walk.warn(
+				"Without a weekly or monthly limit, many tickets together could cost a lot.",
+			);
 		if (isOwn) {
-			walk.say(`You wrote ${configPath} yourself. Edit it to change this.`);
+			walk.say(
+				`You wrote ${configPath} yourself. Edit it to change this. What each limit is called there, and when it starts again:`,
+			);
+			const { repository } = readCompatibility(factoryRoot);
+			walk.show(
+				`https://github.com/${repository}/blob/main/docs/configuration.md#limit-spending`,
+			);
 			const isEdited = await walk.orType(
 				"Press Enter to go on, or type again after you edited it:",
 				"again",
@@ -261,10 +325,13 @@ export async function settleChoices(
 		}
 		const row = await pickRow(walk);
 		if (!row) return;
-		const next = await change(walk, row, choices.config, (config) => {
-			resolveProjectTeam(factoryRoot, project.root, config);
-		});
-		choices.replace(next);
+		const check = (config: ProjectConfig) =>
+			void resolveProjectTeam(factoryRoot, project.root, config);
+		// Each answer is kept at once, in case somebody stops at the next question.
+		choices.replace(await change(walk, row, choices.config, check));
+		const followUp = row.followUp?.(choices.config);
+		if (followUp)
+			choices.replace(await change(walk, followUp, choices.config, check));
 		walk.say();
 		walk.say("These are your choices now:");
 	}

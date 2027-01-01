@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
 import { authorizationReader } from "../../../../adapters/github/src/issues.js";
-import { readResources } from "../../../../adapters/github/src/provisioning.js";
+import {
+	isRefusal,
+	readResources,
+} from "../../../../adapters/github/src/provisioning.js";
 import { ticketOfBranch } from "../../../../adapters/github/src/pulls.js";
 import { readVariable } from "../../../../adapters/github/src/variables.js";
 import type { ProjectConfig } from "../../../../packages/config/src/index.js";
@@ -9,6 +12,7 @@ import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import type { TicketState } from "../../../../packages/lifecycle/src/index.js";
 import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { type Project, pages } from "./project.js";
+import type { Walk } from "./walk.js";
 
 export const lastStep = "Your first ticket and the merge rule";
 /** What somebody picks who comes back after the setup. */
@@ -83,10 +87,29 @@ export const approvalReader = (
 		viaApps: authorization?.viaApps,
 	});
 
-/** Whether somebody turned the whole factory off. A missing switch is on. */
-export async function isFactoryOff({ client }: Project) {
-	const found = await readVariable(client, masterSwitch);
-	return found !== undefined && found.value !== "true";
+/**
+ * Whether somebody turned a switch of the factory off. A missing one is on.
+ * Nothing when GitHub does not show the switches to this person.
+ */
+export async function isSwitchOff({ client }: Project, name: string) {
+	try {
+		const found = await readVariable(client, name);
+		return found !== undefined && found.value !== "true";
+	} catch (error) {
+		if (!isRefusal(error)) throw error;
+		return undefined;
+	}
+}
+
+export const isFactoryOff = (project: Project) =>
+	isSwitchOff(project, masterSwitch);
+
+/** Lets the person look at the master switch, because the guide can't. */
+export function warnUnseen(walk: Walk, project: Project, effect: string) {
+	walk.warn(
+		`I can't see whether the factory is turned off. If the variable ${masterSwitch} is there and is not true, ${effect}. Have a look at this page first:`,
+	);
+	walk.show(pages(project).variables);
 }
 
 /** What is turned off, so that the factory reports on nothing. */

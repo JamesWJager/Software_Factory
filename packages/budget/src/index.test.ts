@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { parseProjectConfig } from "../../config/src/index.js";
 import {
 	admitRun,
+	costOfTicket,
 	type DenialReason,
 	emptyLedger,
 	explainLimit,
@@ -72,7 +73,7 @@ it.each([
 	expect(admitRun(config(`${cap}: 1`), ledger, next)).toEqual({
 		admitted: false,
 		reasons: [reason],
-		waitForActiveRuns: true,
+		spent: [],
 		ledger,
 	});
 	const settled = settleRun(ledger, {
@@ -182,12 +183,13 @@ it.each([
 		{ infrastructureCost: 4 },
 		"monthly-infrastructure-cost",
 	],
+	["maxWeeklyAiCost: 10", { aiCost: 10 }, "weekly-ai-cost"],
 ])("denies new work once %s is used up", (budgets, used, reason) => {
 	const ledger = finished(budgets, [{ used }]);
 	expect(admitRun(config(budgets), ledger, request({ runId: "x" }))).toEqual({
 		admitted: false,
 		reasons: [reason],
-		waitForActiveRuns: false,
+		spent: [reason],
 		ledger,
 	});
 });
@@ -205,6 +207,60 @@ it("applies ticket limits per ticket and monthly limits across tickets and month
 		reasons: ["ticket-cost", "monthly-ai-cost"],
 	});
 	expect(next({ ticket: 8, at: "2027-04-01T00:00:00Z" }).admitted).toBe(true);
+});
+
+it.each([
+	// March 10, 2027 is a Wednesday.
+	["", "2027-03-08T00:00:00Z", "2027-03-14T23:59:59.999Z"],
+	[
+		", weekStartsOn: wednesday",
+		"2027-03-10T00:00:00Z",
+		"2027-03-16T23:59:59.999Z",
+	],
+	[
+		", weekStartsOn: thursday",
+		"2027-03-04T00:00:00Z",
+		"2027-03-10T23:59:59.999Z",
+	],
+	[", weekStartsOn: sunday", "2027-03-07T00:00:00Z", "2027-03-13T23:59:59Z"],
+])("counts a week%s from %s to %s", (startsOn, first, last) => {
+	const budgets = `maxWeeklyAiCost: 8${startsOn}`;
+	const ledger = finished(budgets, [{ used: { aiCost: 8 } }]);
+	const isAdmitted = (at: number) =>
+		admitRun(
+			config(budgets),
+			ledger,
+			request({ runId: "x", ticket: 9, at: new Date(at).toISOString() }),
+		).admitted;
+	expect(isAdmitted(Date.parse(first))).toBe(false);
+	expect(isAdmitted(Date.parse(last))).toBe(false);
+	expect(isAdmitted(Date.parse(first) - 1)).toBe(true);
+	expect(isAdmitted(Date.parse(last) + 1000)).toBe(true);
+});
+
+it("counts a week that two months share as one", () => {
+	const budgets = "maxWeeklyAiCost: 8, maxMonthlyAiCost: 20";
+	const ledger = finished(budgets, [
+		{ over: { at: "2027-03-31T12:00:00Z" }, used: { aiCost: 8 } },
+	]);
+	const next = (at: string) =>
+		admitRun(config(budgets), ledger, request({ runId: "x", at }));
+	expect(next("2027-04-01T12:00:00Z")).toMatchObject({
+		reasons: ["weekly-ai-cost"],
+	});
+	expect(next("2027-04-05T00:00:00Z")).toMatchObject({
+		limits: { aiCost: 8 },
+	});
+});
+
+it.each([
+	["maxCostPerTicket: 2, maxWeeklyAiCost: 5, maxMonthlyAiCost: 9", 2],
+	["maxCostPerTicket: 7, maxWeeklyAiCost: 5, maxMonthlyAiCost: 9", 5],
+	["maxCostPerTicket: 7, maxWeeklyAiCost: 5, maxMonthlyAiCost: 3", 3],
+])("gives a run what the tightest limit of %s leaves", (budgets, aiCost) => {
+	expect(admitRun(config(budgets), emptyLedger, request())).toMatchObject({
+		limits: { aiCost },
+	});
 });
 
 it("limits a run to what its ticket and month have left", () => {
@@ -280,7 +336,7 @@ it("counts active implementations toward attempts until they finish", () => {
 	const third = request({ runId: "run-3" });
 	expect(admitRun(config("maxAttempts: 2"), two, third)).toMatchObject({
 		reasons: ["attempts"],
-		waitForActiveRuns: true,
+		spent: [],
 	});
 	const outage = settleRun(two, {
 		runId: "run-2",
@@ -307,7 +363,7 @@ it("tells reserved budget, which may be released, from spent budget", () => {
 	const active = start(emptyLedger, budgets);
 	expect(
 		admitRun(config(budgets), active, request({ runId: "x" })),
-	).toMatchObject({ reasons: ["ticket-tokens"], waitForActiveRuns: true });
+	).toMatchObject({ reasons: ["ticket-tokens"], spent: [] });
 });
 
 it("charges everything a run was given when its use is unknown", () => {
@@ -341,7 +397,7 @@ it("says which limit was reached and how sure the numbers are", () => {
 		},
 	);
 	expect(explain(crashed, "ticket-cost")).toBe(
-		"This ticket reached its limit of $5.00 (`maxCostPerTicket`). Its runs reported $0.42. Another $4.58 is set aside, because 1 run ended without saying what it used. The real use can be lower.",
+		"This ticket reached its limit of $5.00 (`maxCostPerTicket`). Its runs reported $0.42. Another $4.58 is set aside, because 1 run did not say in time what it used. The real use can be lower.",
 	);
 });
 
@@ -356,6 +412,90 @@ it("speaks of the whole project when a monthly limit is reached", () => {
 	).toBe(
 		"The project reached its limit of $25.00 for this month (`maxMonthlyAiCost`). Its runs reported $25.00.",
 	);
+});
+
+it("speaks of the week that the project chose when its limit is reached", () => {
+	const budgets = "maxWeeklyAiCost: 25, weekStartsOn: wednesday";
+	const ledger = finished(budgets, [
+		{ over: { at: "2027-03-09T12:00:00Z" }, used: { aiCost: 9 } },
+		{ over: { ticket: 8 }, used: { aiCost: 25 } },
+	]);
+	expect(
+		explainLimit(config(budgets), ledger, request(), "weekly-ai-cost"),
+	).toBe(
+		"The project reached its limit of $25.00 for this week (`maxWeeklyAiCost`). Its runs reported $25.00.",
+	);
+});
+
+/** A run of ticket 7 that ended, as Claude Code reports them. */
+const ended = (
+	ledger: Ledger,
+	budgets: string,
+	runId: string,
+	cost: number | "unknown",
+	isEstimated = true,
+) =>
+	settleRun(start(ledger, budgets, { runId, role: "reviewer" }), {
+		runId,
+		outcome: "succeeded",
+		usage: cost === "unknown" ? cost : usage({ aiCost: cost }),
+		...(isEstimated && { estimated: true }),
+	});
+
+it("says what a ticket has cost so far, next to its limit", () => {
+	const limit = "maxCostPerTicket: 5";
+	const estimate =
+		"The costs are estimates, so your bill can differ. With a subscription, there is no bill for them.";
+	const say = (ledger: Ledger, budgets = limit) =>
+		costOfTicket(config(budgets), ledger, 7);
+	const two = ended(ended(emptyLedger, limit, "a", 0.64), limit, "b", 0.85);
+	expect(say(two)).toBe(
+		`**AI work on ticket 7 has cost about $1.49 so far.** The limit is $5.00.\n\nThis covers every run of an agent that has ended, for writing and for reviewing. ${estimate}`,
+	);
+	// Another ticket, and a run that is still going on, do not count.
+	const other = start(two, limit, { runId: "c", ticket: 8 });
+	expect(say(start(other, limit, { runId: "d" }))).toBe(say(two));
+
+	expect(say(two, "")).toContain(
+		"about $1.49 so far.** The project sets no limit for one ticket.",
+	);
+	expect(say(ended(emptyLedger, limit, "a", 0.004))).toContain(
+		"has cost less than $0.01 so far.**",
+	);
+	const billed = ended(emptyLedger, limit, "a", 2, false);
+	expect(say(billed)).toContain("has cost $2.00 so far.**");
+	expect(say(billed)).not.toContain("estimates");
+});
+
+it("tells what runs reported from what nobody knows", () => {
+	const limit = "maxCostPerTicket: 5";
+	const say = (ledger: Ledger) => costOfTicket(config(limit), ledger, 7);
+	const once = ended(emptyLedger, limit, "a", 0.42);
+	expect(say(ended(once, limit, "b", "unknown"))).toContain(
+		"about $0.42 so far.** The limit is $5.00.\n\nAnother $4.58 is set aside, because 1 run did not say in time what it used. The real use can be lower.",
+	);
+	const silent = say(ended(emptyLedger, limit, "a", "unknown"));
+	expect(silent).toContain(
+		"**The factory does not know what AI work on ticket 7 has cost.** The limit is $5.00.\n\n$5.00 is set aside,",
+	);
+	// Without any limit, there is nothing to set aside.
+	const unlimited = ended(
+		ended(ended(emptyLedger, "", "a", 1), "", "b", "unknown"),
+		"",
+		"c",
+		"unknown",
+	);
+	expect(costOfTicket(config(), unlimited, 7)).toContain(
+		"about $1.00 so far.** The project sets no limit for one ticket.\n\n2 runs did not say in time what they used, so the real cost can be higher.",
+	);
+});
+
+it("says nothing about a ticket that has cost nothing", () => {
+	expect(costOfTicket(config(), emptyLedger, 7)).toBeUndefined();
+	const free = ended(emptyLedger, "", "a", 0);
+	expect(costOfTicket(config(), free, 7)).toBeUndefined();
+	const running = start(emptyLedger, "");
+	expect(costOfTicket(config(), running, 7)).toBeUndefined();
 });
 
 it("marks totals that include estimated costs", () => {

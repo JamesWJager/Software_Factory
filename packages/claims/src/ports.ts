@@ -54,6 +54,8 @@ export type TicketTracker = {
 	/** Whoever authorized the work, if they had the authority to. */
 	authorization(ticket: number): Promise<Authorization | undefined>;
 	commentOnce(ticket: number, key: string, text: string): Promise<void>;
+	/** Changes the comment with this key, or writes it for the first time. */
+	commentInPlace(ticket: number, key: string, text: string): Promise<void>;
 	/** Whether the reporter or a trusted person wrote after such a comment. */
 	hasReply(ticket: number, kind: string): Promise<boolean>;
 	/** Closes it as completed, unless a person closed it already. */
@@ -71,6 +73,8 @@ export type TicketTracker = {
 		/** Whether it is there to inform people, and no work for the factory. */
 		isNotice?: true;
 	}): Promise<{ number: number; isNew: boolean }>;
+	/** Whether `openOnce` would find such a ticket, and open none. */
+	hasOpened(input: { kind: string; keys: string[] }): Promise<boolean>;
 	/** Who closed a notice. Nothing while it is open. */
 	closing(notice: number): Promise<Closing | "missing" | undefined>;
 	reopen(notice: number): Promise<void>;
@@ -89,6 +93,8 @@ export type PullRequests = {
 		mergeCommit?: string | undefined;
 		mergedBy?: string | undefined;
 	}>;
+	/** Changes the comment with this key, or writes it for the first time. */
+	commentInPlace(pullRequest: number, key: string, text: string): Promise<void>;
 	/**
 	 * Finds what this run published for the ticket, even if it never said so. If
 	 * the run stopped before opening the pull request, this opens it.

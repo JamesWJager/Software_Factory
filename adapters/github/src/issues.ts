@@ -216,6 +216,25 @@ export function issueTracker(
 				throw error;
 		};
 
+	/** Open issues of this App with the same kind and a key in common. */
+	async function opened({ kind, keys }: { kind: string; keys: string[] }) {
+		if (![kind, ...keys].every((word) => /^\w+$/.test(word)))
+			throw Error("Invalid ticket key");
+		const start = RegExp(`^<!-- factory:${kind} ([\\w ]+) -->`);
+		return (await client.list("/issues?state=open", issueSchema))
+			.filter(
+				(found) =>
+					!found.pull_request &&
+					found.user?.login === self &&
+					start
+						.exec(found.body ?? "")?.[1]
+						?.split(" ")
+						.some((key) => keys.includes(key)),
+			)
+			.map((found) => found.number)
+			.sort((a, b) => a - b);
+	}
+
 	return {
 		async read(number: number) {
 			const found = await issue(number);
@@ -317,7 +336,7 @@ export function issueTracker(
 			return authorized(number);
 		},
 
-		commentOnce: commenter(client, self),
+		...commenter(client, self),
 
 		/**
 		 * Whether the reporter, or someone with write access, wrote after the
@@ -402,6 +421,9 @@ export function issueTracker(
 			);
 		},
 
+		hasOpened: async (input: { kind: string; keys: string[] }) =>
+			(await opened(input)).length > 0,
+
 		async openOnce(input: {
 			kind: string;
 			keys: string[];
@@ -410,24 +432,8 @@ export function issueTracker(
 			isNotice?: true;
 		}): Promise<{ number: number; isNew: boolean }> {
 			const { kind, keys, title, body, isNotice } = input;
-			if (![kind, ...keys].every((word) => /^\w+$/.test(word)))
-				throw Error("Invalid ticket key");
 			const marker = `<!-- factory:${kind} ${keys.join(" ")} -->`;
-			const start = RegExp(`^<!-- factory:${kind} ([\\w ]+) -->`);
-			const existing = async () =>
-				(await client.list("/issues?state=open", issueSchema))
-					.filter(
-						(found) =>
-							!found.pull_request &&
-							found.user?.login === self &&
-							start
-								.exec(found.body ?? "")?.[1]
-								?.split(" ")
-								.some((key) => keys.includes(key)),
-					)
-					.map((found) => found.number)
-					.sort((a, b) => a - b);
-			const [known] = await existing();
+			const [known] = await opened(input);
 			if (known !== undefined) return { number: known, isNew: false };
 			const initial: TicketState = "needs-triage";
 			const { number } = await client.send(
@@ -442,7 +448,7 @@ export function issueTracker(
 				z.object({ number: z.number() }),
 			);
 			// Whoever came first wins, so two processes never keep one each.
-			const [first = number] = await existing();
+			const [first = number] = await opened(input);
 			if (first >= number) return { number, isNew: true };
 			await client.send(
 				"PATCH",

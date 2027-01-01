@@ -296,6 +296,40 @@ it("judges again when the project's settings change", async () => {
 	}
 });
 
+it("shows the cost without touching an approval, whether that is on or off", async () => {
+	const world = await published(
+		Array(3).fill(reviewed()),
+		reviewing,
+		migration,
+	);
+	const { github, pull } = world;
+	const costs = (number: number) =>
+		github.comments
+			.get(number)
+			?.filter(({ body }) => body?.startsWith("<!-- factory:cost -->"))
+			.map(({ body }) => body);
+	expect(costs(pull.number)).toEqual([expect.stringContaining("$0.10 so far")]);
+	await world.settle();
+	decide(world, "APPROVED");
+	await comment(world);
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	for (const number of [7, pull.number])
+		expect(costs(number)).toEqual([
+			expect.stringContaining("ticket 7 has cost $0.40 so far.**"),
+		]);
+
+	const decisions = world.checks("merge-eligibility").length;
+	const path = join(world.checkout, ".factory/config.yml");
+	const old = readFileSync(path, "utf8");
+	expect(old).toContain("showCosts: true");
+	writeFileSync(path, old.replace("showCosts: true", "showCosts: false"));
+	await world.tell("schedule");
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	expect(world.checks("merge-eligibility")).toHaveLength(decisions);
+	expect(world.given).toHaveLength(4);
+});
+
 it("shows the newer decision when an earlier step was interrupted", async () => {
 	const world = await published([reviewed(), reviewed(), correction]);
 	const { github } = world;

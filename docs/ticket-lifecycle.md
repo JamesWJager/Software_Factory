@@ -78,7 +78,7 @@ Every decision is saved before its effects, together with the steps still to do.
 - ends runs that can no longer be alive: once the time limits of their jobs have passed, plus an hour of waiting. A stopped run uses up no attempt, but is charged everything it was given
 - adopts a pull request whose run stopped before reporting it
 - notices pushes, merges, approvals, objections, changed results of the project's checks, changed settings, closed tickets and pull requests, completed prerequisites, answers and new tickets that no event reported
-- restores the state label, and starts work again when nothing came of it within an hour, or when [the switch](delivery.md#stop-the-factory-and-start-it-again) was changed since
+- restores the state label, and starts work again when nothing came of it within an hour, or when [a switch](delivery.md#how-a-switch-behaves) for it was changed since
 
 A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
 
@@ -90,9 +90,9 @@ The workflow in a project has three jobs. It works for one ticket at a time.
 
 | Job | What it does | Credential |
 | --- | --- | --- |
-| `decide` | Checks [the switch for the whole factory](delivery.md#stop-the-factory-and-start-it-again), records what happened, triages by rules, claims a ticket and writes the request for a run | Both Apps |
+| `decide` | Checks [the switches](delivery.md#emergency-controls), records what happened, triages by rules, claims a ticket and writes the request for a run | Both Apps |
 | `agent` | Runs one agent on a copy of the commit in the request. Each review gets a job of its own | Provider |
-| `publish` | Checks the switch again, [checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
+| `publish` | Checks the switch for the whole factory again, and that for new tickets if it has to open one, [checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
 
 It starts when an issue, a comment or a factory pull request changes, when a pull request gets or loses the label [`skip-factory-review`](#pull-requests-by-people), when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
 
@@ -101,6 +101,7 @@ The factory starts its own work by sending the workflow a message with a ticket 
 - The jobs exchange the request as a file. Its digest travels separately, so a job with an agent in it cannot replace it.
 - A run gets the time its job has, less 15 minutes for the steps around it.
 - When a run comes to nothing, a comment on the ticket says why. When a limit stands in the way, a comment names it, what the runs reported, what is only set aside, and what to do. If publishing itself fails, the log of the job says so. Run that job again, or leave it to the recovery pass.
+- One comment on the ticket and one on its pull request say what the work has cost so far. They change when a run ends. [Turn that off](configuration.md#show-what-tickets-cost) if you do not want it. When GitHub does not take the cost, the work goes on. The recovery pass tries again, and its log names a cost that it still cannot show.
 - After three runs in a row that ended without any result, for example because the provider refused the credential, a human has to look.
 - `publish` can be run again. It finds what an earlier attempt did, so a ticket keeps one pull request. To repeat the agent's work, use "Re-run all jobs", which claims the ticket anew and is charged like any run.
 - The factory does not start when somebody else has commits on the ticket's branch.

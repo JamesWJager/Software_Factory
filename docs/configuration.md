@@ -36,15 +36,49 @@ identities:
 ```
 
 Other optional budget fields: `maxDisagreementRounds`, `maxGeneratedTickets`,
-`maxRequestsPerTicket`, `maxMonthlyAiCost`, and `maxMonthlyInfrastructureCost`.
+`maxRequestsPerTicket`, `maxWeeklyAiCost`, `weekStartsOn`, `maxMonthlyAiCost`, and
+`maxMonthlyInfrastructureCost`.
 Counts and durations are positive integers; costs are positive numbers.
 Omitted optional caps do not imply authorization or unlimited spending. No universal
-cost limits are imposed. See [how budgets are counted](security.md#budgets-and-circuit-breakers).
+cost limits are imposed. See [how to limit spending](#limit-spending) and
+[how budgets are counted](security.md#budgets-and-circuit-breakers).
 
 Use `node dist/apps/cli/src/main.js permissions [path]` to see the operations each
 role receives and the categories of change that need human approval. The
 [security policy](security.md) describes both. The command explains the file it is
 given; it does not verify that the file comes from a trusted revision.
+
+## Limit spending
+
+Three limits and a daily pause keep spending in hand. Each is optional, and you can combine them:
+
+```yaml
+budgets:
+  maxCostPerTicket: 5
+  maxWeeklyAiCost: 25
+  weekStartsOn: wednesday
+  maxMonthlyAiCost: 80
+breakers:
+  dailyAiCost: 15
+```
+
+| Setting | Covers | When it is used up |
+| --- | --- | --- |
+| `maxCostPerTicket` | One ticket, for as long as it exists | A person takes over the ticket |
+| `dailyAiCost` | Runs that ended in the last 24 hours | The agents [pause](security.md#pauses), and the factory opens an issue. Close it, and they go on with a new count |
+| `maxWeeklyAiCost` | Seven days from 00:00 UTC on `weekStartsOn`, which is Monday unless you choose another day | Tickets wait, and go on by themselves in the next week |
+| `maxMonthlyAiCost` | A calendar month from 00:00 UTC on the 1st | Tickets wait, and go on by themselves in the next month |
+
+**To change one,** start [the guide](installation.md#set-up-with-the-guide) again, which offers all of them in its first step. If you wrote or edited `.factory/config.yml` yourself, change it there. Either way the change counts once it is on the default branch.
+
+- **Together:** all of them apply. A run gets no more than what the tightest of the ticket, weekly and monthly limits has left. When the week or the month is used up, a comment on the waiting ticket names the limit and the day on which work goes on.
+- **After a reset:** the factory looks for waiting tickets once an hour, so they start a little after midnight.
+- **Small remainders:** a run also starts when only a few cents are left. It then stops early, and that uses up one of the ticket's attempts.
+- **Another first day:** if you change `weekStartsOn`, the week is counted from the new day at once. What was spent before that day no longer counts.
+- **Claude subscriptions:** the amounts are what Claude Code estimates the work would cost through the API. Your plan does not bill them, and they do not say how much of your plan is used. Treat them as a way to say how much the factory may do.
+- **The week of your plan:** Claude gives each account [a day and time of its own](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work) for its weekly reset, and shows it under **Settings > Usage**. Set `weekStartsOn` to that day. The factory does not read your plan's limits and always starts at 00:00 UTC, so the two can be a day or a little more apart.
+
+Versions of the factory from before the weekly limit refuse a file that contains `maxWeeklyAiCost` or `weekStartsOn`, and do no work with it. So update the factory in your project first: update your copy of the factory, start the guide again and say yes to the new files.
 
 ## Connect the GitHub Apps
 
@@ -147,6 +181,23 @@ Leave it off when you merge a few changes a day that rarely touch each other. Tu
 When it is on, the factory [updates finished pull requests by itself](ticket-lifecycle.md#keeping-pull-requests-up-to-date), one at a time. `maxUpdates` sets how often it does so for one ticket before it leaves the button to you. The default is 3.
 
 The ruleset on GitHub has to say the same. [Provisioning](installation.md#provision-github) creates it to match, and tells you what to change when it exists already.
+
+## Show what tickets cost
+
+The factory says on each ticket and on its pull request what the work has cost so far, next to `maxCostPerTicket`. This is on by default:
+
+```yaml
+showCosts: true
+```
+
+Set it to `false`, or change **Show costs** in step 1 of [the guide](installation.md#set-up-with-the-guide), and the factory stops writing and changing these comments. It still counts everything, and your limits work the same. A comment about a limit that a ticket or the project reached still names the amounts. Cost comments from before stay as they are, and you can delete them.
+
+- **One comment on each:** it changes each time a run of an agent ends that cost something. GitHub notifies people about the first version only. A change starts no work, and no review or approval becomes invalid. A new limit shows after the next run.
+- **What counts:** every run on the ticket that has ended, for writing and for reviewing. When a ticket needs a second pull request after a merge, that one shows the total of both, and the first keeps the amount from before. A ticket that the factory opens for a repair has a cost of its own.
+- **How sure it is:** Claude Code estimates costs, so your bill can differ, and with a subscription there is no bill for them. What is only set aside for a run that did not say in time what it used is named separately.
+- **Who sees it:** everybody who can read the ticket. In a public repository that is everybody. In such a repository the factory's [own records](security.md#audit-records) are public too, and they hold the same numbers whatever this setting says.
+
+An installed project shows costs after its next update, unless you turn that off. Tickets that are already finished get no comment. Going back is limited. A factory from before this setting refuses a configuration that has it, and cannot read the records of a ticket whose cost still has to be shown. Set it to `false`, start the workflow once by hand, and then remove the line. Remove the [settings for the week](#limit-spending) too, and read [what the switches leave behind](delivery.md#stop-one-kind-of-work).
 
 ## Set the circuit breakers
 

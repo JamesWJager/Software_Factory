@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { switches } from "../../../../packages/switches/src/index.js";
 import {
 	type Answer,
 	beforeLastStep,
@@ -463,6 +464,113 @@ it("starts no ticket at level 1, and says where to change that", async () => {
 	expect(text).toContain("works on no ticket");
 	expect(text).toContain("choose level 2 or 3");
 	expect(text).not.toContain("give a ticket the label");
+});
+
+const weekly = "  maxWeeklyAiCost: 15\n";
+const monthly = "  maxMonthlyAiCost: 25\n";
+it.each([
+	[
+		"all of them",
+		weekly + monthly,
+		"no more than $15 in a week and $25 in a month for all tickets together. Once agents cost $10 in 24 hours, all of them pause, until you close the issue that says so.",
+	],
+	[
+		"only a week",
+		weekly,
+		"no more than $15 in a week for all tickets together. Once",
+	],
+	[
+		"only a pause",
+		"",
+		"without a limit for a week or a month. Once agents cost $10",
+	],
+])("names every spending limit before a ticket starts: %s", async (_, limits, words) => {
+	await world.walk(...everything);
+	const path = ".factory/config.yml";
+	const config = world.read(path);
+	expect(config).toContain(monthly);
+	world.write(
+		path,
+		config
+			.replace(monthly, limits)
+			.replace("breakers:\n", "breakers:\n  dailyAiCost: 10\n"),
+	);
+	world.git("commit", "-qam", "Other limits");
+	world.git("push", "-q", "origin", "main");
+	const { text } = await world.walk(
+		comeBack,
+		pick(1),
+		[/create this ticket/, "no"],
+		later,
+	);
+	expect(text).toContain(`up to $5 of AI for this ticket, and ${words}`);
+});
+
+it.each([
+	["IMPLEMENTATION_ENABLED", "No agent starts to write code"],
+	["REVIEW_ENABLED", "No agent starts a review"],
+])("starts no first ticket that cannot finish while %s is off", async (name, off) => {
+	await world.walk(...everything);
+	world.github.variables.put(name, "false");
+	const { text, ending } = await world.walk(comeBack);
+	expect(ending).toBe("finished");
+	expect(text).toContain(`${off} now, so a first ticket would not finish.`);
+	expect(text).toContain(`Set the variable ${name} to true`);
+	expect(text).toContain("acme/shop/settings/variables/actions");
+});
+
+it("still follows a ticket under way while a kind of work is off", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(5, { labels: [{ name: "ready-to-merge" }] });
+	world.deliver(5);
+	world.github.variables.put("IMPLEMENTATION_ENABLED", "false");
+	world.meanwhile.push(() => world.complete(5));
+	const { text, ending } = await world.walk(comeBack, pick(1), [
+		/turn the rule .* on now/,
+		"no",
+	]);
+	expect(ending).toBe("finished");
+	expect(text).toContain("so I start no other ticket");
+	expect(text).not.toContain("Start a small ticket");
+	expect(text).toContain("Ticket #5 is done");
+});
+
+it("offers the merge rule while coding is off, but not while reviews are", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(5);
+	world.complete(5);
+	world.github.variables.put("REVIEW_ENABLED", "false");
+	const held = await world.walk(comeBack);
+	expect(held.ending).toBe("finished");
+	expect(held.text).toContain(
+		"No agent starts a review now, so the merge rule",
+	);
+	expect(held.text).toContain("Set the variable REVIEW_ENABLED to true");
+
+	world.github.variables.put("REVIEW_ENABLED", "true");
+	world.github.variables.put("IMPLEMENTATION_ENABLED", "false");
+	world.github.variables.put("TICKET_CREATION_ENABLED", "false");
+	await world.walk(comeBack, [/turn the rule .* on now/, "yes"]);
+	expect(world.github.rulesets[0]?.enforcement).toBe("active");
+});
+
+it("goes on when GitHub does not show whether the factory is off", async () => {
+	await world.walk(...everything);
+	for (const path of ["", ...switches.map(({ name }) => `/${name}`)])
+		world.github.refuse("GET", `/actions/variables${path}`, () => ({
+			status: 403,
+			headers: {},
+			body: { message: "Resource not accessible" },
+		}));
+	const { text, ending } = await world.walk(comeBack, later);
+	expect(ending).toBe("finished");
+	expect(
+		text.split("I can't see whether the factory is turned off"),
+	).toHaveLength(2);
+	expect(text).toContain("no ticket starts");
+	expect(text).toContain("IMPLEMENTATION_ENABLED or REVIEW_ENABLED");
+	expect(text).toContain("acme/shop/settings/variables/actions");
+	expect(text).toContain("A first small ticket shows");
 });
 
 it("starts nothing while the factory is turned off", async () => {

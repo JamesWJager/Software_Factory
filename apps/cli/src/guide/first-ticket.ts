@@ -121,17 +121,27 @@ async function pickTicket(walk: Walk, { client }: Project) {
 	}
 }
 
-const spending = ({ budgets }: ProjectConfig) => {
-	const { maxCostPerTicket: ticket, maxMonthlyAiCost: month } = budgets;
+const spending = ({ budgets, breakers }: ProjectConfig) => {
+	const { maxCostPerTicket: ticket, ...together } = budgets;
+	const { maxWeeklyAiCost: week, maxMonthlyAiCost: month } = together;
+	const periods = [
+		...(week === undefined ? [] : [`$${week} in a week`]),
+		...(month === undefined ? [] : [`$${month} in a month`]),
+	];
+	const { dailyAiCost: day } = breakers;
 	return `From then on it costs money: ${
 		ticket === undefined
 			? "without a limit for this ticket"
 			: `up to $${ticket} of AI for this ticket`
 	}, and ${
-		month === undefined
-			? "without a limit for the month"
-			: `no more than $${month} in a month for all tickets together`
-	}.`;
+		periods.length
+			? `no more than ${periods.join(" and ")} for all tickets together`
+			: "without a limit for a week or a month"
+	}.${
+		day === undefined
+			? ""
+			: ` Once agents cost $${day} in 24 hours, all of them pause, until you close the issue that says so.`
+	}`;
 };
 
 /**
@@ -263,6 +273,7 @@ async function startExisting(start: Start) {
 export async function chooseTicket(
 	start: Start,
 	begun: number[],
+	{ onlyBegun }: { onlyBegun: boolean },
 ): Promise<number | undefined> {
 	const { walk, project } = start;
 	const suggestion = await suggestTicket(project);
@@ -274,12 +285,14 @@ export async function chooseTicket(
 		({ number, pull_request }) => !pull_request && !begun.includes(number),
 	);
 	type Way = { text: string; go?: () => Promise<number | undefined> };
-	const ways: Way[] = [
+	const follow: Way[] = [
 		// The latest ones, because the menu takes one digit.
 		...begun.slice(-5).map((ticket) => ({
 			text: `Follow #${ticket}, which is approved or under way already`,
 			go: async () => ticket,
 		})),
+	];
+	const begin: Way[] = [
 		...(suggestion
 			? [
 					{
@@ -300,6 +313,10 @@ export async function chooseTicket(
 					},
 				]
 			: []),
+	];
+	const ways: Way[] = [
+		...follow,
+		...(onlyBegun ? [] : begin),
 		{ text: "Not now" },
 	];
 	for (;;) {
