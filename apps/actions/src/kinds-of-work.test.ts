@@ -20,6 +20,8 @@ type World = ReturnType<typeof setup>;
 
 /** Changes a switch the way a person does, at a moment of its own. */
 function turn({ github }: World, name: string, value: string) {
+	// The factory compares times, and a test does many things within one.
+	for (const now = Date.now(); Date.now() === now; );
 	github.variables.put(name, value);
 }
 /** GitHub does not let the factory read a switch, until `failures` is empty. */
@@ -402,4 +404,105 @@ it("names the ticket that already tracks a repair, and opens no other", async ()
 	expect(
 		titles(world).filter((title) => title.startsWith("Repair")),
 	).toHaveLength(1);
+});
+
+/** The project's checks end on the branch of the ticket. */
+const checked = {
+	workflow_run: { head_branch: "factory/ticket-7" },
+	repository: { default_branch: "main" },
+};
+
+it("claims nothing for a held ticket that another job moved on meanwhile", async () => {
+	const world = await published([works]);
+	const { github } = world;
+	github.addIssue(8, { ...ticket, body: `${ticket.body} again` });
+	await world.tell("schedule");
+	turn(world, reviewing, "false");
+	await world.settle();
+	// The hourly start has seen the held ticket and looks at the next one.
+	github.beforeNext("GET", "/issues/8", async () => {
+		github.checksOf = () => [{ name: "ci", conclusion: "failure" }] as [];
+		await world.tell("workflow_run", checked);
+	});
+	await world.tell("schedule");
+	expect(world.labels()).toEqual(["needs-rework"]);
+	const rework = world.nextWork();
+	await rework.decide();
+	expect(rework.outputs().request).toBeDefined();
+});
+
+it("does not take a check that runs again for one that runs for days", async () => {
+	const world = await published([]);
+	const { github } = world;
+	const say = (check: object) => {
+		github.checksOf = () => [{ name: "ci", ...check }] as [];
+	};
+	say({ status: "in_progress" });
+	turn(world, reviewing, "false");
+	await world.settle();
+	say({ conclusion: "success" });
+	await world.tell("schedule");
+	vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 48 * 3_600_000 });
+	try {
+		say({ status: "in_progress" });
+		await world.tell("schedule");
+	} finally {
+		vi.useRealTimers();
+	}
+	expect(world.labels()).toEqual(["in-review"]);
+});
+
+it("tells every failure of a merge, and opens no ticket for one that is over", async () => {
+	const world = await broken();
+	const { github } = world;
+	turn(world, tickets, "false");
+	await world.merge();
+	await world.settle();
+	const developed = {
+		...checked,
+		workflow_run: { head_branch: "main" },
+	};
+	const failure = { conclusion: "failure" };
+	github.checksOf = () =>
+		[
+			{ name: "ci", ...failure },
+			{ name: "e2e", ...failure },
+		] as [];
+	await world.tell("workflow_run", developed);
+	const told = () =>
+		comments(world).filter((text) => text.includes("opened no ticket"));
+	expect(told()).toHaveLength(2);
+	expect(told()[1]).toContain("e2e");
+	expect(held(world)).toHaveLength(2);
+
+	// The third failure is not even recorded, because the switch is hidden.
+	github.checksOf = () =>
+		[
+			{ name: "ci", ...failure },
+			{ name: "e2e", ...failure },
+			{ name: "lint", ...failure },
+		] as [];
+	hide(world, tickets);
+	await expect(world.tell("workflow_run", developed)).rejects.toThrow(
+		"cannot read the switch",
+	);
+	github.checksOf = () =>
+		[{ name: "ci" }, { name: "e2e" }, { name: "lint" }] as [];
+	await world.tell("workflow_run", developed).catch(() => {});
+	expect(world.labels()).toEqual(["completed"]);
+	github.failures.splice(0);
+	turn(world, tickets, "true");
+	await world.tell("schedule");
+	expect(titles(world).filter((t) => t.startsWith("Repair"))).toEqual([]);
+});
+
+it("records a hold once, also when two jobs find it at the same moment", async () => {
+	const world = setup([works]);
+	world.github.addIssue(7, ticket);
+	await world.run(world.authorize());
+	await world.run(world.nextWork());
+	turn(world, coding, "false");
+	const jobs = [world.nextWork(), world.workflow("schedule", {})];
+	await Promise.all(jobs.map((job) => job.decide()));
+	expect(held(world)).toHaveLength(1);
 });

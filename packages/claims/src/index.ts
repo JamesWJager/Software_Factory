@@ -481,30 +481,34 @@ export function ticketOrchestrator(options: {
 		// An outage passes, and the log of this job names it.
 		if (!found) return;
 		const { name, changedAt } = found;
-		const held = shortHash(
-			JSON.stringify([operation, revision, name, changedAt]),
-		);
-		const { document } = await load(await store.snapshot(), ticket);
-		if (document?.held === held) return;
 		const { key, text } = told ?? {
 			key: `held-${name}-${changedAt.getTime()}`,
 			text: `This ticket waits. ${message} It needs no new approval, unless somebody edits it.`,
 		};
+		const held = shortHash(JSON.stringify([operation, revision, key]));
+		const { document } = await load(await store.snapshot(), ticket);
+		if (document?.held === held) return;
 		await tracker.commentOnce(ticket, key, text);
-		await update(ticket, (state) => ({
-			message: `Hold back work on #${ticket}`,
-			result: undefined,
-			document: logged(
-				{ ...known(state, ticket), held },
-				{
-					type: "held-back",
-					at: now().toISOString(),
-					operation,
-					...(revision !== undefined && { revision }),
-					heldBy: switchBehind(found),
-				},
-			),
-		}));
+		await update(ticket, (state) => {
+			const current = known(state, ticket);
+			return {
+				message: `Hold back work on #${ticket}`,
+				result: undefined,
+				// Another job can have found the same meanwhile.
+				...(current.held !== held && {
+					document: logged(
+						{ ...current, held },
+						{
+							type: "held-back",
+							at: now().toISOString(),
+							operation,
+							...(revision !== undefined && { revision }),
+							heldBy: switchBehind(found),
+						},
+					),
+				}),
+			};
+		});
 	}
 
 	/** Performs one step, unless the ticket has moved past it. */
@@ -568,7 +572,8 @@ export function ticketOrchestrator(options: {
 					({ mergeCommit, passed }) =>
 						mergeCommit === operation.mergeCommit && !passed,
 				);
-				if (!evidence) return;
+				// A postponed step can come so late that nothing is left to repair.
+				if (!evidence || record.state === "completed") return;
 				const failure = `Checks failed on the merged commit ${evidence.mergeCommit}: ${namesOfFailed(evidence).join(", ")}.`;
 				if (pauseOf(operations, "ticket-creation"))
 					return tracker.commentOnce(
@@ -1008,14 +1013,15 @@ export function ticketOrchestrator(options: {
 
 	/** Refuses work that may not start now. Recovery starts it once it may. */
 	function held(
-		{ scheduled, ...waiting }: TicketDocument,
+		// A review is only asked for when nobody waits for checks any more.
+		{ scheduled, waiting, ...rest }: TicketDocument,
 		message: string,
 		reason: "paused" | "turned-off",
 	) {
 		return {
 			message,
 			result: { claimed: false, reason } as const,
-			...(scheduled && { document: waiting }),
+			...((scheduled || waiting) && { document: rest }),
 		};
 	}
 
@@ -1958,16 +1964,18 @@ export function ticketOrchestrator(options: {
 	}
 
 	/**
-	 * Answers whether a switch keeps an agent from starting on it. What the ticket
+	 * Answers with the work on which a switch lets no agent start. What the ticket
 	 * needs may still be possible without one.
 	 */
-	async function recoverTicket(ticket: number): Promise<boolean> {
+	async function recoverTicket(
+		ticket: number,
+	): Promise<ScheduledWork | undefined> {
 		await releaseExpired(ticket);
 		await carryOut(ticket);
 		// One finding can hide another, such as a push before a merge.
 		for (let round = 0; round < 5; round++) {
 			const { document } = await load(await store.snapshot(), ticket);
-			if (!document || document.record.state === "completed") return false;
+			if (!document || document.record.state === "completed") return;
 			const event = await missedEvent(document);
 			if (!event) break;
 			await update(ticket, (state) =>
@@ -1982,7 +1990,7 @@ export function ticketOrchestrator(options: {
 
 		const state = await load(await store.snapshot(), ticket);
 		const { document } = state;
-		if (!document) return false;
+		if (!document) return;
 		const { record: current, awaitingAuthorization, scheduled } = document;
 		const { states, contentDigest } = await tracker.read(ticket);
 		if (states.length !== 1 || states[0] !== current.state)
@@ -1993,7 +2001,7 @@ export function ticketOrchestrator(options: {
 			activeRuns(state, ticket).length ||
 			isPaused(state.operations, work)
 		)
-			return false;
+			return;
 		const operation = operationFor(work);
 		const { refusal, changedAt } = operation ? await mayStart(operation) : {};
 		const startedAt = new Date(scheduled?.at ?? 0);
@@ -2006,9 +2014,9 @@ export function ticketOrchestrator(options: {
 			!isAfter(changedAt, startedAt) &&
 			!isAfter(await mayWork(), startedAt)
 		)
-			return false;
+			return;
 		// Starting a job for it every hour would cost time and change nothing.
-		if (refusal) return true;
+		if (refusal) return work;
 		if (work.task === "triage" && awaitingAuthorization === contentDigest) {
 			// Assessing the same words again would only cost money.
 			const authorization = await tracker.authorization(ticket);
@@ -2017,10 +2025,9 @@ export function ticketOrchestrator(options: {
 				authorization,
 				contentDigest,
 			);
-			if (!authorization || latest?.content !== contentDigest) return false;
+			if (!authorization || latest?.content !== contentDigest) return;
 		}
 		await resume(ticket);
-		return false;
 	}
 
 	/** Starts whatever a ticket needs next, unless a run already works on it. */
@@ -2063,16 +2070,15 @@ export function ticketOrchestrator(options: {
 			snapshot = await store.snapshot();
 		}
 		const existing = ticketsIn(snapshot);
-		const heldBack: number[] = [];
+		const heldBack: { ticket: number; work: ScheduledWork }[] = [];
 		const tickets = new Set([...existing, ...(await tracker.open())]);
 		for (const ticket of tickets)
 			try {
 				if (!existing.includes(ticket)) await open(ticket);
-				else if (
-					!isFinished(await load(snapshot, ticket), ticket) &&
-					(await recoverTicket(ticket))
-				)
-					heldBack.push(ticket);
+				else if (!isFinished(await load(snapshot, ticket), ticket)) {
+					const work = await recoverTicket(ticket);
+					if (work) heldBack.push({ ticket, work });
+				}
 			} catch (error) {
 				failed(ticket)(error);
 			}
