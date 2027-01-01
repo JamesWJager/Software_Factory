@@ -1,6 +1,7 @@
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import {
+	defaultWeekStart,
 	type ProjectConfig,
 	parseProjectConfig,
 } from "../../config/src/index.js";
@@ -67,7 +68,7 @@ export const settings = {
 	},
 	"pause-at-daily-ai-cost": {
 		question:
-			"AI cost within 24 hours, in dollars, at which the factory pauses until you close the issue it opens",
+			"Pause the agents when they cost this much within 24 hours, in dollars. You end the pause by closing the issue it opens",
 		path: ["breakers", "dailyAiCost"],
 		parse: Number,
 		optional: true,
@@ -82,7 +83,7 @@ export const settings = {
 		question: "Day on which the weekly limit starts again, at 00:00 UTC",
 		path: ["budgets", "weekStartsOn"],
 		parse: (answer) => answer.toLowerCase(),
-		unset: "monday",
+		unset: defaultWeekStart,
 	},
 	"max-monthly-ai-cost": {
 		question: "Most to spend on AI in a month, in dollars",

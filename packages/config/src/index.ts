@@ -34,6 +34,8 @@ export const weekdays = [
 	"friday",
 	"saturday",
 ] as const;
+/** Not a default of the schema, so that it stays out of every project's file. */
+export const defaultWeekStart = "monday" satisfies (typeof weekdays)[number];
 
 export const defaultTeam = "fullstack-typescript";
 
@@ -66,7 +68,7 @@ export const projectConfigSchema = z
 				maxGeneratedTickets: positiveInteger.optional(),
 				maxRequestsPerTicket: positiveInteger.optional(),
 				maxWeeklyAiCost: z.number().positive().optional(),
-				/** The day on which the weekly limit starts again. Monday if unset. */
+				/** The day on which the weekly limit starts again. */
 				weekStartsOn: z.enum(weekdays).optional(),
 				maxMonthlyAiCost: z.number().positive().optional(),
 				maxMonthlyInfrastructureCost: z.number().positive().optional(),

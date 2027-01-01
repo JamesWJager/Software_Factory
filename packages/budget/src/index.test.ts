@@ -72,7 +72,7 @@ it.each([
 	expect(admitRun(config(`${cap}: 1`), ledger, next)).toEqual({
 		admitted: false,
 		reasons: [reason],
-		waitForActiveRuns: true,
+		spent: [],
 		ledger,
 	});
 	const settled = settleRun(ledger, {
@@ -188,7 +188,7 @@ it.each([
 	expect(admitRun(config(budgets), ledger, request({ runId: "x" }))).toEqual({
 		admitted: false,
 		reasons: [reason],
-		waitForActiveRuns: false,
+		spent: [reason],
 		ledger,
 	});
 });
@@ -335,7 +335,7 @@ it("counts active implementations toward attempts until they finish", () => {
 	const third = request({ runId: "run-3" });
 	expect(admitRun(config("maxAttempts: 2"), two, third)).toMatchObject({
 		reasons: ["attempts"],
-		waitForActiveRuns: true,
+		spent: [],
 	});
 	const outage = settleRun(two, {
 		runId: "run-2",
@@ -362,7 +362,7 @@ it("tells reserved budget, which may be released, from spent budget", () => {
 	const active = start(emptyLedger, budgets);
 	expect(
 		admitRun(config(budgets), active, request({ runId: "x" })),
-	).toMatchObject({ reasons: ["ticket-tokens"], waitForActiveRuns: true });
+	).toMatchObject({ reasons: ["ticket-tokens"], spent: [] });
 });
 
 it("charges everything a run was given when its use is unknown", () => {

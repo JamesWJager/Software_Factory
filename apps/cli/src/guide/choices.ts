@@ -3,11 +3,13 @@ import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { stringify } from "yaml";
 import {
+	defaultWeekStart,
 	type ProjectConfig,
 	parseProjectConfig,
 	weekdays,
 } from "../../../../packages/config/src/index.js";
 import { printable } from "../../../../packages/contracts/src/index.js";
+import { readCompatibility } from "../../../../packages/distribution/src/index.js";
 import {
 	configPath,
 	hasOwnConfig,
@@ -107,7 +109,7 @@ const levels = {
 const dollars = (amount: number | undefined) =>
 	amount === undefined ? "No limit" : `$${amount}`;
 /** Such as "Monday to Sunday". */
-function weekOf({ weekStartsOn = "monday" }: ProjectConfig["budgets"]) {
+function weekOf({ weekStartsOn = defaultWeekStart }: ProjectConfig["budgets"]) {
 	const first = weekdays.indexOf(weekStartsOn);
 	return [first, first + 6]
 		.map((day) => weekdays[day % 7] ?? "")
@@ -128,14 +130,14 @@ type Question = {
 type Row = Question & {
 	value: (config: ProjectConfig) => string;
 	/** What else there is to settle after the answer. */
-	next?: (config: ProjectConfig) => Question | undefined;
+	followUp?: (config: ProjectConfig) => Question | undefined;
 };
 const weekStart: Question = {
 	setting: "week-starts-on",
 	label: "Week start",
 	example: "Type a day, such as monday.",
 	advice:
-		"If you use a Claude subscription, take the day on which Claude's own weekly limit starts again. Claude shows it under Settings > Usage. The factory always starts at 00:00 UTC, so the two can be about a day apart.",
+		"If you use a Claude subscription, take the day on which Claude's own weekly limit starts again. Claude shows it under Settings > Usage. The factory always starts at 00:00 UTC, so the two can be a day or a little more apart. With a subscription, the dollars here are estimates of what the work would cost with an API key. They do not say how much of your plan is used.",
 };
 /** Everything that step 1 settles, in the order the overview numbers it. */
 const rows: Row[] = [
@@ -169,7 +171,7 @@ const rows: Row[] = [
 				? "No limit"
 				: `${dollars(budgets.maxWeeklyAiCost)} of AI in a week, ${weekOf(budgets)}`,
 		example: "Type an amount in dollars, such as 15, or none.",
-		next: ({ budgets }) =>
+		followUp: ({ budgets }) =>
 			budgets.maxWeeklyAiCost === undefined ? undefined : weekStart,
 	},
 	{
@@ -230,7 +232,7 @@ const monthly = rows.findIndex((row) => row.setting === "max-monthly-ai-cost");
 const describe = (config: ProjectConfig, isNumbered: boolean) =>
 	rows
 		.map(({ label, value }, index) => {
-			const number = isNumbered ? `${`${index + 1}`.padStart(2)}. ` : "";
+			const number = isNumbered ? `${String(index + 1).padStart(2)}. ` : "";
 			return `${number}${label.padEnd(15)}${value(config)}`;
 		})
 		.join("\n");
@@ -289,15 +291,21 @@ export async function settleChoices(
 		const isOwn = choices.isOwn();
 		walk.show(describe(choices.config, !isOwn));
 		walk.say();
-		const { budgets, breakers } = choices.config;
-		const isLimited =
-			budgets.maxWeeklyAiCost ??
-			budgets.maxMonthlyAiCost ??
-			breakers.dailyAiCost;
-		if (!budgets.maxCostPerTicket || !isLimited)
-			walk.warn("Without a spending limit, one ticket could cost a lot.");
+		const { budgets } = choices.config;
+		if (!budgets.maxCostPerTicket)
+			walk.warn("Without a ticket limit, one ticket could cost a lot.");
+		if (!budgets.maxWeeklyAiCost && !budgets.maxMonthlyAiCost)
+			walk.warn(
+				"Without a weekly or monthly limit, many tickets together could cost a lot.",
+			);
 		if (isOwn) {
-			walk.say(`You wrote ${configPath} yourself. Edit it to change this.`);
+			walk.say(
+				`You wrote ${configPath} yourself. Edit it to change this. What each limit is called there, and when it starts again:`,
+			);
+			const { repository } = readCompatibility(factoryRoot);
+			walk.show(
+				`https://github.com/${repository}/blob/main/docs/configuration.md#limit-spending`,
+			);
 			const isEdited = await walk.orType(
 				"Press Enter to go on, or type again after you edited it:",
 				"again",
@@ -310,9 +318,11 @@ export async function settleChoices(
 		if (!row) return;
 		const check = (config: ProjectConfig) =>
 			void resolveProjectTeam(factoryRoot, project.root, config);
-		const changed = await change(walk, row, choices.config, check);
-		const more = row.next?.(changed);
-		choices.replace(more ? await change(walk, more, changed, check) : changed);
+		// Each answer is kept at once, in case somebody stops at the next question.
+		choices.replace(await change(walk, row, choices.config, check));
+		const followUp = row.followUp?.(choices.config);
+		if (followUp)
+			choices.replace(await change(walk, followUp, choices.config, check));
 		walk.say();
 		walk.say("These are your choices now:");
 	}

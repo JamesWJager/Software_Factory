@@ -307,6 +307,33 @@ it("names every limit that is used up, and when the last of them ends", async ()
 	);
 });
 
+it("names no limit that an active run only holds", async () => {
+	const world = setup(
+		"{autonomyLevel: 3, budgets: {maxCostPerTicket: 5, maxWeeklyAiCost: 5, maxMonthlyAiCost: 10, weekStartsOn: thursday}}",
+	);
+	const factory = await ready(world, 8);
+	// An hour before the week ends, a run sets aside half of the month.
+	world.later(11);
+	await factory.claim({ ticket: 8, runId: "run-1", agent: "typescript" });
+	world.later(2);
+	await ready(world, 9);
+	await factory.claim({ ticket: 9, runId: "run-2", agent: "typescript" });
+	await factory.finish({
+		ticket: 9,
+		runId: "run-2",
+		usage: { ...usage, aiCost: 5 },
+		result: { type: "failed" },
+	});
+	await ready(world);
+	expect(await claim(factory, "run-3")).toMatchObject({
+		limits: ["weekly-ai-cost", "monthly-ai-cost"],
+	});
+	const comment = world.github.comments.get(7)?.at(-1)?.body;
+	expect(comment).toContain("for this week (`maxWeeklyAiCost`)");
+	expect(comment).not.toContain("maxMonthlyAiCost");
+	expect(comment).toContain("next week (Thursday, March 18 at 00:00 UTC)");
+});
+
 it("holds reviews back for the weekly limit as well", async () => {
 	const world = setup("{autonomyLevel: 3, budgets: {maxWeeklyAiCost: 5}}");
 	const factory = await ready(world);
@@ -328,6 +355,12 @@ it("holds reviews back for the weekly limit as well", async () => {
 	expect(world.github.comments.get(7)?.at(-1)?.body).toContain(
 		"Work goes on next week (Monday, March 15 at 00:00 UTC)",
 	);
+
+	world.pulls.set(9, { head: a, open: true });
+	world.later(5 * 24);
+	world.tasks();
+	await world.start().recover();
+	expect(world.tasks()).toContainEqual([7, "review"]);
 });
 
 it("counts an implementation that review rejects as an attempt, once", async () => {

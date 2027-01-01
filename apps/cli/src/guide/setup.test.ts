@@ -154,7 +154,7 @@ it("changes one choice, and explains itself to somebody who answers in words", a
 it("offers a limit for each period, and lets the week start on any day", async () => {
 	const { text } = await world.walk(
 		[/use these choices/, "3"],
-		[/Daily pause\. .*24 hours.*\[none\]/, "$10"],
+		[/Daily pause\. Pause the agents .*24 hours.*\[none\]/, "$10"],
 		[/use these choices/, "4"],
 		[/Weekly limit\. .*in a week.*\[none\]/, "15"],
 		[/Week start\. .*00:00 UTC.*\[monday\]/, "Wendsday"],
@@ -173,13 +173,17 @@ it("offers a limit for each period, and lets the week start on any day", async (
 	);
 	expect(text).toContain("Type a day, such as monday.");
 	expect(text).toContain("Settings > Usage");
+	expect(text).toContain("are estimates");
 	const draft = world.read(".git/software-factory-draft.yml");
 	expect(draft).toContain("dailyAiCost: 10");
 	expect(draft).toContain("maxWeeklyAiCost: 15\n  weekStartsOn: wednesday");
 });
 
-it("asks for no day when there is no weekly limit, and warns only without any limit", async () => {
-	const warning = "Without a spending limit, one ticket could cost a lot.";
+it("asks for no day without a weekly limit, and says which limit is missing", async () => {
+	const ticket = "Without a ticket limit, one ticket could cost a lot.";
+	const period =
+		"Without a weekly or monthly limit, many tickets together could cost a lot.";
+	const shown = () => world.shown.join("\n");
 	const { text } = await world.walk(
 		[/use these choices/, "4"],
 		[/Weekly limit\. /, "20"],
@@ -189,15 +193,35 @@ it("asks for no day when there is no weekly limit, and warns only without any li
 		[
 			/use these choices/,
 			() => {
-				expect(world.shown.join("\n")).not.toContain(warning);
+				expect(shown()).not.toContain("could cost a lot");
 				return "4";
 			},
 		],
 		[/Weekly limit\. .*\[20\]/, "none"],
+		[
+			/use these choices/,
+			() => {
+				expect(shown()).toContain(period);
+				expect(shown()).not.toContain(ticket);
+				return "2";
+			},
+		],
+		[/Ticket limit\. /, "none"],
 		[/use these choices/, ""],
 	);
 	expect(text).toMatch(/Weekly limit +\$20 of AI in a week, Monday to Sunday/);
-	expect(text).toContain(warning);
+	expect(text).toContain(ticket);
+});
+
+it("keeps the weekly limit of somebody who stops at the day it starts", async () => {
+	const { ending } = await world.walk(
+		[/use these choices/, "4"],
+		[/Weekly limit\. /, "20"],
+	);
+	expect(ending).toBe("stopped");
+	expect(world.read(".git/software-factory-draft.yml")).toContain(
+		"maxWeeklyAiCost: 20",
+	);
 });
 
 it("does not take a sentence for a no where a word replaces a key", async () => {
@@ -848,6 +872,7 @@ it("leaves a configuration to the person who wrote it", async () => {
 		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
 	);
+	expect(text).toContain("docs/configuration.md#limit-spending");
 	expect(text).toContain("appId: 11");
 	expect(world.read(".factory/config.yml")).toContain("# mine");
 });

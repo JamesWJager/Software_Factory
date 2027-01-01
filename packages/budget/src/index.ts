@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { type ProjectConfig, weekdays } from "../../config/src/index.js";
+import {
+	defaultWeekStart,
+	type ProjectConfig,
+	weekdays,
+} from "../../config/src/index.js";
 import { parseInput } from "../../contracts/src/index.js";
 import type { Role } from "../../policy/src/index.js";
 
@@ -124,29 +128,36 @@ const slots = {
 /** A week or month in UTC. A run counts toward the one it started in. */
 type Period = { name: "week" | "month"; start: Date; end: Date };
 function periodAt(
-	{ weekStartsOn = "monday" }: ProjectConfig["budgets"],
+	{ weekStartsOn = defaultWeekStart }: ProjectConfig["budgets"],
 	name: Period["name"],
 	at: string,
 ): Period {
 	const date = new Date(at);
-	const year = date.getUTCFullYear();
-	const month = date.getUTCMonth();
-	const midnight = (month: number, day: number) =>
-		new Date(Date.UTC(year, month, day));
+	/** Midnight on a day that is counted from the start of this month. */
+	const midnight = (day: number, monthsLater = 0) =>
+		new Date(
+			Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + monthsLater, day),
+		);
 	if (name === "month")
-		return { name, start: midnight(month, 1), end: midnight(month + 1, 1) };
-	const daysIn = (date.getUTCDay() - weekdays.indexOf(weekStartsOn) + 7) % 7;
-	const first = date.getUTCDate() - daysIn;
-	return {
-		name,
-		start: midnight(month, first),
-		end: midnight(month, first + 7),
-	};
+		return { name, start: midnight(1), end: midnight(1, 1) };
+	const daysSinceStart =
+		(date.getUTCDay() - weekdays.indexOf(weekStartsOn) + 7) % 7;
+	const first = date.getUTCDate() - daysSinceStart;
+	return { name, start: midnight(first), end: midnight(first + 7) };
 }
-const startedIn =
-	({ start, end }: Period) =>
-	({ at }: LedgerRun) =>
-		start <= new Date(at) && new Date(at) < end;
+/** The runs that count toward the same cap as a request. */
+function countedWith(
+	budgets: ProjectConfig["budgets"],
+	scope: (typeof caps)[number][2],
+	{ ticket, at }: Pick<RunRequest, "ticket" | "at">,
+	runs: LedgerRun[],
+) {
+	if (scope === "ticket") return runs.filter((run) => run.ticket === ticket);
+	const { start, end } = periodAt(budgets, scope, at);
+	return runs.filter(
+		(run) => start <= new Date(run.at) && new Date(run.at) < end,
+	);
+}
 
 // Costs are sums of decimal fractions, so drop binary noise below a micro-unit.
 const total = (values: number[]) =>
@@ -209,8 +220,8 @@ export type Admission =
 	| {
 			admitted: false;
 			reasons: DenialReason[];
-			/** Active runs hold what is missing, so it may be released. */
-			waitForActiveRuns: boolean;
+			/** The reasons that remain when every active run has ended. */
+			spent: DenialReason[];
 			ledger: Ledger;
 	  };
 
@@ -237,7 +248,7 @@ export function admitRun(
 			throw Error(`Run ID reused: ${request.runId}`);
 		if (!known.settled) return { admitted: true, limits: known.limits, ledger };
 		const reasons: DenialReason[] = ["run-already-settled"];
-		return { admitted: false, reasons, waitForActiveRuns: false, ledger };
+		return { admitted: false, reasons, spent: reasons, ledger };
 	}
 	const { budgets } = config;
 	const denials: { reason: DenialReason; releasable: boolean }[] = [];
@@ -277,9 +288,7 @@ export function admitRun(
 		const { unspent, free } = remaining(
 			cap,
 			meter,
-			scope === "ticket"
-				? onTicket
-				: ledger.runs.filter(startedIn(periodAt(budgets, scope, request.at))),
+			countedWith(budgets, scope, request, ledger.runs),
 		);
 		if (free <= 0) deny(reason, unspent > 0);
 		else limits[meter] = Math.min(free, limits[meter] ?? free);
@@ -294,7 +303,10 @@ export function admitRun(
 		return {
 			admitted: false,
 			reasons: denials.map((denial) => denial.reason),
-			waitForActiveRuns: denials.every((denial) => denial.releasable),
+			// Active runs hold what the others miss, and may release it.
+			spent: denials
+				.filter((denial) => !denial.releasable)
+				.map((denial) => denial.reason),
 			ledger,
 		};
 	return {
@@ -304,13 +316,16 @@ export function admitRun(
 	};
 }
 
+const capOf = (reason: DenialReason) =>
+	caps.find(([, , , name]) => name === reason);
+
 /** The period whose end lifts a denial, if the limit behind it has one. */
 export function periodOfLimit(
 	{ budgets }: ProjectConfig,
 	reason: DenialReason,
 	at: string,
 ): Period | undefined {
-	const scope = caps.find(([, , , name]) => name === reason)?.[2];
+	const scope = capOf(reason)?.[2];
 	return scope === undefined || scope === "ticket"
 		? undefined
 		: periodAt(budgets, scope, at);
@@ -329,20 +344,16 @@ const dollars = (value: number) => `$${value.toFixed(2)}`;
 export function explainLimit(
 	{ budgets }: ProjectConfig,
 	{ runs }: Ledger,
-	{ ticket, at }: Pick<RunRequest, "ticket" | "at">,
+	request: Pick<RunRequest, "ticket" | "at">,
 	reason: DenialReason,
 ): string {
 	if (reason === "attempts")
 		return `All ${budgets.maxAttempts} attempts at this ticket came to nothing (\`maxAttempts\`).`;
-	const found = caps.find(([, , , name]) => name === reason);
+	const found = capOf(reason);
 	if (!found) return `The project allows no more at the moment: ${reason}.`;
 	const [budget, meter, scope] = found;
 	const amount = amounts[meter] ?? dollars;
-	const counted = runs.filter(
-		scope === "ticket"
-			? (run) => run.ticket === ticket
-			: startedIn(periodAt(budgets, scope, at)),
-	);
+	const counted = countedWith(budgets, scope, request, runs);
 	const silent = counted.filter(
 		(run) => run.settled?.usage === "unknown" && used(run, meter) > 0,
 	);

@@ -59,7 +59,7 @@ Record an excerpt for each result, and the commit it is about. Take out names, k
 | Safe uninstall preserving existing resources | Turn the ruleset off. Run `uninstall`, approve its digest, and push the result | The lockfile and the workflow go, and new tickets start nothing. `.factory/config.yml` stays because you edited it, and so do your own files, tickets and pull requests |
 | Independent developer completes setup from documentation | Ask somebody who has not seen the factory | They reach a green `doctor` without help |
 
-Start with the row about a failed run. Nobody knows what a cancelled run used, so the factory charges it everything it was given. With a limit, that is all the ticket or the month had left. Without one, it counts as nothing, so the limit at your provider is what protects you here. Then set `maxCostPerTicket` and `maxMonthlyAiCost` in `.factory/config.yml` to what you authorized.
+Start with the row about a failed run. Nobody knows what a cancelled run used, so the factory charges it everything it was given. With a limit, that is all that the ticket, the week or the month had left. Without one, it counts as nothing, so the limit at your provider is what protects you here. Then set `maxCostPerTicket` and a [weekly or monthly limit](configuration.md#limit-spending) in `.factory/config.yml` to what you authorized.
 
 [Audit records](security.md#audit-records) hold the evidence for most rows: who authorized and approved, what each run was given, what it cost, and what came of it.
 

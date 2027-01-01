@@ -290,8 +290,8 @@ function whatIsUsedUp(
 	denial: Denial,
 	request: Request,
 ): string | undefined {
-	const spent = denial.reasons.filter((reason) => usedUp.includes(reason));
-	if (!spent.length || denial.waitForActiveRuns) return undefined;
+	const spent = denial.spent.filter((reason) => usedUp.includes(reason));
+	if (!spent.length) return undefined;
 	const raises = spent.some((reason) => reason !== "attempts");
 	return [
 		...spent.map((reason) =>
@@ -317,11 +317,11 @@ function whatIsUsedUpForNow(
 	denial: Denial,
 	request: Request,
 ) {
-	const spent = denial.reasons.flatMap((reason) => {
+	const spent = denial.spent.flatMap((reason) => {
 		const period = periodOfLimit(config, reason, request.at);
 		return period ? [{ reason, period }] : [];
 	});
-	if (!spent.length || denial.waitForActiveRuns) return undefined;
+	if (!spent.length) return undefined;
 	const { name, start, end } = spent
 		.map(({ period }) => period)
 		.reduce((last, other) => (other.end > last.end ? other : last));
