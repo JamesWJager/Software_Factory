@@ -210,6 +210,7 @@ export function planInstallation(input: {
 		choices,
 		factoryRevision,
 		currentWorkflow,
+		installed.get(workflowPath),
 	);
 	const files = [
 		planConfig(choices, currentConfig, installed.get(configPath)),

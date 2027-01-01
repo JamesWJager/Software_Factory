@@ -15,6 +15,7 @@ export type { Change } from "./change.js";
 export {
 	checkName,
 	checkStates,
+	clearingLabel,
 	mergeCheck,
 	type ProjectCheck,
 } from "./checks.js";

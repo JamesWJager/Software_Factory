@@ -4,6 +4,11 @@ import {
 } from "../../../../adapters/github/src/provisioning.js";
 import type { ProjectConfig } from "../../../../packages/config/src/index.js";
 import {
+	clearingLabel,
+	mergeCheck,
+} from "../../../../packages/contracts/src/index.js";
+import { workflowPath } from "../../../../packages/distribution/src/index.js";
+import {
 	changesOf,
 	planProvisioning,
 	renderProvisioning,
@@ -53,6 +58,27 @@ export async function turnRuleBackOn(walk: Walk, project: Project) {
 				}
 			: undefined,
 	);
+}
+
+/**
+ * Whether the factory in use lets an admin clear a pull request with a label. One
+ * from before that is still at work until its update is merged.
+ */
+export async function takesLabel({ git, branch }: Project) {
+	const { stdout } = await git.run("show", `origin/${branch}:${workflowPath}`);
+	return stdout.includes(clearingLabel);
+}
+
+/** Shows how to get past the rule with the label, which leaves the rule on. */
+export function explainLabel(walk: Walk) {
+	walk.say(
+		`The rule "${rulesetName}" holds back pull requests that the factory did not review, and this is one. As an admin you can let it through:`,
+	);
+	walk.steps([
+		`On the page of the pull request, open "Labels" on the right and choose ${clearingLabel}.`,
+		`Wait a minute or two, until the check "${mergeCheck}" has passed.`,
+		"Merge the pull request.",
+	]);
 }
 
 /** Shows how to merge a pull request that the rule holds back. */

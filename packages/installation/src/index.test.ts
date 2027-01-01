@@ -16,7 +16,14 @@ import {
 	parseProjectConfig,
 } from "../../config/src/index.js";
 import { ticketStates } from "../../lifecycle/src/index.js";
-import { digest, labelColors, planInstallation, renderPlan } from "./index.js";
+import {
+	clearingColor,
+	clearingDescription,
+	digest,
+	labelColors,
+	planInstallation,
+	renderPlan,
+} from "./index.js";
 
 const roots: string[] = [];
 function project(files: Record<string, string> = {}) {
@@ -293,6 +300,19 @@ it("tracks every ticket state as a label", () => {
 			.resources.filter((r) => r.kind === "label")
 			.map((r) => r.name),
 	).toEqual(Object.keys(ticketStates));
+});
+
+it("adds the label for clearances once the project has a review App", () => {
+	const label = (choices: string) =>
+		plan(project(), choices).resources.find(
+			({ name }) => name === "skip-factory-review",
+		);
+	expect(label("{}")).toBeUndefined();
+	expect(
+		label("identities: { engineering: { appId: 1 }, review: { appId: 2 } }"),
+	).toMatchObject({ kind: "label", owner: "factory" });
+	expect(Object.values(labelColors)).not.toContain(clearingColor);
+	expect(clearingDescription.length).toBeLessThanOrEqual(100);
 });
 
 it("prints untrusted file names without control characters", () => {

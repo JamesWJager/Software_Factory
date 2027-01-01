@@ -17,7 +17,7 @@ The factory can work on small tickets of its own repository from v0.2.0 on. That
 - **A fixed version:** the owner picks the commit that runs, and only the owner moves it. A pull request cannot change the version that reviews it.
 - **The `enterprise` profile:** every change needs the owner's approval. The `team` profile recognizes protected files by their names. Here it would miss most of the code that decides what may be merged.
 - **Level 3 at most:** the owner merges. Automatic merging stays off in this repository.
-- **No merge rule yet:** the factory reports only on its own pull requests, so the rule would block everybody else's. It can go on once those have a way through.
+- **No merge rule yet:** the factory reports only on its own pull requests, so the rule would block everybody else's. It can go on once those have a way through, which [clearances](0016-clearances.md) are meant to be.
 - **Small tickets only:** the owner leaves out work that decides what the factory may start, publish or merge.
 - **Advice only:** a review by the factory does not replace the owner's own. It is no evidence for a release either.
 

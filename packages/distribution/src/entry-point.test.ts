@@ -4,6 +4,7 @@ import { parse, stringify } from "yaml";
 import { parseProjectConfig } from "../../config/src/index.js";
 import {
 	credentialsOf,
+	type EntryPointSecrets,
 	entryPointSecrets,
 	readAdjustments,
 	renderEntryPoint,
@@ -255,6 +256,29 @@ it("needs every secret before it can work", () => {
 			"identities: { engineering: { appId: 1 } }\ncredentials: { providerSecret: CLAUDE_KEY }",
 		),
 	).toEqual({ engineering: "FACTORY_ENGINEERING_KEY", provider: "CLAUDE_KEY" });
+});
+
+it("starts when a person changes the label for a clearance, and no other", () => {
+	const workflow = (secrets: EntryPointSecrets) =>
+		parse(renderEntryPoint({ ...entryPoint, secrets })) as Workflow;
+	const { on, jobs } = workflow(secrets);
+	expect(on).toMatchObject({
+		pull_request_target: {
+			types: ["synchronize", "closed", "labeled", "unlabeled"],
+		},
+	});
+	expect(jobs.decide?.if).toContain(
+		"github.event.label.name == 'skip-factory-review'",
+	);
+	// A bot's label starts nothing, whatever it is called.
+	expect(jobs.decide?.if).toMatch(
+		/^\(.*github\.event\.sender\.type != 'Bot'\) && \(.*\)$/,
+	);
+	// Without a review App, nothing can clear a pull request.
+	const { review: _, ...fewer } = secrets;
+	expect(workflow(fewer).on).toMatchObject({
+		pull_request_target: { types: ["synchronize", "closed"] },
+	});
 });
 
 it("starts when a workflow ends that the project names", () => {

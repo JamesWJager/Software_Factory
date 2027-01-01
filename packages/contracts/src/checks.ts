@@ -20,3 +20,8 @@ export type ProjectCheck = {
 };
 /** The one check a branch rule has to require. It passes last. */
 export const mergeCheck = checkName("merge-eligibility");
+/**
+ * The label with which an admin gives a pull request that is not the factory's a
+ * clearance: it can be merged although the factory did not review it.
+ */
+export const clearingLabel = "skip-factory-review";

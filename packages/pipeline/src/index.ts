@@ -17,6 +17,7 @@ import {
 	triageTicket,
 } from "../../routing/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
+import { clearanceSteps, type Occasion, type Proposals } from "./clearance.js";
 import {
 	type Assemble,
 	attemptOf,
@@ -58,12 +59,18 @@ export type FactoryEvent =
 	| { kind: "checks"; ticket: number }
 	/** Checks ended on the development branch. */
 	| { kind: "development-checks" }
+	/**
+	 * Something may have changed about the clearance of a pull request that is not
+	 * the factory's.
+	 */
+	| ({ kind: "clearance" } & Occasion)
 	/** The factory asked itself to do what a ticket needs next. */
 	| { kind: "work"; ticket: number }
 	/** Time to look for whatever went missing. */
 	| { kind: "recover" }
 	| { kind: "ignored"; reason: string };
 
+export type { Proposals } from "./clearance.js";
 export { gateCheck, judgeChecks } from "./gate.js";
 export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
 
@@ -105,6 +112,7 @@ export function ticketPipeline(options: {
 	tracker: Pick<TicketTracker, "read" | "openBlockers" | "authorization"> &
 		Pick<TicketTracker, "commentOnce">;
 	pulls: Publisher;
+	proposals: Proposals;
 	reviews: ReviewPublisher | undefined;
 	/** Agents that review every change. */
 	required: string[];
@@ -129,6 +137,7 @@ export function ticketPipeline(options: {
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
 	const { updateNext } = updateSteps(options);
+	const clearances = clearanceSteps(options);
 
 	/** Decides on a ticket by rules alone, for the words it has now. */
 	async function triage(ticket: number, runId: string): Promise<string> {
@@ -398,21 +407,31 @@ export function ticketPipeline(options: {
 		if (event.kind === "ignored") return react(event, runId);
 		const answer = await react(event, runId).catch(async (error) => {
 			// Trouble with one ticket must not keep the others behind.
-			throw Error(await withUpdate(messageOf(error), runId), { cause: error });
+			throw Error(await withRest(messageOf(error), runId, event), {
+				cause: error,
+			});
 		});
-		return { ...answer, note: await withUpdate(answer.note, runId) };
+		return { ...answer, note: await withRest(answer.note, runId, event) };
 	}
 
 	/**
-	 * Whatever just happened can make it the turn of another pull request. If the
-	 * update fails, what was done before still counts, and a later start tries
-	 * again.
+	 * Whatever just happened can make it the turn of another pull request, or
+	 * matter for one that an admin cleared. If this fails, what was done before
+	 * still counts, and a later start tries again.
 	 */
-	async function withUpdate(note: string, runId: string) {
+	async function withRest(note: string, runId: string, event?: FactoryEvent) {
 		const update = await updateNext(runId).catch(
 			(error) => `No pull request was brought up to date: ${messageOf(error)}`,
 		);
-		return update === undefined ? note : `${note}\n${update}`;
+		const cleared =
+			event?.kind === "clearance"
+				? undefined
+				: await clearances
+						.refresh({ everywhere: event?.kind === "recover" })
+						.catch(messageOf);
+		return [note, update, cleared]
+			.filter((part) => part !== undefined)
+			.join("\n");
 	}
 
 	async function react(
@@ -435,7 +454,7 @@ export function ticketPipeline(options: {
 			case "pull-request": {
 				const ticket = await pulls.ticketOf(event.pullRequest);
 				if (ticket === undefined)
-					return { note: "The factory did not open this" };
+					return react({ ...event, kind: "clearance" }, runId);
 				await factory.sync(ticket);
 				return { note: `#${ticket} is up to date` };
 			}
@@ -443,6 +462,10 @@ export function ticketPipeline(options: {
 				// Whatever waited for them can go on now.
 				await factory.sync(event.ticket);
 				return work(event.ticket, runId);
+			case "clearance":
+				return {
+					note: (await clearances.refresh(event)) ?? "Nothing to let through",
+				};
 			case "development-checks":
 				return summary(
 					"No merge waits for verification",
@@ -477,7 +500,7 @@ export function ticketPipeline(options: {
 		const [verdict] = verdicts;
 		if (!run || !verdict || verdicts.length !== handoff.runs.length)
 			throw Error("Every run needs a verdict");
-		return withUpdate(
+		return withRest(
 			await (run.request.task === "review"
 				? review.end(handoff, verdicts)
 				: publishChange(run, verdict)),

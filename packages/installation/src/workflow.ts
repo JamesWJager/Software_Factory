@@ -4,10 +4,12 @@ import {
 	pinnedRevision,
 	readAdjustments,
 	renderEntryPoint,
+	timeoutsOf,
 	workflowPath,
 	writtenSecrets,
 } from "../../distribution/src/index.js";
 import { readProjectFile } from "./files.js";
+import { type RecordedFile, recordOf } from "./manifest.js";
 
 /** What setup would write, keeping the project's own time limits if it can. */
 export function proposeWorkflow(
@@ -15,6 +17,7 @@ export function proposeWorkflow(
 	config: ProjectConfig,
 	revision: string,
 	current: string | undefined,
+	recorded: RecordedFile | undefined,
 ): { content: string; isOurs: boolean } {
 	const entryPoint = entryPointOf(factoryRoot, config, revision);
 	const pinned = pinnedRevision(current ?? "");
@@ -27,11 +30,15 @@ export function proposeWorkflow(
 					secrets: writtenSecrets(current),
 				})
 			: undefined;
-	if (!read || "problem" in read)
-		return {
-			content: renderEntryPoint(entryPoint),
-			isOurs: false,
-		};
+	if (!read || "problem" in read) {
+		// An earlier factory may have written other triggers or jobs.
+		const isOurs =
+			current !== undefined &&
+			recorded?.unadjusted !== undefined &&
+			recordOf(workflowPath, current).unadjusted === recorded.unadjusted;
+		const timeouts = isOurs ? timeoutsOf(current) : {};
+		return { content: renderEntryPoint(entryPoint, { timeouts }), isOurs };
+	}
 	return {
 		// Comments and formatting stay until there is something to change.
 		content:

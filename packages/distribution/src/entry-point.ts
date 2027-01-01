@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
+import { clearingLabel } from "../../contracts/src/index.js";
 import { type Compatibility, readCompatibility } from "./compatibility.js";
 
 /** Holds the App keys. Only trusted jobs, which run no agent's code, use it. */
@@ -127,7 +128,14 @@ function workflow(
 		on: {
 			issues: { types: ["opened", "edited", "labeled", "reopened", "closed"] },
 			issue_comment: { types: ["created"] },
-			pull_request_target: { types: ["synchronize", "closed"] },
+			pull_request_target: {
+				types: [
+					"synchronize",
+					"closed",
+					// Only the review App can clear a pull request.
+					...(secrets.review ? ["labeled", "unlabeled"] : []),
+				],
+			},
 			...(waitsFor?.length && {
 				workflow_run: { workflows: waitsFor, types: ["completed"] },
 			}),
@@ -138,8 +146,9 @@ function workflow(
 		permissions: {},
 		jobs: {
 			...job("decide", 20, {
-				// The factory's own changes to tickets need no answer.
-				if: "contains(fromJSON('[\"repository_dispatch\", \"workflow_run\"]'), github.event_name) || github.event.sender.type != 'Bot'",
+				// The factory's own changes need no answer, nor does any other label of a
+				// pull request.
+				if: `(contains(fromJSON('["repository_dispatch", "workflow_run"]'), github.event_name) || github.event.sender.type != 'Bot') && (github.event_name != 'pull_request_target' || !github.event.label || github.event.label.name == '${clearingLabel}')`,
 				environment: trustedEnvironment,
 				permissions: contents,
 				outputs: Object.fromEntries(
@@ -316,6 +325,17 @@ export const renderEntryPoint = (
 ) =>
 	`# Written by Software Factory. You may change the time limits. Run its setup for everything else.\n${stringify(workflow(entryPoint, adjustments))}`;
 
+/** The time limits of a workflow, whichever factory wrote it. */
+export function timeoutsOf(text: string): Adjustments["timeouts"] {
+	const { data } = adjustable.safeParse(parseOrNothing(text));
+	return Object.fromEntries(
+		Object.entries(data?.jobs ?? {}).map(([name, job]) => [
+			name,
+			job["timeout-minutes"],
+		]),
+	);
+}
+
 /**
  * Reads what a project adjusted, or names the first other difference from the
  * workflow setup writes. There are too many ways to let a credential out of a
@@ -331,13 +351,7 @@ export function readAdjustments(
 	} catch {
 		return { problem: "It is not a valid workflow" };
 	}
-	const parsed = adjustable.safeParse(found);
-	const timeouts = Object.fromEntries(
-		Object.entries(parsed.data?.jobs ?? {}).map(([name, job]) => [
-			name,
-			job["timeout-minutes"],
-		]),
-	);
+	const timeouts = timeoutsOf(text);
 	const expected = parse(renderEntryPoint(entryPoint, { timeouts }));
 	const place = firstDifference(expected, found);
 	return place === undefined
