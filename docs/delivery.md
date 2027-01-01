@@ -91,6 +91,7 @@ Set the variable of that kind to `false` in the same place, or add it if it is m
 | `TICKET_CREATION_ENABLED` | Nothing. The ticket of a broken merge says what failed. The factory opens no ticket for the repair, also not later | Everything else, and the issue that announces a pause |
 
 - **What you see:** a ticket whose work waits gets a comment that names the switch and its value, once for each change of the switch. The log of a job that held something back says so too. Such a job is red when the value is neither `true` nor `false`, or cannot be read. If it also starts an agent for other work, it stays green, because a red one would stop that agent.
+- **Projects that [require up-to-date pull requests](configuration.md#choose-whether-pull-requests-must-be-up-to-date):** the factory still updates a finished pull request that is behind while reviews are off. Nobody could merge it as it was, but it then waits for its new reviews.
 - **Approvals:** work that waited needs no new one. If somebody edits the ticket meanwhile, it does, as always.
 
 ### How a switch behaves
