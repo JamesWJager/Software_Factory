@@ -15,26 +15,7 @@
 			"recovered:4"
 		]
 	},
-	"pending": [
-		{
-			"id": "35fc463a136877d1-0",
-			"operation": {
-				"type": "set-state",
-				"state": "ready-to-merge"
-			},
-			"at": "2027-01-01T19:58:59.565Z"
-		},
-		{
-			"id": "35fc463a136877d1-1",
-			"operation": {
-				"type": "set-gate",
-				"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
-				"state": "ready-to-merge",
-				"approvedBy": "JamesWJager"
-			},
-			"at": "2027-01-01T19:58:59.565Z"
-		}
-	],
+	"pending": [],
 	"authorized": {
 		"grant": "41487184000",
 		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
