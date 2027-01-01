@@ -27,7 +27,7 @@ async function ruleStatus({ client }: Project) {
 export const isRuleOn = async (project: Project) =>
 	(await ruleStatus(project)) === "on";
 
-const ruleSteps = (status: "Active" | "Disabled") => [
+export const ruleSteps = (status: "Active" | "Disabled") => [
 	`Open "${rulesetName}" in the list on the page.`,
 	`Set "Enforcement status" to ${status}.`,
 	'Scroll down and press "Save changes". Without that, nothing changes.',

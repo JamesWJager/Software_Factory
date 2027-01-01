@@ -341,6 +341,10 @@ export async function isOnGitHub(
 	return code === 0;
 }
 
+/** What a file says on the default branch, which is what the factory goes by. */
+export const readOnGitHub = ({ git, branch }: Project, path: string) =>
+	git.read("show", `origin/${branch}:${path}`);
+
 export async function currentBranch({ git }: Project) {
 	return (await git.run("symbolic-ref", "--short", "-q", "HEAD")).stdout.trim();
 }

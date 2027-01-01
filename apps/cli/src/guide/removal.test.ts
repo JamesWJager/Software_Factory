@@ -5,6 +5,7 @@ import {
 	everything,
 	files,
 	GuideWorld,
+	rule,
 	workflow,
 } from "../../../../tests/support/guide-world.js";
 
@@ -118,7 +119,10 @@ it("finishes that removal too when it was interrupted", async () => {
 
 it("removes files that never got into a commit", async () => {
 	world.refuseCommits(true);
-	await world.walk(...everything.slice(0, -2), [/try again/, ""]);
+	await world.walk(...everything.slice(0, everything.indexOf(rule)), [
+		/try again/,
+		"",
+	]);
 	expect(world.has(workflow)).toBe(true);
 	const { text } = await world.walk(
 		[/number/, "2"],

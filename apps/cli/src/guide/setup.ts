@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { credentialKind } from "../../../../adapters/claude-code/src/credential.js";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
-import { authorizationReader } from "../../../../adapters/github/src/issues.js";
 import { readResources } from "../../../../adapters/github/src/provisioning.js";
-import { clearingLabel } from "../../../../packages/contracts/src/index.js";
 import {
 	agentEnvironment,
 	workflowPath,
@@ -15,10 +13,10 @@ import {
 	renderPlan,
 	rulesetName,
 } from "../../../../packages/installation/src/index.js";
-import type { TicketState } from "../../../../packages/lifecycle/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
 import { connectApp } from "./apps.js";
 import { type Choices, openChoices, settleChoices } from "./choices.js";
+import { showWhatIsLeft, takeLastStep } from "./last-step.js";
 import {
 	checkFolder,
 	ignoredFiles,
@@ -34,6 +32,7 @@ import {
 	saveSecret,
 	turnRuleOff,
 } from "./settings.js";
+import { numbers, ticketsAtStart } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 export type Factory = { root: string; revision: string };
@@ -123,59 +122,10 @@ async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 	await choices.set({ "provider-secret": secretName() });
 }
 
-/** States in which the factory goes on with a ticket by itself. */
-const underway: TicketState[] = [
-	"ready-for-agent",
-	"blocked",
-	"in-progress",
-	"in-review",
-	"needs-rework",
-	"needs-approval",
-	"ready-to-merge",
-	"verifying",
-];
-const numbers = (tickets: number[]) =>
-	tickets.map((number) => `#${number}`).join(", ");
-
-/**
- * Open tickets the factory finds when it starts: those it goes on with, which
- * costs money, and new ones that nobody has approved, which start no agent.
- */
-async function ticketsAtStart({ client }: Project, { config }: Choices) {
-	const issue = z.object({
-		number: z.number(),
-		labels: z.array(z.object({ name: z.string() })),
-		pull_request: z.unknown().optional(),
-	});
-	const withLabel = async (state: TicketState) =>
-		(await client.list(`/issues?state=open&labels=${state}`, issue))
-			.filter(
-				(found) =>
-					!found.pull_request &&
-					found.labels.some(({ name }) => name === state),
-			)
-			.map(({ number }) => number);
-	const inOrder = (found: Iterable<number>) =>
-		[...new Set(found)].sort((a, b) => a - b);
-	// An approval can be older than the last words of a ticket. The factory then
-	// asks again, but this warns about it all the same.
-	const approval = authorizationReader(client, {
-		isOwn: ({ type }) => type === "Bot",
-		viaApps: config.authorization?.viaApps,
-	});
-	const goesOn = new Set((await Promise.all(underway.map(withLabel))).flat());
-	const untouched: number[] = [];
-	for (const number of await withLabel("needs-triage"))
-		if (goesOn.has(number)) continue;
-		else if (await approval(number)) goesOn.add(number);
-		else untouched.push(number);
-	return { goesOn: inOrder(goesOn), untouched: inOrder(untouched) };
-}
-
 /** Work that costs money must not start because somebody forgot a ticket. */
 async function askAboutTickets(walk: Walk, project: Project, choices: Choices) {
 	for (;;) {
-		const { goesOn, untouched } = await ticketsAtStart(project, choices);
+		const { goesOn, untouched } = await ticketsAtStart(project, choices.config);
 		if (untouched.length)
 			walk.say(
 				`These open tickets have no approval that counts, so no agent starts on them: ${numbers(untouched)}. Somebody gives it by adding the label ready-for-agent.`,
@@ -349,6 +299,7 @@ const stages = [
 	"Your Claude key",
 	"Put the factory into your project",
 	"Try it",
+	"Your first ticket and the merge rule",
 ] as const;
 
 export async function setUp(walk: Walk, project: Project, factory: Factory) {
@@ -425,9 +376,9 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		);
 	else if (reviews)
 		walk.say(
-			`The rule "${rulesetName}" stays off for now, so you have nothing to do there yet. You turn it on when your first ticket has worked, because it holds back every pull request until the factory has reported on it.`,
+			`The rule "${rulesetName}" stays off for now, so you have nothing to do there yet. I offer to turn it on when your first ticket has worked, because it holds back every pull request until the factory has reported on it.`,
 		);
-	const { goesOn, untouched } = await ticketsAtStart(project, choices);
+	const { goesOn, untouched } = await ticketsAtStart(project, choices.config);
 	walk.say(
 		goesOn.length
 			? `The test starts the factory once. It also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`
@@ -441,6 +392,12 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		? await tryFactory(walk, project)
 		: undefined;
 
+	let left: string[] = [];
+	if (passed !== false) {
+		start(7);
+		left = await takeLastStep(walk, project, factory.root);
+	}
+
 	walk.heading(
 		passed === false ? "Almost there" : "Your software factory is set up",
 	);
@@ -448,21 +405,11 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		walk.warn(
 			"You skipped the test, so nobody knows yet whether the saved keys of the Apps work.",
 		);
-	walk.say(passed === false ? "After the test passes:" : "What comes next:");
-	walk.steps([
-		"Write a small first ticket with clear acceptance criteria. Give it the label ready-for-agent when it may start. From then on it costs money, up to your limits.",
-		...(reviews && !isRuleActive
-			? [
-					`When that ticket worked, open the rule "${rulesetName}", set it to Active and press "Save changes". Then nobody can merge before the factory is done. The rule holds back pull requests by people too. As an admin you can let each one through with the label ${clearingLabel}.`,
-				]
-			: []),
-	]);
-	walk.show(
-		[
-			pages(project).issues,
-			...(reviews && !isRuleActive ? [pages(project).rules] : []),
-		].join("\n"),
-	);
+	if (passed === false)
+		walk.say(
+			"Start this guide again when that is fixed. After the test passes, I help you with your first ticket.",
+		);
+	else showWhatIsLeft(walk, left);
 	walk.say(
 		"Start this guide again whenever you want to check the setup, change it or remove the factory.",
 	);

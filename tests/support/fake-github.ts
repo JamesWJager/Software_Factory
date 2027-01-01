@@ -104,6 +104,9 @@ export class FakeGitHub {
 	checksOf = (_sha: string): ProjectRun[] => [{ name: "ci" }];
 	readonly statuses: { context: string; state: string }[] = [];
 	readonly permissions = new Map<string, string>([["owner", "admin"]]);
+	/** Who opens and labels issues here, and the App that acts for a person. */
+	writer: User = app;
+	writesVia: { id: number; slug: string } | undefined;
 	/** Organizations can name roles of their own, based on a standard one. */
 	readonly customRoles = new Map<string, string>();
 	/** Answers to give before the real ones, by the order they are asked for. */
@@ -124,6 +127,8 @@ export class FakeGitHub {
 	}[] = [];
 	readonly environments = new Map<string, Environment>();
 	readonly rulesets: Ruleset[] = [];
+	/** Whether changing a ruleset leaves alone what the request does not name. */
+	keepsRules = true;
 	/** Rules that are on for the default branch, and where they come from. */
 	branchRules: {
 		type: string;
@@ -380,21 +385,28 @@ export class FakeGitHub {
 		const issue = (number: string | undefined) =>
 			this.issues.get(Number(number));
 		this.route("GET", "/issues", (_, { path }) => {
-			if (!path.includes("state=open")) throw Error("Unexpected issue list");
+			const query = new URLSearchParams(path.split("?")[1]);
+			const label = query.get("labels");
+			const state = query.get("state");
+			if (!state) throw Error("Unexpected issue list");
 			return {
-				body: [...this.issues.values()].filter((i) => i.state === "open"),
+				body: [...this.issues.values()].filter(
+					(found) =>
+						found.state === state &&
+						(!label || found.labels.some(({ name }) => name === label)),
+				),
 			};
 		});
 		this.route("POST", "/issues", (_, { body }) => {
-			const { labels, ...rest } = body as {
+			const { labels = [], ...rest } = body as {
 				title: string;
 				body: string;
-				labels: string[];
+				labels?: string[];
 			};
 			const number = this.id();
 			this.addIssue(number, {
 				...rest,
-				user: app,
+				user: this.writer,
 				labels: labels.map((name) => ({ name })),
 			});
 			return { status: 201, body: issue(String(number)) };
@@ -418,14 +430,20 @@ export class FakeGitHub {
 			if (!found) return notFound;
 			for (const name of (body as { labels: string[] }).labels)
 				if (!found.labels.some((label) => label.name === name))
-					this.label(found.number, name, app);
+					this.label(
+						found.number,
+						name,
+						this.writer,
+						"labeled",
+						this.writesVia,
+					);
 			return { body: found.labels };
 		});
 		this.route("DELETE", "/issues/:n/labels/:name", ([n, name = ""]) => {
 			const found = issue(n) ?? this.pulls.get(Number(n));
 			if (!found?.labels?.some((label) => label.name === name))
 				return { status: 404, body: { message: "Label does not exist" } };
-			this.label(found.number, name, app, "unlabeled");
+			this.label(found.number, name, this.writer, "unlabeled");
 			return { body: found.labels };
 		});
 		this.route("GET", "/issues/:n/comments", ([n]) => ({
@@ -959,6 +977,12 @@ export class FakeGitHub {
 				return invalid("Validation Failed: Name must be unique");
 			this.rulesets.push(ruleset);
 			return { status: 201, body: ruleset };
+		});
+		this.route("PUT", "/rulesets/:id", ([id], { body }) => {
+			const ruleset = this.rulesets.find((other) => other.id === Number(id));
+			if (!ruleset) return notFound;
+			if (!this.keepsRules) ruleset.rules = [];
+			return { body: Object.assign(ruleset, body) };
 		});
 		this.route("GET", "/actions/permissions", () => ({
 			body: { enabled: this.actionsEnabled },

@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import {
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -19,8 +20,12 @@ import type {
 import { guide } from "../../apps/cli/src/guide/index.js";
 import type { Machine } from "../../apps/cli/src/guide/machine.js";
 import { Stopped, type Terminal } from "../../apps/cli/src/guide/terminal.js";
+import {
+	type TicketState,
+	ticketStates,
+} from "../../packages/lifecycle/src/index.js";
 import type { Secret } from "../../packages/secrets/src/index.js";
-import { FakeGitHub } from "./fake-github.js";
+import { app, FakeGitHub } from "./fake-github.js";
 
 const keyPair = () =>
 	generateKeyPairSync("rsa", {
@@ -62,18 +67,27 @@ export class GuideWorld {
 	readonly project = join(this.folder, "project");
 	/** The folder the person names as the project. */
 	given = this.project;
+	/** The copy of the factory that the guide runs from. */
+	factoryRoot = process.cwd();
 	readonly #settings = join(this.folder, "gitconfig");
 	readonly runs: object[] = [];
 
-	repository = { admin: true, owner: { login: "acme", type: "User" } };
+	repository = {
+		admin: true,
+		owner: { login: "acme", type: "User" },
+		private: true,
+	};
 	comparison: GitHubResponse["body"] = { status: "identical", behind_by: 0 };
 	hasGh = true;
 	isSignedIn = true;
 	factoryChanges = "";
 	credential: Awaited<ReturnType<Machine["checkCredential"]>> = "works";
 	runConclusion = "success";
+	/** What happens on GitHub each time the guide waits, in this order. */
+	readonly meanwhile: (() => void)[] = [];
 
 	constructor() {
+		this.github.writer = { login: "owner", type: "User" };
 		writeFileSync(
 			this.#settings,
 			`[user]\n\tname = Owner\n\temail = owner@example.com\n[init]\n\tdefaultBranch = main\n[url "${pathToFileURL(this.origin)}"]\n\tinsteadOf = https://github.com/acme/shop.git\n`,
@@ -148,6 +162,61 @@ export class GuideWorld {
 			base: { ref: "main" },
 			user: { login: "owner", type: "User" },
 		});
+	}
+	/** Gives a ticket its next state, the way the factory does. */
+	move(ticket: number, state: TicketState) {
+		const { github } = this;
+		github.label(ticket, state, app);
+		for (const { name } of github.issues.get(ticket)?.labels ?? [])
+			if (name !== state && Object.hasOwn(ticketStates, name))
+				github.label(ticket, name, app, "unlabeled");
+	}
+	/** The factory's pull request for a ticket, with the check of an App on it. */
+	deliver(ticket: number, { merged = false, by = 22 } = {}) {
+		const sha = "b".repeat(40);
+		this.github.pulls.set(900 + ticket, {
+			number: 900 + ticket,
+			title: "Change",
+			body: "",
+			state: merged ? "closed" : "open",
+			merged,
+			merge_commit_sha: null,
+			head: { ref: `factory/ticket-${ticket}`, sha },
+			base: { ref: "main" },
+			user: app,
+		});
+		this.github.checkRuns.splice(0, Number.POSITIVE_INFINITY, {
+			id: 1,
+			name: "Factory / merge-eligibility",
+			head_sha: sha,
+			external_id: "",
+			status: "completed",
+			conclusion: "success",
+			completed_at: "2027-03-10T12:00:00Z",
+			output: {},
+			app: { id: by },
+		});
+	}
+	/** A ticket that went all the way, from its pull request to its end. */
+	complete(ticket: number, by?: number) {
+		this.deliver(ticket, { merged: true, ...(by !== undefined && { by }) });
+		this.move(ticket, "completed");
+		this.github.close(ticket, "owner");
+	}
+	/** Makes the project the factory's own repository. */
+	becomeFactory() {
+		const from = this.factoryRoot;
+		this.factoryRoot = join(this.folder, "factory");
+		// Only what the guide reads from it. The code and the packages are large.
+		for (const name of [".agents", "agents", "skills", "teams", "vendor"])
+			cpSync(join(from, name), join(this.factoryRoot, name), {
+				recursive: true,
+			});
+		const manifest = readFileSync(join(from, "compatibility.json"), "utf8");
+		writeFileSync(
+			join(this.factoryRoot, "compatibility.json"),
+			JSON.stringify({ ...JSON.parse(manifest), repository: "acme/shop" }),
+		);
 	}
 	/** Merges a branch on GitHub into one new commit. */
 	squash(branch: string) {
@@ -234,18 +303,19 @@ export class GuideWorld {
 		});
 		const factory = "/repos/JamesWJager/Software_Factory";
 		if (path === factory) return answer({ default_branch: "main" });
-		if (path === `${factory}/compare/main...${factoryRevision}`)
+		if (path.endsWith(`/compare/main...${factoryRevision}`))
 			return this.comparison === undefined
 				? answer({ message: "Not Found" }, 404)
 				: answer(this.comparison);
 		if (path === "/repos/acme/shop/installation")
 			return this.#installation(request.token);
-		const { admin, owner } = this.repository;
+		const { admin, owner, private: isPrivate } = this.repository;
 		if (path === "/repos/acme/shop" && method === "GET")
 			return answer({
 				full_name: "acme/shop",
 				default_branch: "main",
 				owner,
+				private: isPrivate,
 				permissions: { admin },
 			});
 		const workflow = "/repos/acme/shop/actions/workflows/software-factory.yml";
@@ -289,7 +359,7 @@ export class GuideWorld {
 				if (!found.secrets.includes(name)) found.secrets.push(name);
 				return ended(0);
 			}
-			if (cwd === process.cwd())
+			if (cwd === this.factoryRoot)
 				return ended(0, args[0] === "rev-parse" ? cwd : this.factoryChanges);
 			const { status, stdout, stderr } = spawnSync(command, args, {
 				cwd,
@@ -304,7 +374,9 @@ export class GuideWorld {
 		},
 		github: (request) => this.#answer(request),
 		checkCredential: async () => this.credential,
-		wait: async () => {},
+		wait: async () => {
+			this.meanwhile.shift()?.();
+		},
 		now: () => new Date("2027-03-10T12:00:00Z"),
 	};
 
@@ -342,7 +414,7 @@ export class GuideWorld {
 		await guide({
 			terminal,
 			machine: this.machine,
-			factory: { root: process.cwd(), revision: factoryRevision },
+			factory: { root: this.factoryRoot, revision: factoryRevision },
 			project: this.given,
 		}).catch((error) => {
 			if (!(error instanceof Stopped)) throw error;
@@ -387,6 +459,8 @@ export const claude: Answer[] = [
 export const files: Answer = [/Should I do that/, "yes"];
 export const rule: Answer = [/create this on GitHub/, "yes"];
 export const test: Answer = [/Should I start it/, "yes"];
+/** Leaves the first ticket for another day. */
+export const later: Answer = [/number/, "3"];
 export const everything = [
 	suggested,
 	github,
@@ -396,6 +470,7 @@ export const everything = [
 	files,
 	rule,
 	test,
+	later,
 ];
 export const keepSaved: Answer[] = [
 	[/keep both/, ""],

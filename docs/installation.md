@@ -27,7 +27,7 @@ Then start the guide in that folder, with the path of your project:
 pnpm guide ../my-project
 ```
 
-It first checks that both folders are clean and up to date. Then it goes through seven steps:
+It first checks that both folders are clean and up to date. Then it goes through eight steps:
 
 | Step | What happens |
 | --- | --- |
@@ -37,7 +37,8 @@ It first checks that both folders are clean and up to date. Then it goes through
 | 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
 | 6. Your project | It writes the factory's files, commits only them, and pushes. If a rule protects your default branch, it uses a pull request |
-| 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless there are tickets that are already approved or under way, and it names them before you say yes. The rule stays off until your first ticket has worked |
+| 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless there are tickets that are already approved or under way, and it names them before you say yes |
+| 8. First ticket and merge rule | It helps you start one small ticket, follows it until it is done, and then offers to turn the merge rule on. [More about this step](#your-first-ticket-and-the-merge-rule) |
 
 **Nothing happens without your yes.** Before it creates, writes, deletes or pushes anything, it says what that is and waits. Type `show` to see every detail first.
 
@@ -45,9 +46,21 @@ It first checks that both folders are clean and up to date. Then it goes through
 
 **Your keys go to GitHub and nowhere else.** The guide holds them in memory only, and hands them to the GitHub CLI, which encrypts them before it sends them. It never shows, logs or stores one. [Why it handles them at all](adr/0015-guided-setup.md).
 
+### Your first ticket and the merge rule
+
+The last step asks two separate questions, and you can answer "not now" or no to both. The first one spends money. The second one changes who can merge.
+
+**The ticket.** The guide offers a small one if your project has no README or no contribution guide yet. You can also answer a few questions and let it write your own, or pick a ticket that is on GitHub already. It shows every word of the ticket and your spending limits. After your yes, it adds the label `ready-for-agent` as you and makes sure that GitHub shows it that way, because the factory counts nobody else's. From then on the factory works, and it costs money up to your limits.
+
+Then the guide follows the ticket and says what happens, such as when you have to approve or merge. You can close it at any time, since the factory goes on without it. Start it again with the same command later, and choose the last step from the list. If a ticket is approved or under way by then, the guide follows that one and offers no other.
+
+**The rule.** The guide offers it once a ticket has worked. That means the ticket is completed, its pull request is merged, and your review App reported `Factory / merge-eligibility` on it, which is what the rule waits for. With the rule on, nobody can merge before the factory has reported, people included. In a public repository the guide warns you first: the label that [lets your own pull requests through](ticket-lifecycle.md#pull-requests-by-people) depends on an event that GitHub [blocks there by default](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/). If the rule no longer fits your choices, or GitHub refuses, the guide says what to do instead.
+
+Below level 3 there is no rule, and at level 1 there is no ticket either.
+
 ### Check, change or remove it later
 
-Start the guide again with the same command. It asks whether you want to go through the setup again or remove the factory. Going through it again finds what is missing, and lets you replace the engineering App, the review App or a key.
+Start the guide again with the same command. It asks whether you want to go through the setup again, remove the factory, or go on with [the last step](#your-first-ticket-and-the-merge-rule). Going through it again finds what is missing, and lets you replace the engineering App, the review App or a key.
 
 When the merge rule is on, GitHub takes new files of the factory only through a pull request, and the rule holds that back too. The guide opens the page for it and shows you how to [let it through with a label](ticket-lifecycle.md#pull-requests-by-people). The rule stays on.
 
@@ -57,7 +70,7 @@ The removal makes sure that the merge rule is off first, because it would block 
 
 ### Set the factory up on its own repository
 
-The factory can build small tickets for itself. Until v1.0.0 [a few limits apply](adr/0013-trusted-predecessor.md#until-v100), because no accepted release can judge a change to the factory yet. Nothing in the factory knows that this repository is special, so you set the limits yourself.
+The factory can build small tickets for itself. Until v1.0.0 [a few limits apply](adr/0013-trusted-predecessor.md#until-v100), because no accepted release can judge a change to the factory yet. You set most of them yourself. The guide reminds you, starts no ticket before the first two are set, and offers the merge rule only when your own pull requests have a way through.
 
 You need two copies of this repository on your computer. They are only two folders that belong to the same repository on GitHub, so you create no second one there. The guide runs from the first folder, and that one decides which version will work for you. The second is the project. You can delete it after the setup, and make it again when you want to change something. Run this in the first one:
 
@@ -70,7 +83,7 @@ pnpm guide ../software-factory-project
 | --- | --- |
 | Every change needs your approval | In step 1, type the number of **Security** and answer `enterprise`. The suggested profile, `team`, asks for it only where it recognizes a protected file by its name. Here it would miss most of the code that decides what may be merged |
 | You merge, never the factory | Keep level 3, which step 1 suggests |
-| The merge rule stays off | Leave the rule from step 7 turned off, also after your first ticket has worked. It would block every pull request that the factory did not open |
+| The merge rule stays off for now | It would block every pull request that the factory did not open. Turn it on only when people's pull requests have a way through that works in this public repository. Until then the guide does not offer it here |
 | The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and say yes to the new files |
 | Small tickets only | Add `ready-for-agent` to small tickets only. Leave out work on what the factory may start, publish or merge |
 
@@ -137,7 +150,7 @@ Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name
 | Environment `factory-agents` | Holds the provider credential, with the same limit |
 | Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. Its rule "Require branches to be up to date before merging" follows [your choice](configuration.md#choose-whether-pull-requests-must-be-up-to-date). It starts turned off |
 
-What exists stays as it is, with one exception. A label gets the color of its state when nobody chose its color: it still has the light blue that earlier versions gave every label, or the gray of a label that was created without a color. The preview lists each one as `update`, and a color that you picked stays. When an environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people, until an admin [lets one through](ticket-lifecycle.md#pull-requests-by-people).
+What exists stays as it is, with one exception. A label gets the color of its state when nobody chose its color: it still has the light blue that earlier versions gave every label, or the gray of a label that was created without a color. The preview lists each one as `update`, and a color that you picked stays. When an environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. [The guide](#your-first-ticket-and-the-merge-rule) can do that last part for you. From then on the ruleset also holds back pull requests by people, until an admin [lets one through](ticket-lifecycle.md#pull-requests-by-people).
 
 GitHub does not offer environments and rulesets in every plan. The command reports what GitHub refused and goes on with the rest. Without the environments, keep the App keys out of the repository, because any branch could read them. The command also cannot see whether your Apps are installed, so it reminds you to check.
 

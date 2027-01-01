@@ -5,6 +5,7 @@ import {
 	lockPath,
 	manifestPath,
 } from "../../../../packages/installation/src/index.js";
+import { showWhatIsLeft, takeLastStep } from "./last-step.js";
 import type { Machine } from "./machine.js";
 import {
 	checkFactory,
@@ -16,6 +17,7 @@ import { finishPullRequest } from "./publish.js";
 import { finishRemoval, remove } from "./removal.js";
 import { type Factory, setUp } from "./setup.js";
 import type { Terminal } from "./terminal.js";
+import { lastStepChoice } from "./tickets.js";
 import { createWalk } from "./walk.js";
 
 /**
@@ -83,9 +85,17 @@ export async function guide(input: {
 			[
 				"Go through the setup, to finish, check or change it",
 				"Remove the factory from this project",
+				...((await isOnGitHub(project)) ? [lastStepChoice] : []),
 			],
 		);
 		if (answer === 1) return remove(walk, project, factory.root, true);
+		if (answer === 2) {
+			walk.heading("Your first ticket and the merge rule");
+			return showWhatIsLeft(
+				walk,
+				await takeLastStep(walk, project, factory.root),
+			);
+		}
 	}
 	return setUp(walk, project, factory);
 }

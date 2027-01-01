@@ -12,6 +12,7 @@ import {
 	GuideWorld,
 	github,
 	keepSaved,
+	later,
 	review,
 	rule,
 	suggested,
@@ -63,6 +64,7 @@ it("uses a pull request where a rule protects the default branch", async () => {
 		rule,
 		...keepSaved,
 		test,
+		later,
 	);
 	expect(again.ending).toBe("finished");
 	expect(world.git("branch", "--show-current")).toBe("main");
@@ -200,6 +202,7 @@ it("leads past the rule with the label once the factory knows it", async () => {
 			},
 		],
 		test,
+		later,
 	);
 	expect(ending).toBe("finished");
 	expect(text).toContain("skip-factory-review");
@@ -239,6 +242,7 @@ it("has the rule turned off for a push that it would refuse, and on again", asyn
 		openRules,
 		[/look again/, () => turn("active")],
 		test,
+		later,
 	);
 	expect(ending).toBe("finished");
 	expect(text).toContain("It refuses these files");
@@ -364,6 +368,7 @@ it("goes on when the person made the commit themselves", async () => {
 		[/together with what I do/, "yes"],
 		rule,
 		test,
+		later,
 	);
 	expect(ending).toBe("finished");
 	expect(world.git("log", "-1", "--format=%s", "origin/main")).toBe(

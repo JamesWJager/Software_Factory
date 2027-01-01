@@ -13,6 +13,7 @@ import {
 	github,
 	installed,
 	keepSaved,
+	later,
 	review,
 	reviewKey,
 	rule,
@@ -169,6 +170,7 @@ it("finds a finished setup complete when it is walked again", async () => {
 		suggested,
 		...keepSaved,
 		[/Should I start it/, "no"],
+		later,
 	);
 	expect(ending).toBe("finished");
 	expect(text).not.toContain("Created");
@@ -407,6 +409,8 @@ it("warns before the factory could go on with old tickets", async () => {
 		files,
 		rule,
 		test,
+		// Ticket 20 is a way to start as well.
+		[/number/, "4"],
 	);
 	expect(ending).toBe("finished");
 	expect(text).toContain("approved or already under way: #19.");
@@ -465,10 +469,14 @@ it("says which tickets the test goes on with", async () => {
 
 it("says where to look when the factory cannot sign in", async () => {
 	world.runConclusion = "failure";
-	const { ending, text } = await world.walk(...everything);
+	// A ticket could not work either, so it offers none.
+	const { ending, text } = await world.walk(
+		...everything.slice(0, everything.indexOf(later)),
+	);
 	expect(ending).toBe("finished");
 	expect(text).toContain("https://github.com/acme/shop/actions/runs/7");
 	expect(text).not.toContain("Your software factory is set up");
+	expect(text).toContain("After the test passes, I help you");
 });
 
 it("has the rule follow another review App", async () => {
