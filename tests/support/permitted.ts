@@ -28,7 +28,11 @@ function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 	if ([area, detail].some((part) => /^check-(runs|suites)$/.test(part ?? "")))
 		return ["checks", level];
 	if (detail === "status") return ["statuses", level];
-	if (["git", "compare", "commits", "merges", "dispatches"].includes(area))
+	if (
+		["git", "compare", "commits", "merges", "dispatches", "activity"].includes(
+			area,
+		)
+	)
 		return ["contents", level];
 	if (area === "actions" && /^(organization-)?variables$/.test(subject))
 		return ["actions_variables", level];

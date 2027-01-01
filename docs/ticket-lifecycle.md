@@ -105,6 +105,7 @@ The factory starts its own work by sending the workflow a message with a ticket 
 - `publish` can be run again. It finds what an earlier attempt did, so a ticket keeps one pull request. To repeat the agent's work, use "Re-run all jobs", which claims the ticket anew and is charged like any run.
 - The factory does not start when somebody else has commits on the ticket's branch.
 - GitHub switches off the hourly start in public repositories after 60 days without activity. Turn the workflow on again in the Actions tab.
+- **In a public repository, the factory hears about pull requests later.** GitHub [blocks](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2) the event `pull_request_target` there, which tells the factory about a push, a merge, a closed pull request or the label. The factory finds out at its next start: when a named workflow ends, when somebody comments, or within the hour. GitHub lists each blocked event as a failed run of the workflow, which you can ignore. [Why the factory leaves the block in place](adr/0016-clearances.md#where-github-blocks-the-event).
 
 ### Reviews by agents
 
@@ -160,16 +161,18 @@ The factory reviews only what its agents wrote. When the merge rule is on, it th
 
 1. Look at the latest changes of the pull request.
 2. Open **Labels** on its page, and choose `skip-factory-review`.
-3. Wait a minute or two, until `Factory / merge-eligibility` has passed. Then merge.
+3. Only in a public repository: write any comment on the pull request. GitHub [does not tell the factory about labels](#from-a-ticket-to-a-pull-request) there, so it would look only once an hour.
+4. Wait a minute or two, until `Factory / merge-eligibility` has passed. Then merge.
 
 This is a clearance. The check says who gave it, and that the factory did not review the commit.
 
 - **Your own checks count:** the factory waits until the project's checks have passed. It looks again when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, when somebody comments on the pull request, and every hour. If no checks ran, or a [required one](configuration.md#name-the-projects-checks) was skipped, the label still works and the result says so.
 - **A new commit needs the label again:** the factory takes the label off, and a comment tells you. The same happens when the branch is updated from the default branch.
-- **Taking it back:** take the label off, or close the pull request.
+- **Taking it back:** take the label off, or close the pull request. In a public repository this takes effect within an hour, or when somebody comments on the pull request.
+- **Forks:** in a public repository the label does not work for a pull request from a fork, because nothing shows safely which commit got it. The factory takes the label off and says so. Push the branch to this repository and open the pull request from there, or turn the rule off while you merge.
 - **When the label does not count:** the factory takes it off and says why in a comment. That happens when somebody other than an admin added it, when an App did, or when the factory itself opened the pull request.
 
-- **When nothing happens:** the factory has to be running. While its workflow is disabled, the label does nothing.
+- **When nothing happens:** the factory has to be running. While it is switched off or its workflow is disabled, the label does nothing.
 
 [Who counts](security.md#clearances), and [why it works this way](adr/0016-clearances.md).
 

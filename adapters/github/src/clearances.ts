@@ -23,6 +23,16 @@ const pullSchema = z.object({
 	user: z.object({ login: z.string() }).nullable(),
 	labels: z.array(z.object({ name: z.string() })),
 });
+const moveSchema = z.object({
+	ref: z.string(),
+	before: z.string(),
+	after: z.string(),
+	timestamp: z.iso.datetime(),
+});
+const closedSchema = z.object({
+	head: z.object({ sha: z.string() }),
+	updated_at: z.iso.datetime(),
+});
 const ruleSchema = z.object({
 	type: z.string(),
 	ruleset_source_type: z.string(),
@@ -34,6 +44,19 @@ const ruleSchema = z.object({
 		})
 		.nullish(),
 });
+
+const day = 86_400_000;
+
+/** GitHub may not show its log of the branches. Then there is no such proof. */
+const orNothing = <T>(answer: Promise<T[]>) =>
+	answer.catch((error): T[] => {
+		if (
+			error instanceof GitHubError &&
+			["forbidden", "not-found"].includes(error.kind)
+		)
+			return [];
+		throw error;
+	});
 
 /**
  * Reads what a clearance depends on. `factory` are the logins of the factory's
@@ -60,6 +83,8 @@ export function proposals(
 			return pulls.map((pull) => ({
 				number: pull.number,
 				head: pull.head.sha,
+				branch: pull.head.ref,
+				repository: pull.head.repo?.full_name,
 				isLabeled: pull.labels.some(isClearingLabel),
 				// A check belongs to a commit, so it would clear both.
 				isFromFactory: own.has(pull.head.sha),
@@ -80,10 +105,50 @@ export function proposals(
 				id: String(last.id),
 				by: actor?.login ?? "ghost",
 				at: new Date(last.created_at),
+				isReopened: last.isReopened,
 				// An App that acts for an admin can do so without them seeing it.
 				isByAdmin:
 					actor?.type === "User" && !app && (await isAdmin(actor.login)),
 			};
+		},
+
+		async headSince({ head, branch, repository }) {
+			// The owner of a fork can give its name to another repository.
+			if (!isHere(repository)) return undefined;
+			const ref = `refs/heads/${branch}`;
+			// The latest move comes first.
+			const [latest] = await orNothing(
+				client.get(
+					`/activity?ref=${encodeURIComponent(ref)}`,
+					moveSchema.array(),
+				),
+			);
+			return latest?.ref === ref && latest.after === head
+				? new Date(latest.timestamp)
+				: undefined;
+		},
+
+		async recentlyLeft() {
+			const moves = await orNothing(
+				client.list("/activity?time_period=day", moveSchema),
+			);
+			const closed = await client.get(
+				"/pulls?state=closed&sort=updated&direction=desc&per_page=100",
+				closedSchema.array(),
+			);
+			const yesterday = Date.now() - day;
+			const isForPeople = ({ ref }: z.infer<typeof moveSchema>) => {
+				const branch = ref.replace("refs/heads/", "");
+				return branch !== baseBranch && ticketOfBranch(branch) === undefined;
+			};
+			const left = [
+				...moves.filter(isForPeople).map(({ before }) => before),
+				...closed
+					.filter((pull) => Date.parse(pull.updated_at) > yesterday)
+					.map(({ head }) => head.sha),
+			];
+			// A new branch had nothing but zeros before.
+			return [...new Set(left)].filter((commit) => !/^0+$/.test(commit));
 		},
 
 		async removeLabel(pullRequest) {

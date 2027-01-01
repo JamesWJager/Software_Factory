@@ -96,6 +96,20 @@ const notFound = { status: 404, body: { message: "Not Found" } };
 export const app: User = { login: "factory-engineering[bot]", type: "Bot" };
 export const reviewApp: User = { login: "factory-review[bot]", type: "Bot" };
 
+class LoggedRefs extends Map<string, string> {
+	// The field of a class does not exist yet while its parent is made.
+	readonly #log: (ref: string, before: string, after: string) => void;
+	constructor(log: (ref: string, before: string, after: string) => void) {
+		super();
+		this.#log = log;
+	}
+	override set(ref: string, after: string) {
+		const before = this.get(ref) ?? "0".repeat(40);
+		if (before !== after) this.#log(ref, before, after);
+		return super.set(ref, after);
+	}
+}
+
 /**
  * An in-memory GitHub for one repository. Shapes and status codes follow real
  * answers from api.github.com. Unknown routes fail, so an adapter cannot rely
@@ -128,8 +142,17 @@ export class FakeGitHub {
 	readonly commits = new Map<string, Commit>();
 	/** Commits made here, the way Git stores them. */
 	readonly rawCommits = new Map<string, string>();
+	/** Every time a reference moved, newest first, as GitHub's log shows it. */
+	readonly moves: {
+		ref: string;
+		before: string;
+		after: string;
+		timestamp: string;
+	}[] = [];
 	/** Full reference names, such as `refs/heads/main`, to commits. */
-	readonly refs = new Map<string, string>();
+	readonly refs = new LoggedRefs((ref, before, after) =>
+		this.moves.unshift({ ref, before, after, timestamp: this.#second() }),
+	);
 	readonly labels: {
 		name: string;
 		color: string;
@@ -165,6 +188,8 @@ export class FakeGitHub {
 			user: User;
 		}[]
 	>();
+	/** When somebody closed a pull request. */
+	readonly closedAt = new Map<number, string>();
 	/** When each commit was pushed, as the check suites of GitHub show it. */
 	readonly pushedAt = new Map<string, string>();
 	/** Commits whose workflows wait until a person lets them run. */
@@ -200,6 +225,10 @@ export class FakeGitHub {
 	}
 	protected id() {
 		return this.#nextId++;
+	}
+	/** GitHub gives most times without parts of a second. */
+	#second() {
+		return this.now.toISOString().replace(/\.\d+Z$/, "Z");
 	}
 
 	/** Everything but the GraphQL API is below the repository. */
@@ -692,6 +721,17 @@ export class FakeGitHub {
 							head: { repo: { full_name: this.repository }, ...pull.head },
 						})),
 				};
+			if (query.get("state") === "closed" && !query.has("head"))
+				return {
+					body: [...this.pulls.values()]
+						.filter((pull) => pull.state === "closed")
+						.map((pull) => ({
+							labels: [],
+							updated_at:
+								this.closedAt.get(pull.number) ?? "2000-01-01T00:00:00Z",
+							...inList(pull),
+						})),
+				};
 			const [owner, branch] = (query.get("head") ?? "").split(":");
 			if (owner !== "acme" || query.get("state") !== "all")
 				throw Error("Unexpected pull request list");
@@ -705,6 +745,17 @@ export class FakeGitHub {
 		this.route("GET", "/pulls/:n", ([n]) => {
 			const pull = this.pulls.get(Number(n));
 			return pull ? { body: describe(pull) } : notFound;
+		});
+		this.route("GET", "/activity", (_, { path }) => {
+			const query = new URLSearchParams(path.split("?")[1]);
+			return {
+				body: this.moves.filter(
+					({ ref, timestamp }) =>
+						(query.get("ref") ?? ref) === ref &&
+						(query.get("time_period") !== "day" ||
+							Date.parse(timestamp) > Date.now() - 86_400_000),
+				),
+			};
 		});
 		this.route("GET", "/pulls/:n/reviews", ([n]) => ({
 			body: this.reviews.get(Number(n)) ?? [],
