@@ -369,6 +369,17 @@
 			"pullRequest": 107,
 			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
 			"detail": "approved"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-01T19:58:59.565Z",
+			"event": "approved",
+			"id": "recovered:4",
+			"by": "JamesWJager",
+			"from": "needs-approval",
+			"to": "ready-to-merge",
+			"pullRequest": 107,
+			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0"
 		}
 	]
 }

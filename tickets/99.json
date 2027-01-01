@@ -2,18 +2,39 @@
 	"version": 1,
 	"record": {
 		"ticket": 99,
-		"state": "needs-approval",
+		"state": "ready-to-merge",
 		"pullRequest": 107,
 		"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
 		"authorizedBy": "JamesWJager",
+		"approvedBy": "JamesWJager",
 		"handled": [
 			"triage:actions-53189628270-1",
 			"claim:actions-53189695475-1",
 			"run:actions-53189695475-1:published",
-			"review:7f8ce1d214d70371:3"
+			"review:7f8ce1d214d70371:3",
+			"recovered:4"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "35fc463a136877d1-0",
+			"operation": {
+				"type": "set-state",
+				"state": "ready-to-merge"
+			},
+			"at": "2027-01-01T19:58:59.565Z"
+		},
+		{
+			"id": "35fc463a136877d1-1",
+			"operation": {
+				"type": "set-gate",
+				"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
+				"state": "ready-to-merge",
+				"approvedBy": "JamesWJager"
+			},
+			"at": "2027-01-01T19:58:59.565Z"
+		}
+	],
 	"authorized": {
 		"grant": "41487184000",
 		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
