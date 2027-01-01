@@ -43,11 +43,11 @@ async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 		walk.say(
 			"GitHub shows nobody a saved key, so I can't look at it. If you are not sure that it works, replace it.",
 		);
-		const answer = await walk.ask(
+		const isReplaced = await walk.orType(
 			"Press Enter to keep it, or type replace for a new one:",
+			"replace",
 		);
-		if (!/^replace$/i.test(answer.trim()))
-			return choices.set({ "provider-secret": secretName() });
+		if (!isReplaced) return choices.set({ "provider-secret": secretName() });
 	}
 	const answer = await walk.choose("How do you want to pay for the AI?", [
 		"With an API key. Anthropic bills what the factory uses",
@@ -309,8 +309,8 @@ async function tryFactory(walk: Walk, project: Project) {
 const stages = [
 	"Choose how the factory works",
 	"Prepare your repository on GitHub",
-	"The App that writes the changes",
-	"The App that reviews them",
+	"The engineering App, for the agents that write code",
+	"The review App, for the agents that review code",
 	"Your Claude key",
 	"Put the factory into your project",
 	"Try it",
@@ -354,7 +354,7 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 
 	start(2);
 	walk.say(
-		"The factory acts on GitHub through two Apps that belong to you. This one writes code and looks after the tickets.",
+		"The factory acts on GitHub through two Apps that belong to you: the engineering App and the review App. This step is about the engineering App. It opens the pull requests for the agents that write code, such as the General Engineer and the TypeScript Engineer, and looks after the tickets.",
 	);
 	await connectApp(walk, project, choices, "engineering");
 
@@ -362,11 +362,13 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	const reviews = choices.config.autonomyLevel >= 3;
 	if (reviews) {
 		walk.say(
-			"This one publishes the reviews. It has to be a second App, because GitHub does not let the author of a pull request approve it.",
+			"This step is about the review App. It publishes the reviews of the agents that check the code, such as the Code Reviewer and the Security Engineer. It has to be a second App, because GitHub does not let the author of a pull request approve it.",
 		);
 		await connectApp(walk, project, choices, "review");
 	} else
-		walk.say("You chose that the factory does not review, so I skip this.");
+		walk.say(
+			"You chose that the factory does not review, so it needs no review App.",
+		);
 
 	start(4);
 	walk.say("The agents work with Claude, and need a key of yours for it.");

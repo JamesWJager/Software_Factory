@@ -48,6 +48,19 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 		}
 	}
 
+	/**
+	 * Enter goes on, and one word does something else. Any other answer could mean
+	 * either, so it asks again. Returns whether the word was typed.
+	 */
+	async function orType(question: string, word: string): Promise<boolean> {
+		for (;;) {
+			const answer = (await ask(question)).trim();
+			if (!answer) return false;
+			if (answer.toLowerCase() === word) return true;
+			warn(`Please type only the word ${word}, or nothing, and press Enter.`);
+		}
+	}
+
 	async function choose(question: string, options: string[]): Promise<number> {
 		say(question);
 		steps(options);
@@ -102,6 +115,7 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 		confirm,
 		approve,
 		choose,
+		orType,
 		openPage,
 		explain,
 		untilFixed,

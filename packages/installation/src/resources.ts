@@ -154,19 +154,19 @@ function planApp(
 		owner: "project" as const,
 		description:
 			name === "review"
-				? "Publishes reviews and checks"
-				: "Publishes changes and manages tickets",
+				? "Publishes the work of the agents that review code, and the checks"
+				: "Publishes the work of the agents that write code, and manages tickets",
 	};
 	return appId === undefined
 		? {
 				...change,
 				action: "manual",
-				step: `Create a GitHub App or use one you already have, install it on this repository, and set identities.${name}.appId`,
+				step: `Create a GitHub App for the ${name} part or use the one you already have, install it on this repository, and set identities.${name}.appId`,
 			}
 		: {
 				...change,
 				action: "unverified",
-				step: `Make sure the App ${appId} is installed on this repository`,
+				step: `Make sure the ${name} App ${appId} is installed on this repository`,
 			};
 }
 
