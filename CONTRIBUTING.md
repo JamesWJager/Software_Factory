@@ -8,4 +8,4 @@ Follow the [React example](agents/react/AGENT.md). Give the folder and id the sa
 
 ## Propose a skill
 
-Describe scope, triggers, limitations, verification, references, provenance, dependencies and license. Use SKILL.md with a name and description in YAML frontmatter. Include one realistic success case and a failure case. The current registry accepts the pinned upstream bundle only. Propose additions for review before editing the lock or adding executable content. Preserve upstream licensing. Changes to governing behavior require human approval.
+Describe scope, triggers, limitations, verification, references, provenance, dependencies and license. Use SKILL.md with a name and description in YAML frontmatter. Include one realistic success case and a failure case. The current registry accepts the pinned upstream bundle only. Propose additions for review before editing the [list of bundled skills](vendor/mattpocock/pinned-skills.json) or adding executable content. Preserve upstream licensing. Changes to governing behavior require human approval.

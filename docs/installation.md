@@ -53,6 +53,27 @@ When the merge rule is on, GitHub refuses new files of the factory, because the 
 
 The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
 
+### Set the factory up on its own repository
+
+The factory can build small tickets for itself. Until v1.0.0 [a few limits apply](adr/0013-trusted-predecessor.md#until-v100), because no accepted release can judge a change to the factory yet. Nothing in the factory knows that this repository is special, so you set the limits yourself.
+
+You need two copies of this repository. The guide runs from the first, and that copy decides which version will work for you. The second is the project. Run this in the first one:
+
+```sh
+git clone https://github.com/JamesWJager/Software_Factory.git ../software-factory-project
+pnpm guide ../software-factory-project
+```
+
+| Limit | How you set it |
+| --- | --- |
+| Every change needs your approval | In step 1, type the number of **Security** and answer `enterprise`. The suggested profile, `team`, asks for it only where it recognizes a protected file by its name. Here it would miss most of the code that decides what may be merged |
+| You merge, never the factory | Keep level 3, which step 1 suggests |
+| The merge rule stays off | Leave the rule from step 7 turned off, also after your first ticket has worked. It would block every pull request that the factory did not open |
+| The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and merge the new files |
+| Small tickets only | Add `ready-for-agent` to small tickets only. Leave out work on what the factory may start, publish or merge |
+
+Keep the spending limits of step 1, too. Read each change yourself before you merge it, because a review by the factory is only advice here. To stop everything, disable the workflow **Software Factory** under **Actions** on GitHub, or [remove the factory](#check-change-or-remove-it-later) again.
+
 ## Choose an entry point
 
 Besides the guide, you can run each command yourself, supply configuration for non-interactive use, or later invoke `/setup-software-factory` in a coding agent. The setup skill will interview the owner and invoke the same [installation operations](adr/0007-installation-plan.md) as the CLI. All paths show an exact plan before they change anything, and produce equivalent validated configuration for the same choices.

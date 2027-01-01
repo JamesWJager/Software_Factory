@@ -376,14 +376,7 @@ it("refuses an agent that may not do the task", () => {
 
 it("refuses a pinned skill that was changed", () => {
 	const factoryRoot = project();
-	for (const name of [
-		".factory",
-		".agents",
-		"agents",
-		"skills",
-		"teams",
-		"vendor",
-	])
+	for (const name of [".agents", "agents", "skills", "teams", "vendor"])
 		cpSync(name, join(factoryRoot, name), { recursive: true });
 	writeFileSync(join(factoryRoot, ".agents/skills/tdd/tests.md"), "Skip them.");
 	expect(() => assemble({ factoryRoot })).toThrow("integrity mismatch: tdd");

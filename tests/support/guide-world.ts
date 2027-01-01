@@ -60,6 +60,8 @@ export class GuideWorld {
 	readonly folder = mkdtempSync(join(tmpdir(), "factory-guide-"));
 	readonly origin = join(this.folder, "origin.git");
 	readonly project = join(this.folder, "project");
+	/** The folder the person names as the project. */
+	given = this.project;
 	readonly #settings = join(this.folder, "gitconfig");
 	readonly runs: object[] = [];
 
@@ -287,7 +289,8 @@ export class GuideWorld {
 				if (!found.secrets.includes(name)) found.secrets.push(name);
 				return ended(0);
 			}
-			if (cwd === process.cwd()) return ended(0, this.factoryChanges);
+			if (cwd === process.cwd())
+				return ended(0, args[0] === "rev-parse" ? cwd : this.factoryChanges);
 			const { status, stdout, stderr } = spawnSync(command, args, {
 				cwd,
 				env: this.#environment,
@@ -340,7 +343,7 @@ export class GuideWorld {
 			terminal,
 			machine: this.machine,
 			factory: { root: process.cwd(), revision: factoryRevision },
-			project: this.project,
+			project: this.given,
 		}).catch((error) => {
 			if (!(error instanceof Stopped)) throw error;
 			show(error.message);

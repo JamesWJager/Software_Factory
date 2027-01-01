@@ -30,10 +30,7 @@ import {
 import { proposeWorkflow } from "./workflow.js";
 
 const digests = z.record(z.string(), sha256);
-/**
- * The revisions a project selected. The factory's own repository keeps a
- * different file at this path, which pins only the skills it bundles.
- */
+/** The revisions a project selected. */
 export const projectLockSchema = z.strictObject({
 	version: z.literal(1),
 	factory: z.string().regex(/^[a-f0-9]{40}$/),

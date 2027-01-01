@@ -127,7 +127,7 @@ const skillSchema = z.strictObject({
 		.optional(),
 });
 const teamSchema = z.strictObject({ id, agents: ids, required: ids });
-const lockSchema = z.strictObject({
+const pinnedSchema = z.strictObject({
 	source: z.literal("mattpocock/skills"),
 	revision: z.string().regex(/^[a-f0-9]{40}$/),
 	skills: ids,
@@ -171,28 +171,31 @@ function readSkill(root: string, directory: string, name: string) {
 	return guidanceFiles(join(root, directory, name));
 }
 
+/** Not in .factory, because setup writes a project's own files there. */
+const pinnedSkillsPath = "vendor/mattpocock/pinned-skills.json";
+
 function loadPinnedSkills(root: string) {
 	const read = (path: string) => readFileSync(join(root, path), "utf8");
-	const lock = validate(
-		lockSchema,
-		JSON.parse(read(".factory/factory.lock")),
-		".factory/factory.lock",
+	const pinned = validate(
+		pinnedSchema,
+		JSON.parse(read(pinnedSkillsPath)),
+		pinnedSkillsPath,
 	);
 	const provenance = provenanceSchema.parse(
 		JSON.parse(read("vendor/mattpocock/provenance.json")),
 	);
-	if (provenance.revision !== lock.revision)
+	if (provenance.revision !== pinned.revision)
 		throw Error("Pinned revision does not match vendored snapshot");
 	if (
-		Object.keys(provenance.skills).length !== lock.skills.length ||
-		lock.skills.some((name) => !Object.hasOwn(provenance.skills, name))
+		Object.keys(provenance.skills).length !== pinned.skills.length ||
+		pinned.skills.some((name) => !Object.hasOwn(provenance.skills, name))
 	)
 		throw Error("Pinned skills do not match vendored snapshot");
 	for (const path of [".agents", ".agents/skills"]) {
 		if (!lstatSync(join(root, path)).isDirectory())
 			throw Error("Invalid pinned skill directory");
 	}
-	for (const name of lock.skills) {
+	for (const name of pinned.skills) {
 		if (!lstatSync(join(root, ".agents/skills", name)).isDirectory())
 			throw Error(`Invalid pinned skill directory: ${name}`);
 		const actual = readSkill(root, ".agents/skills", name);
@@ -206,9 +209,9 @@ function loadPinnedSkills(root: string) {
 		)
 			throw Error(`Pinned skill integrity mismatch: ${name}`);
 	}
-	const skills = new Set(lock.skills);
-	resolve(lock.skills, skills);
-	return { skills, revision: lock.revision };
+	const skills = new Set(pinned.skills);
+	resolve(pinned.skills, skills);
+	return { skills, revision: pinned.revision };
 }
 
 function loadBundles(root: string, skills: Set<string>) {

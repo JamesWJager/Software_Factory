@@ -610,6 +610,18 @@ it.each([
 	);
 });
 
+it("explains how to put the factory on its own repository", async () => {
+	world.given = process.cwd();
+	const { ending, text } = await world.walk();
+	expect(ending).toBe("stopped");
+	expect(text).toContain("This is the folder the factory itself runs from");
+	expect(text).toContain("make a second copy of it");
+	expect(text).toContain(
+		"git clone https://github.com/JamesWJager/Software_Factory.git ../software-factory-project\npnpm guide ../software-factory-project",
+	);
+	expect(world.github.writes).toEqual([]);
+});
+
 it("stops where GitHub offers no environments for the keys", async () => {
 	const refusal = () => ({
 		status: 404,

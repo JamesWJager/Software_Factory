@@ -1,13 +1,15 @@
 import { execFile, execFileSync } from "node:child_process";
 import {
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 // Each test starts whole processes, which take longer on a busy machine.
@@ -348,6 +350,69 @@ it.concurrent("diagnoses and removes an installation through the built CLI", asy
 	const digest = digestOf(proposed.stdout) ?? "";
 	expect((await run(["uninstall", "--approve", digest])).status).toBe(0);
 	expect(readdirSync(project)).toEqual(["package.json"]);
+});
+
+/** A copy of this repository as Git knows it, without the factory installed. */
+async function copyOfThisRepository(name: string) {
+	const project = join(workspace, name);
+	const list = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
+	const paths = execFileSync("git", list, { encoding: "utf8" }).split("\0");
+	for (const path of paths.filter((path) => path && existsSync(path))) {
+		mkdirSync(dirname(join(project, path)), { recursive: true });
+		cpSync(path, join(project, path), {
+			recursive: true,
+			verbatimSymlinks: true,
+		});
+	}
+	execFileSync("git", ["init", "-q", project]);
+	const run = (args: string[]) => start(args, { cwd: project });
+	// The factory may already work on this repository.
+	const installed = digestOf((await run(["uninstall"])).stdout);
+	if (installed) await run(["uninstall", "--approve", installed]);
+	return { project, run };
+}
+/** Every file of a folder with its content, apart from what Git keeps. */
+const contentOf = (folder: string) =>
+	Object.fromEntries(
+		readdirSync(folder, { recursive: true, withFileTypes: true })
+			.filter((entry) => entry.isFile())
+			.map((entry) => join(entry.parentPath, entry.name))
+			.filter((path) => !path.startsWith(join(folder, ".git/")))
+			.map((path) => [path, readFileSync(path, "latin1")]),
+	);
+
+it.concurrent("sets the factory up on a copy of its own repository, and leaves no trace when it goes", async () => {
+	const { project, run } = await copyOfThisRepository("own-repository");
+	const before = contentOf(project);
+	// The limits that docs/installation.md asks for here.
+	const limits = [
+		...["--security-profile", "enterprise", "--autonomy-level", "3"],
+		...["--max-cost-per-ticket", "5"],
+	];
+	const proposed = await run(["setup", ...limits]);
+	expect(proposed.stdout).not.toContain("conflict");
+	expect(proposed.status).toBe(3);
+	const digest = digestOf(proposed.stdout) ?? "";
+	expect((await run(["setup", ...limits, "--approve", digest])).status).toBe(0);
+
+	const doctor = await run(["doctor", "--json"]);
+	expect(doctor.status).toBe(0);
+	const found = JSON.parse(doctor.stdout) as { status: string }[];
+	expect(new Set(found.map(({ status }) => status))).toEqual(
+		new Set(["ok", "skipped"]),
+	);
+	expect((await run(["validate"])).stdout).toContain("and 18 skills");
+
+	const again = await run(["plan", "--json"]);
+	expect(
+		JSON.parse(again.stdout).files.map(
+			({ action }: { action: string }) => action,
+		),
+	).toEqual(["unchanged", "unchanged", "unchanged"]);
+
+	const removal = digestOf((await run(["uninstall"])).stdout) ?? "";
+	expect((await run(["uninstall", "--approve", removal])).status).toBe(0);
+	expect(contentOf(project)).toEqual(before);
 });
 
 it.concurrent("simulates a ticket with no permission to write or start anything", async () => {
