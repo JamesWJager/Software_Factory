@@ -147,6 +147,8 @@ async function waitForMerge(
 				does: "forget",
 			},
 		];
+		// One of these labels and merges, and the guide may have waited long.
+		await walk.dropTyped();
 		const answer = await walk.choose(
 			"How do you want to go on?",
 			options.map(({ text }) => text),
@@ -317,7 +319,7 @@ export async function approveTheRest(
 	walk.list([...files, ...commits.map(({ title }) => `The commit "${title}"`)]);
 	const more = await approval.include(walk, project);
 	if (
-		!(await walk.confirm(
+		!(await walk.decide(
 			`Should they go to ${project.branch} together with what I do${more}?`,
 		))
 	)
@@ -447,7 +449,7 @@ async function askAboutWay(
 ) {
 	if (approval.covers(way)) return;
 	explainWay(walk, project, way);
-	if (!(await walk.confirm(`Should I do all of that${included(way)}?`)))
+	if (!(await walk.decide(`Should I do all of that${included(way)}?`)))
 		walk.stop(
 			"Nothing was pushed. The files are in a commit on your computer.",
 		);

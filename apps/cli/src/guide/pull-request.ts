@@ -13,7 +13,7 @@ import {
 import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
 import { judgeChecks } from "../../../../packages/pipeline/src/gate.js";
-import type { Project } from "./project.js";
+import { type Project, pages } from "./project.js";
 import type { Walk } from "./walk.js";
 import type { OwnWay } from "./way.js";
 
@@ -105,10 +105,6 @@ const pause = 10 * second;
  * for the first one to start, and 15 for the factory.
  */
 const looks = { project: 180, start: 30, factory: 90 };
-const pagesOf = ({ repository }: Project) => ({
-	pull: (number: number) => `https://github.com/${repository}/pull/${number}`,
-	actions: `https://github.com/${repository}/actions`,
-});
 
 /** Trouble that passes by itself, such as a lost connection. */
 export const isPassing = (error: unknown): error is GitHubError =>
@@ -166,7 +162,7 @@ async function carryOut(
 	const { machine } = walk;
 	const config = await configInUse(project);
 	const number = await openPullRequest(project, proposed, title, way);
-	const page = pagesOf(project);
+	const page = pages(project);
 	walk.say(`This is the pull request, number ${number}:`);
 	walk.show(page.pull(number));
 	walk.say(

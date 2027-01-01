@@ -2,7 +2,7 @@ import {
 	type TicketState,
 	ticketStates,
 } from "../../../../packages/lifecycle/src/index.js";
-import type { Project } from "./project.js";
+import { type Project, pages } from "./project.js";
 import {
 	factoryPulls,
 	type Issue,
@@ -76,7 +76,7 @@ async function askForPull(
 	if (open)
 		return {
 			text,
-			address: `https://github.com/${project.repository}/pull/${open.number}`,
+			address: pages(project).pull(open.number),
 		};
 	return (await factoryPulls(project, "closed")).find(isOurs)?.isMerged
 		? {

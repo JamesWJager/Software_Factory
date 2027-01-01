@@ -60,7 +60,7 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 	}
 
 	/**
-	 * For a yes that spends money or changes who can merge. Somebody may have typed
+	 * For a yes that spends money, merges or changes who can merge. Somebody may have typed
 	 * while the guide was busy, and that must not answer a question they never saw.
 	 */
 	async function decide(question: string): Promise<boolean> {
@@ -70,6 +70,7 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 
 	/** The one approval of something exact. `details` shows all of it. */
 	async function approve(question: string, details: () => string) {
+		await terminal.dropTyped();
 		for (;;) {
 			const answer = await ask(
 				`${question} Type yes or no, or show to see every detail first:`,

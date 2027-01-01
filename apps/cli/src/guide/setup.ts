@@ -137,7 +137,7 @@ async function askAboutTickets(walk: Walk, project: Project, choices: Choices) {
 		walk.say(
 			`If you don't want that, close them first: ${pages(project).issues}`,
 		);
-		if (await walk.confirm("May the factory work on them?")) return;
+		if (await walk.decide("May the factory work on them?")) return;
 		await walk.pause("Close them now, and press Enter when that is done.");
 	}
 }

@@ -73,6 +73,7 @@ export const pages = ({ repository, owner }: Project) => ({
 	environments: `https://github.com/${repository}/settings/environments`,
 	actions: `https://github.com/${repository}/actions`,
 	issues: `https://github.com/${repository}/issues`,
+	pull: (number: number) => `https://github.com/${repository}/pull/${number}`,
 	compare: (base: string, branch: string) =>
 		`https://github.com/${repository}/compare/${encodeURIComponent(base)}...${branch}?expand=1`,
 });

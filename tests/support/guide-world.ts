@@ -583,7 +583,8 @@ export class GuideWorld {
 		};
 		const ask = async (question: string) => {
 			show(question);
-			const isSerious = /create this ticket|factory start on|turn the rule/;
+			const isSerious =
+				/create this ticket|factory start on|turn the rule|work on them|the merge\?/;
 			if (isSerious.test(question) && !this.isTypedDropped)
 				throw Error(`Something typed earlier could answer: ${question}`);
 			this.isTypedDropped = false;
