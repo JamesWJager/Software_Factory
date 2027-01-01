@@ -74,7 +74,7 @@ it("ends a removal through a pull request with what stays on GitHub", async () =
 	expect(ending).toBe("finished");
 	expect(text).toContain("starts no more work");
 	expect(text).toContain("factory-trusted and factory-agents");
-	expect(text).not.toContain("Step 1 of 7");
+	expect(text).not.toMatch(/Step 1 of \d: Choose/);
 });
 
 /** The person changed the workflow, so the removal leaves it there. */
