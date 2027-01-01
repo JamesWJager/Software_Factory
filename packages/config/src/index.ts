@@ -163,15 +163,41 @@ export const projectConfigSchema = z
 
 export type ProjectConfig = z.infer<typeof projectConfigSchema>;
 
-export function parseProjectConfig(source: string) {
-	let input: unknown;
+function parseYaml(source: string): unknown {
 	try {
 		const document = parseDocument(source);
 		if (document.errors.length || document.warnings.length) throw Error();
-		input = document.toJS({ maxAliasCount: 0 });
+		return document.toJS({ maxAliasCount: 0 });
 	} catch {
 		throw Error("Invalid project configuration YAML");
 	}
+}
+
+const appIdOf = z
+	.object({ appId: positiveInteger })
+	.transform((app) => app.appId);
+const otherProjectSchema = z.object({
+	identities: z.object({
+		engineering: appIdOf.optional().catch(undefined),
+		review: appIdOf.optional().catch(undefined),
+	}),
+});
+/**
+ * The IDs of the Apps another project uses. Its factory can have another
+ * version, so nothing else has to fit this one. What is unreadable names none.
+ */
+export function parseAppIds(
+	source: string,
+): z.infer<typeof otherProjectSchema>["identities"] {
+	try {
+		return otherProjectSchema.parse(parseYaml(source)).identities;
+	} catch {
+		return {};
+	}
+}
+
+export function parseProjectConfig(source: string) {
+	const input = parseYaml(source);
 	const result = projectConfigSchema.safeParse(input);
 	if (!result.success) {
 		const paths = [
