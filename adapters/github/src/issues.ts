@@ -118,6 +118,53 @@ function writtenBlockers(issue: Issue, repository: string) {
 }
 
 /**
+ * Who authorized work on an open ticket, if anyone with authority did. The label
+ * alone proves nothing: issue forms and people without write access can set it.
+ * An App that acts for a person counts only when the project names it. The
+ * factory's own changes to the label are ignored, which `isOwn` recognizes.
+ */
+export function authorizationReader(
+	client: GitHubClient,
+	{
+		isOwn,
+		viaApps = [],
+	}: {
+		isOwn: (actor: z.infer<typeof user>) => boolean;
+		viaApps?: number[] | undefined;
+	},
+) {
+	const canWrite = writeAccess(client);
+	return async (number: number): Promise<Authorization | undefined> => {
+		const events = await client.list(`/issues/${number}/timeline`, eventSchema);
+		const last = events.findLast(
+			({ event, actor, label }) =>
+				(event === "labeled" || event === "unlabeled") &&
+				label?.name.toLowerCase() === authorizingLabel &&
+				!(actor && isOwn(actor)),
+		);
+		const app = last?.performed_via_github_app;
+		if (
+			last?.event !== "labeled" ||
+			last.actor?.type !== "User" ||
+			(app && !viaApps.some((id) => id === app.id)) ||
+			last.id === undefined ||
+			last.created_at === undefined
+		)
+			return undefined;
+		const { login } = last.actor;
+		return (await canWrite(login))
+			? {
+					authorizedBy: login,
+					// An App can change its name, but not its ID.
+					...(app && { authorizedVia: `${app.slug ?? "App"} (${app.id})` }),
+					grant: String(last.id),
+					at: new Date(last.created_at),
+				}
+			: undefined;
+	};
+}
+
+/**
  * GitHub Issues as the ticket tracker. Every change can be repeated safely, so
  * an interrupted one is finished by doing it again. `self` is the login of the
  * App whose token the client uses, such as `factory-engineering[bot]`. `viaApps`
@@ -137,6 +184,10 @@ export function issueTracker(
 	const fullName = (found: Issue) =>
 		nameOf(found.repository_url.split("/").slice(-2).join("/"), found.number);
 	const canWrite = writeAccess(client);
+	const authorized = authorizationReader(client, {
+		isOwn: ({ login }) => login === self,
+		viaApps,
+	});
 	const ignoring =
 		(...kinds: GitHubError["kind"][]) =>
 		(error: unknown) => {
@@ -240,43 +291,9 @@ export function issueTracker(
 			await client.send("POST", path, { issue_id: id }, z.unknown());
 		},
 
-		/**
-		 * Who authorized work on the ticket, if anyone with authority did. The
-		 * label alone proves nothing: issue forms and people without write
-		 * access can set it. An App that acts for a person counts only when the
-		 * project names it. The factory's own changes to it are ignored.
-		 */
 		async authorization(number: number): Promise<Authorization | undefined> {
 			if ((await issue(number)).state !== "open") return undefined;
-			const events = await client.list(
-				`/issues/${number}/timeline`,
-				eventSchema,
-			);
-			const last = events.findLast(
-				({ event, actor, label }) =>
-					(event === "labeled" || event === "unlabeled") &&
-					label?.name.toLowerCase() === authorizingLabel &&
-					actor?.login !== self,
-			);
-			const app = last?.performed_via_github_app;
-			if (
-				last?.event !== "labeled" ||
-				last.actor?.type !== "User" ||
-				(app && !viaApps.some((id) => id === app.id)) ||
-				last.id === undefined ||
-				last.created_at === undefined
-			)
-				return undefined;
-			const { login } = last.actor;
-			return (await canWrite(login))
-				? {
-						authorizedBy: login,
-						// An App can change its name, but not its ID.
-						...(app && { authorizedVia: `${app.slug ?? "App"} (${app.id})` }),
-						grant: String(last.id),
-						at: new Date(last.created_at),
-					}
-				: undefined;
+			return authorized(number);
 		},
 
 		commentOnce: commenter(client, self),
