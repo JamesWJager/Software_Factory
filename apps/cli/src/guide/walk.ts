@@ -12,15 +12,42 @@ export type Problem = {
 	page?: string;
 };
 
+/**
+ * Looks at an answer that came early, where the guide only waits for Enter.
+ * "taken" goes on with it, "again" has said what is wrong, "other" is no such answer.
+ */
+export type Early = (answer: string) => "taken" | "again" | "other";
+
 /** Ways to walk with a person, built on what a terminal and a computer can do. */
 export function createWalk(terminal: Terminal, machine: Machine) {
-	const { say, ask, warn, show, steps } = terminal;
+	const { say, warn, show, steps } = terminal;
 	const isYes = (answer: string) => /^y(es)?$/i.test(answer.trim());
 	const isNo = (answer: string) => /^no?$/i.test(answer.trim());
 
-	const pause = async (text: string) => {
-		await ask(text);
-	};
+	/** Reads one line. A Claude key never goes further, because this shows it. */
+	async function ask(question: string): Promise<string> {
+		for (;;) {
+			const answer = await terminal.ask(question);
+			if (!/sk-ant-/i.test(answer)) return answer;
+			warn(
+				"That looks like a Claude key, and it is on your screen now. I did not use or save it. The step for your Claude key asks for it without showing it. If somebody else can see this window, delete that key and make a new one.",
+			);
+		}
+	}
+
+	/** Waits for Enter. Returns whether `early` took something else instead. */
+	async function pause(text: string, early?: Early): Promise<boolean> {
+		for (;;) {
+			const answer = await ask(text);
+			if (!answer.trim()) return false;
+			const found = early?.(answer) ?? "other";
+			if (found === "taken") return true;
+			if (found === "other")
+				warn(
+					"I did not use what you typed. Please press only Enter here, or Ctrl+C to stop.",
+				);
+		}
+	}
 
 	/** Asks until the answer is clear, so a slip never counts as a yes. */
 	async function confirm(question: string): Promise<boolean> {
@@ -50,13 +77,21 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 
 	/**
 	 * Enter goes on, and one word does something else. Any other answer could mean
-	 * either, so it asks again. Returns whether the word was typed.
+	 * either, so it asks again. Returns whether the word was typed, or `early`
+	 * took what came instead.
 	 */
-	async function orType(question: string, word: string): Promise<boolean> {
+	async function orType(
+		question: string,
+		word: string,
+		early?: Early,
+	): Promise<boolean> {
 		for (;;) {
 			const answer = (await ask(question)).trim();
 			if (!answer) return false;
 			if (answer.toLowerCase() === word) return true;
+			const found = early?.(answer) ?? "other";
+			if (found === "taken") return true;
+			if (found === "again") continue;
 			warn(`Please type only the word ${word}, or nothing, and press Enter.`);
 		}
 	}
@@ -72,22 +107,24 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 		}
 	}
 
-	/** Shows the address first, because a browser may not open everywhere. */
-	async function openPage(address: string, what: string) {
+	/**
+	 * Shows the address first, because a browser may not open everywhere. Returns
+	 * whether `early` took an answer, and the page was not needed any more.
+	 */
+	async function openPage(address: string, what: string, early?: Early) {
 		say();
 		say(`${what}:`);
 		show(address);
-		await pause("Press Enter to open it in your browser.");
+		if (await pause("Press Enter to open it in your browser.", early))
+			return true;
 		machine.open(address);
+		return false;
 	}
 
-	async function explain({
-		text,
-		steps: todo = [],
-		lines,
-		commands = [],
-		page,
-	}: Problem) {
+	async function explain(
+		{ text, steps: todo = [], lines, commands = [], page }: Problem,
+		early?: Early,
+	) {
 		warn(text);
 		if (todo.length) steps(todo);
 		if (lines) show(lines);
@@ -95,7 +132,7 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 			say("Run this in another window:");
 			show(commands.join("\n"));
 		}
-		if (page) await openPage(page, "This is the page");
+		return page ? openPage(page, "This is the page", early) : false;
 	}
 
 	/** Looks again after each problem, until there is none left. */
@@ -111,6 +148,7 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 	return {
 		...terminal,
 		machine,
+		ask,
 		pause,
 		confirm,
 		approve,

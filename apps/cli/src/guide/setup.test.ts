@@ -195,6 +195,8 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 		github,
 		[/already have an engineering App/, "Iv23abc"],
 		[/already have an engineering App/, "11"],
+		[/\.pem file/, ""],
+		[/open it in your browser/, "what now?"],
 		[/open it in your browser/, ""],
 		[/\.pem file/, join(world.folder, "none.pem")],
 		[/\.pem file/, join(world.project, "package.json")],
@@ -235,6 +237,7 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 	);
 	for (const said of [
 		"That is the Client ID",
+		"I did not use what you typed",
 		"There is no file at",
 		"holds no key of an App",
 		"That is the key itself",
@@ -264,6 +267,68 @@ it("says for which agents each App is wherever it asks for one", async () => {
 	const again = await world.walk([/number/, "1"], suggested, [/keep both/, ""]);
 	expect(again.text).toContain("Your engineering App is App 11");
 	expect(again.text).toContain("another review App or key");
+});
+
+it("takes a key file wherever somebody drags it in", async () => {
+	const engineeringFile = () =>
+		`'${world.saveKey("engineering", engineeringKey)}' `;
+	const first = await world.walk(
+		suggested,
+		github,
+		// Before the App ID, which it still needs.
+		[/already have an engineering App/, engineeringFile],
+		[/already have an engineering App/, "11"],
+		[/delete/, "no"],
+		[/already have a review App/, "22"],
+		[/\.pem file/, engineeringFile],
+		[/\.pem file/, ""],
+		[/open it in your browser/, join(world.folder, "none.pem")],
+		[/open it in your browser/, () => world.saveKey("review", reviewKey)],
+		[/delete/, "no"],
+		[/number/, "1"],
+	);
+	expect(first.text).toContain("I have the key file engineering.private-key");
+	expect(first.text).toContain("There is no file at");
+	expect(first.text).toContain("for your review App, App 22");
+	expect(world.opened).toEqual([]);
+
+	// Instead of the word, and while an App that is not installed waits for it.
+	world.addApp(11, "engineering", { selection: undefined });
+	const again = await world.walk(
+		suggested,
+		github,
+		[/keep both/, engineeringFile],
+		[/go on with App 11/, ""],
+		[
+			/open it in your browser/,
+			() => {
+				world.addApp(11, "engineering");
+				return world.saveKey("again", engineeringKey);
+			},
+		],
+		[/delete .*again/, "no"],
+	);
+	expect(again.text).toContain("Signed in as acme-engineering");
+	expect(world.opened).toEqual([]);
+});
+
+it("takes a Claude key before its page opens, and none where it shows", async () => {
+	const { text } = await world.walk(
+		[/use these choices/, claudeKey],
+		suggested,
+		github,
+		...engineering,
+		...review,
+		[/How do you|number/, claudeKey],
+		[/number/, "1"],
+		[/Nothing appears/, claudeKey],
+		[/Should I do that/, "no"],
+	);
+	expect(text).toContain("I did not use or save it");
+	expect(text).toContain("Anthropic accepts this key");
+	expect(text).not.toContain(claudeKey);
+	expect(world.opened.join()).not.toContain("claude.com");
+	expect(world.saved.get("factory-agents/CLAUDE_API_KEY")).toBe(claudeKey);
 });
 
 it("takes only a complete Claude key that Anthropic accepts", async () => {
@@ -339,7 +404,6 @@ it("has the rule follow another review App", async () => {
 		[/keep both/, ""],
 		[/keep both/, "replace"],
 		[/go on with App 22/, "33"],
-		[/open it in your browser/, ""],
 		[/\.pem file/, () => world.saveKey("review", reviewKey)],
 		[/delete/, "yes"],
 		[/keep it/, ""],
@@ -380,7 +444,6 @@ it("leaves a configuration to the person who wrote it", async () => {
 				return "";
 			},
 		],
-		[/open it in your browser/, ""],
 		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
 	);

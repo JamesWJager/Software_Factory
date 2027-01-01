@@ -49,6 +49,8 @@ async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 		);
 		if (!isReplaced) return choices.set({ "provider-secret": secretName() });
 	}
+	/** A key that was pasted before the question for it. */
+	let early = "";
 	const answer = await walk.choose("How do you want to pay for the AI?", [
 		"With an API key. Anthropic bills what the factory uses",
 		"With a Claude subscription. The factory then uses your plan's limits",
@@ -58,10 +60,15 @@ async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 			'Press "Create key", give it a name, and copy the key. It is shown only once.',
 			"Make sure your account there has credit.",
 		]);
-		await walk.openPage(
-			"https://platform.claude.com/settings/keys",
-			"Your API keys",
+		const page = "https://platform.claude.com/settings/keys";
+		walk.say();
+		walk.say("Your API keys:");
+		walk.show(page);
+		// Many paste a key right here, so nothing that is typed appears.
+		early = await walk.askSecret(
+			"Press Enter to open it in your browser, or paste a key you already have. Nothing appears while you do:",
 		);
+		if (!early.trim()) walk.machine.open(page);
 	} else {
 		walk.steps([
 			"In another window, run the command below and sign in with the account of your subscription.",
@@ -72,9 +79,12 @@ async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 	}
 	let value: Secret | undefined;
 	while (!value) {
-		const typed = await walk.askSecret(
-			"Paste it here and press Enter. Nothing appears while you do:",
-		);
+		const typed =
+			early.trim() ||
+			(await walk.askSecret(
+				"Paste it here and press Enter. Nothing appears while you do:",
+			));
+		early = "";
 		const text = typed.replace(/\s/g, "");
 		const kind = credentialKind(text);
 		if (!kind) {
