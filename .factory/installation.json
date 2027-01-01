@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "files": {
+    ".factory/config.yml": {
+      "digest": "8a169291c268325cf0fed20bad178cc79680a81ec354a63e9d908e6fe1adc6c9",
+      "previous": null
+    },
+    ".factory/factory.lock": {
+      "digest": "29b193dd7842fdf2c7b9811379d95dbe16cfc738c6bb05dbccb53ec5e34729f5",
+      "previous": null
+    },
+    ".github/workflows/software-factory.yml": {
+      "digest": "f6e1ea11fa11d0235bc8ee9411a3d51a712ad0f6d65bce7c43ace27c798c2067",
+      "previous": null,
+      "unadjusted": "f1048ec0312f70b421108190ff75a4088b6b0d58428555afa51a9421c3b9ef09"
+    }
+  }
+}
