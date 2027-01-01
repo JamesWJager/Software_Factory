@@ -2,19 +2,33 @@
 	"version": 1,
 	"record": {
 		"ticket": 99,
-		"state": "ready-for-agent",
+		"state": "in-progress",
+		"runId": "actions-53189695475-1",
 		"authorizedBy": "JamesWJager",
 		"handled": [
-			"triage:actions-53189628270-1"
+			"triage:actions-53189628270-1",
+			"claim:actions-53189695475-1"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "998012ffb919a986-0",
+			"operation": {
+				"type": "set-state",
+				"state": "in-progress"
+			},
+			"at": "2027-01-01T19:43:33.241Z"
+		}
+	],
 	"authorized": {
 		"grant": "41487184000",
 		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
 		"reported": true
 	},
 	"assessedGrant": "41487184000",
+	"workers": [
+		"general"
+	],
 	"scheduled": {
 		"operation": {
 			"type": "schedule",

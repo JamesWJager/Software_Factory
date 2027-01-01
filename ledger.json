@@ -1,0 +1,19 @@
+{
+	"version": 1,
+	"ledger": {
+		"runs": [
+			{
+				"runId": "actions-53189695475-1",
+				"ticket": 99,
+				"role": "implementer",
+				"agent": "general",
+				"at": "2027-01-01T19:43:33.241Z",
+				"until": "2027-01-01T22:33:33.241Z",
+				"limits": {
+					"runtimeSeconds": 4500,
+					"aiCost": 5
+				}
+			}
+		]
+	}
+}
