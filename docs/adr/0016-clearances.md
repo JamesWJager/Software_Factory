@@ -34,4 +34,4 @@ A small second workflow could start with the event `pull_request`, without any s
 
 The check on the commit is the record of a clearance, with the admin's name, and GitHub keeps the label's history. The cost is one more trigger in each project's workflow: a pull request that gets this label or loses it. Neither App needs a new permission. An installed project gets it with its next update, and that update still needs the old way around the rule.
 
-The [automatic merges planned for v0.2.0](../specs/v0.2.0.md) stay limited to the factory's own pull requests. A person merges a cleared one.
+The [automatic merges planned for v0.2.0](../specs/v0.2.0.md) stay limited to the factory's own pull requests. A person merges a cleared one, or the [setup guide](0015-guided-setup.md) does it on their yes, for its own files only.

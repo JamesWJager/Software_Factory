@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { ProjectConfig } from "../../../packages/config/src/index.js";
 import {
@@ -11,6 +12,7 @@ import {
 	planProvisioning,
 	rulesetName,
 	switchAccess,
+	turnRulesetOn,
 } from "../../../packages/installation/src/index.js";
 import type { GitHubClient } from "./client.js";
 import { GitHubError } from "./http.js";
@@ -147,17 +149,23 @@ async function readEnvironments(client: GitHubClient) {
 	);
 }
 
+/** Where GitHub keeps the factory's ruleset, if there is one. */
+async function findRuleset(client: GitHubClient) {
+	const found = await client.list("/rulesets", rulesetSchema).catch(orNothing);
+	if (!found) return "not-offered";
+	const listed = found.find((ruleset) => ruleset.name === rulesetName);
+	return listed ? { path: `/rulesets/${listed.id}` } : "missing";
+}
+
 async function readRuleset(
 	client: GitHubClient,
 	defaultBranch: string,
 ): Promise<CurrentResources["ruleset"]> {
-	const found = await client.list("/rulesets", rulesetSchema).catch(orNothing);
-	if (!found) return "not-offered";
-	const listed = found.find((ruleset) => ruleset.name === rulesetName);
-	if (!listed) return "missing";
+	const found = await findRuleset(client);
+	if (typeof found === "string") return found;
 	// The list leaves out the rules.
 	const { target, conditions, enforcement, rules } = await client.get(
-		`/rulesets/${listed.id}`,
+		found.path,
 		rulesetSchema,
 	);
 	const { include = [], exclude = [] } = conditions?.ref_name ?? {};
@@ -205,6 +213,17 @@ async function create(client: GitHubClient, resource: NewResource) {
 	}
 }
 
+async function planAsApproved(
+	client: GitHubClient,
+	config: ProjectConfig,
+	approval: string,
+) {
+	const plan = planProvisioning(config, await readResources(client));
+	if (plan.digest !== approval)
+		throw Error("The plan changed since it was approved. Preview it again");
+	return plan;
+}
+
 /**
  * Carries the plan out, if `approval` names it as it is now. What GitHub refuses
  * is reported, and the rest goes on. Ends by reading everything again, so the
@@ -216,9 +235,7 @@ export async function provision(input: {
 	approval: string;
 }) {
 	const { client, config, approval } = input;
-	const approved = planProvisioning(config, await readResources(client));
-	if (approved.digest !== approval)
-		throw Error("The plan changed since it was approved. Preview it again");
+	const approved = await planAsApproved(client, config, approval);
 	const refused: { kind: string; name: string; reason: string }[] = [];
 	for (const resource of changesOf(approved)) {
 		try {
@@ -246,4 +263,38 @@ export async function provision(input: {
 		plan: planProvisioning(config, await readResources(client)),
 		refused,
 	};
+}
+
+/**
+ * Turns on the factory's ruleset, if `approval` names the plan as it is now.
+ * `provision` never does this, because it decides who can merge. Nothing else
+ * about the ruleset may change, so this compares it with what it was.
+ */
+export async function activateRuleset(input: {
+	client: GitHubClient;
+	config: ProjectConfig;
+	approval: string;
+}) {
+	const { client, config, approval } = input;
+	const { resources } = await planAsApproved(client, config, approval);
+	const ruleset = resources.find(({ kind }) => kind === "ruleset");
+	const found = await findRuleset(client);
+	if (ruleset?.step !== turnRulesetOn || typeof found === "string")
+		throw Error(`The ruleset cannot be turned on as it is: ${ruleset?.step}`);
+	const read = async () => {
+		const { enforcement, updated_at, ...rest } = await client.get(
+			found.path,
+			z.looseObject({ enforcement: z.string(), updated_at: z.unknown() }),
+		);
+		return { isActive: enforcement === "active", rest };
+	};
+	const before = await read();
+	await client.send("PUT", found.path, { enforcement: "active" }, z.unknown());
+	const after = await read();
+	if (!after.isActive)
+		throw Error("GitHub took the change, but the ruleset is still off");
+	if (!isDeepStrictEqual(after.rest, before.rest))
+		throw Error(
+			`GitHub turned the ruleset "${rulesetName}" on and changed more than that. Check it in the settings of the repository`,
+		);
 }

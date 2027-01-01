@@ -22,6 +22,8 @@ export type Terminal = {
 	ask(question: string): Promise<string>;
 	/** Reads something secret without showing it. */
 	askSecret(question: string): Promise<string>;
+	/** Drops lines that were typed while nobody asked for anything. */
+	dropTyped(): Promise<void>;
 };
 
 type Input = NodeJS.ReadStream;
@@ -144,5 +146,15 @@ export function createTerminal(
 				input.on("end", stop);
 				input.resume();
 			}),
+		async dropTyped() {
+			// Answers from a file or another program wait on purpose.
+			if (!input.isTTY) return;
+			const drop = () => {};
+			input.on("data", drop);
+			input.resume();
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			input.off("data", drop);
+			input.pause();
+		},
 	};
 }
