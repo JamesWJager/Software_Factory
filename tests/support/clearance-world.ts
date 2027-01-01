@@ -96,6 +96,26 @@ export async function proposed(
 		report: (action: string, about = pull) =>
 			world.run(event(action, "owner", about)),
 		open: (at: number, ref: string, user?: User) => open(github, at, ref, user),
+		close: (about = pull) => {
+			about.state = "closed";
+			github.closedAt.set(about.number, github.now.toISOString());
+		},
+		/** Somebody opens a pull request again. It then gets what its branch has. */
+		reopen: (about = pull) => {
+			later();
+			about.state = "open";
+			github.timeline.get(about.number)?.push({
+				event: "reopened",
+				created_at: github.now.toISOString(),
+			});
+		},
+		/** GitHub's log of the branches is out of reach. Only an event helps then. */
+		withoutLog: () =>
+			github.refuse("GET", "/activity", () => ({
+				status: 403,
+				headers: {},
+				body: { message: "Resource not accessible by integration" },
+			})),
 		gate: (sha = head()) =>
 			github.checkRuns.findLast(
 				({ name, head_sha }) =>

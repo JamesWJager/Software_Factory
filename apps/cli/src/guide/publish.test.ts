@@ -181,8 +181,12 @@ function fromBefore() {
 	world.protectMain();
 }
 
-it("leads past the rule with the label once the factory knows it", async () => {
+it.each([
+	["private", false],
+	["public", true],
+])("leads past the rule with the label once the factory knows it, in a %s repository", async (visibility, needsComment) => {
 	await inUse();
+	world.repository.visibility = visibility;
 	const { ending, text } = await world.walk(
 		...untilPushed,
 		openRules,
@@ -207,6 +211,8 @@ it("leads past the rule with the label once the factory knows it", async () => {
 	expect(ending).toBe("finished");
 	expect(text).toContain("skip-factory-review");
 	expect(text).toContain("Factory / merge-eligibility");
+	// Where GitHub tells the factory nothing about a label, a comment wakes it up.
+	expect(text.includes("Write any comment")).toBe(needsComment);
 	// Nobody has to touch the rule.
 	expect(text).not.toContain("Disabled");
 	expect(text).not.toContain("is still off");

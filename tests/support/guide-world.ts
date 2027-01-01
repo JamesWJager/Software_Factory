@@ -90,7 +90,7 @@ export class GuideWorld {
 	repository = {
 		admin: true,
 		owner: { login: "acme", type: "User" },
-		private: true,
+		visibility: "private",
 	};
 	comparison: GitHubResponse["body"] = { status: "identical", behind_by: 0 };
 	/** What GitHub says instead when it does not list the owner's repositories. */
@@ -404,13 +404,13 @@ export class GuideWorld {
 		}
 		const neighbor = this.#neighborAnswer(path);
 		if (neighbor) return neighbor;
-		const { admin, owner, private: isPrivate } = this.repository;
+		const { admin, owner, visibility } = this.repository;
 		if (path === "/repos/acme/shop" && method === "GET")
 			return answer({
 				full_name: "acme/shop",
 				default_branch: "main",
 				owner,
-				private: isPrivate,
+				visibility,
 				permissions: { admin },
 			});
 		const workflow = "/repos/acme/shop/actions/workflows/software-factory.yml";

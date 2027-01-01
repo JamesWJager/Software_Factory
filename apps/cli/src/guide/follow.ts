@@ -29,7 +29,7 @@ const stateOf = ({ labels }: Issue) => {
  */
 type News = { text: string; page?: "ticket" | "pull request" };
 const merge: News = {
-	text: "It is ready for you. Look at the change, and merge it here. It can take the factory up to an hour to notice:",
+	text: "It is ready for you. Look at the change, and merge it here. Then write any comment there, so that the factory notices at once:",
 	page: "pull request",
 };
 const news: Record<Exclude<TicketState, "completed">, News> = {
@@ -80,7 +80,8 @@ async function askForPull(
 		};
 	return (await factoryPulls(project, "closed")).find(isOurs)?.isMerged
 		? {
-				text: "It is merged, but the factory has not noticed yet. That can take up to an hour.",
+				text: "It is merged, but the factory has not noticed yet. It looks within the hour, or at once when somebody writes a comment here:",
+				address: ticketPage(project, ticket),
 			}
 		: { text, address: ticketPage(project, ticket) };
 }

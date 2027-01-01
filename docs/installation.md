@@ -67,7 +67,7 @@ The last step asks two separate questions, and you can answer "not now" or no to
 
 Then the guide follows the ticket and says what happens, such as when you have to approve or merge. You can close it at any time, since the factory goes on without it. Start it again with the same command later, and choose the last step from the list.
 
-**The rule.** The guide offers it once a ticket has worked. That means its pull request is merged, the ticket is closed as completed, and your review App reported on the pull request that it may be merged, which is what the rule waits for. In a project without checks of its own, the factory asks you to close the ticket yourself. With the rule on, nobody can merge before the factory has reported, people included. In a public repository the guide warns you first: the label that [lets your own pull requests through](ticket-lifecycle.md#pull-requests-by-people) depends on an event that GitHub [blocks there by default](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/). If the rule no longer fits your choices, or GitHub refuses, the guide says what to do instead.
+**The rule.** The guide offers it once a ticket has worked. That means its pull request is merged, the ticket is closed as completed, and your review App reported on the pull request that it may be merged, which is what the rule waits for. In a project without checks of its own, the factory asks you to close the ticket yourself. With the rule on, nobody can merge before the factory has reported, people included. Before you answer, the guide says how your own pull requests [get past the rule](ticket-lifecycle.md#pull-requests-by-people), and warns you if the version of the factory in your project can't let them through. If the rule no longer fits your choices, or GitHub refuses, the guide says what to do instead.
 
 Below level 3 there is no rule, and at level 1 there is no ticket either.
 
@@ -96,7 +96,7 @@ pnpm guide ../software-factory-project
 | --- | --- |
 | Every change needs your approval | In step 1, type the number of **Security** and answer `enterprise`. The suggested profile, `team`, asks for it only where it recognizes a protected file by its name. Here it would miss most of the code that decides what may be merged |
 | You merge, never the factory | Keep level 3, which step 1 suggests |
-| The merge rule stays off for now | It would block every pull request that the factory did not open. The label that lets those through depends on an event that GitHub blocks in public repositories by default, so the guide does not offer the rule here |
+| The merge rule comes last | It blocks every pull request that the factory did not open, until you [let it through with a label](ticket-lifecycle.md#pull-requests-by-people). Earlier versions don't notice that label in a public repository. So the guide offers the rule here only after you went through the setup with the version it runs from |
 | The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and say yes to the new files |
 | Small tickets only | Add `ready-for-agent` to small tickets only. Leave out work on what the factory may start, publish or merge |
 

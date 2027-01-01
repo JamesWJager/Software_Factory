@@ -6,18 +6,16 @@ import {
 	parseProjectConfig,
 } from "../../../../packages/config/src/index.js";
 import { mergeCheck } from "../../../../packages/contracts/src/index.js";
-import {
-	readCompatibility,
-	workflowPath,
-} from "../../../../packages/distribution/src/index.js";
+import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
 import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { chooseTicket } from "./first-ticket.js";
 import { follow } from "./follow.js";
 import { offerRule, wayForPeople } from "./merge-rule.js";
 import {
+	type Factory,
 	fetchBranch,
-	isPublic,
+	isOwnProject,
 	type Project,
 	pages,
 	readOnGitHub,
@@ -82,12 +80,16 @@ async function findWorked(project: Project, reviewApp: number | undefined) {
  * The factory's own repository has limits until a release can judge the next one
  * (docs/adr/0013-trusted-predecessor.md). Returns whether a ticket may start.
  */
-function checkOwnLimits(walk: Walk, factory: string, config: ProjectConfig) {
+function checkOwnLimits(
+	walk: Walk,
+	{ repository }: Project,
+	config: ProjectConfig,
+) {
 	walk.say(
 		"This is the factory's own repository. Give it small tickets only, and none about what the factory may start, publish or merge. These are its limits:",
 	);
 	walk.show(
-		`https://github.com/${factory}/blob/main/docs/installation.md#set-the-factory-up-on-its-own-repository`,
+		`https://github.com/${repository}/blob/main/docs/installation.md#set-the-factory-up-on-its-own-repository`,
 	);
 	if (config.securityProfile === "enterprise") return true;
 	walk.warn(
@@ -129,7 +131,7 @@ async function tryTicket(
 	walk: Walk,
 	project: Project,
 	config: ProjectConfig,
-	isFactory: boolean,
+	factory: Factory,
 ): Promise<string[]> {
 	const reviewApp = reviewAppOf(config);
 	const { ruleset } = await readResources(project.client);
@@ -137,7 +139,8 @@ async function tryTicket(
 		reviewApp &&
 		typeof ruleset === "object" &&
 		!ruleset.isActive &&
-		(!isFactory || (await wayForPeople(project)) === "label");
+		(!isOwnProject(project, factory) ||
+			(await wayForPeople(project, factory)) === "label");
 	const offer = canOffer ? ["After that, I offer you the merge rule."] : [];
 	const { goesOn, asking } = await ticketsAtStart(project, config);
 	const begun = [...goesOn, ...asking];
@@ -147,7 +150,7 @@ async function tryTicket(
 			: "A first small ticket shows whether everything works. You see every word of it before it starts.",
 	);
 	const ticket = await chooseTicket(
-		{ walk, project, config, isPublic: await isPublic(project) },
+		{ walk, project, config, isPublic: project.isPublic },
 		begun,
 	);
 	if (ticket === undefined)
@@ -176,7 +179,7 @@ async function tryTicket(
 export async function takeLastStep(
 	walk: Walk,
 	project: Project,
-	factoryRoot: string,
+	factory: Factory,
 ): Promise<string[]> {
 	const config = await readConfig(project);
 	if (config.autonomyLevel < 2) {
@@ -189,16 +192,17 @@ export async function takeLastStep(
 	}
 	const standstill = await findStandstill(walk, project);
 	if (standstill) return [standstill];
-	const { repository: factory } = readCompatibility(factoryRoot);
-	const isFactory = factory.toLowerCase() === project.repository.toLowerCase();
 
 	const worked = await findWorked(project, reviewAppOf(config));
 	if (worked === undefined) {
-		if (isFactory && !checkOwnLimits(walk, factory, config))
+		if (
+			isOwnProject(project, factory) &&
+			!checkOwnLimits(walk, project, config)
+		)
 			return [
 				"Go through the setup again. In step 1, type the number of Security, answer enterprise, and keep level 3.",
 			];
-		const left = await tryTicket(walk, project, config, isFactory);
+		const left = await tryTicket(walk, project, config, factory);
 		if (left.length) return left;
 	} else walk.done(`Ticket #${worked} went all the way, so the factory works`);
 
@@ -206,7 +210,7 @@ export async function takeLastStep(
 	const latest = await readConfig(project);
 	if (reviewAppOf(latest) === undefined) return [];
 	const meanwhile = await findStandstill(walk, project);
-	return meanwhile ? [meanwhile] : offerRule(walk, project, latest, isFactory);
+	return meanwhile ? [meanwhile] : offerRule(walk, project, latest, factory);
 }
 
 export function showWhatIsLeft(walk: Walk, left: string[]) {

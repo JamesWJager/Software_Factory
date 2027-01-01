@@ -1,5 +1,3 @@
-import { parse } from "yaml";
-import { z } from "zod";
 import {
 	activateRuleset,
 	readResources,
@@ -12,30 +10,26 @@ import {
 	rulesetName,
 	turnRulesetOn,
 } from "../../../../packages/installation/src/index.js";
-import { isPublic, type Project, pages, readOnGitHub } from "./project.js";
+import {
+	type Factory,
+	isOwnProject,
+	type Project,
+	pages,
+	readOnGitHub,
+} from "./project.js";
 import { isRuleOn, ruleSteps } from "./settings.js";
 import { lastStepChoice, whenAway } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
-/** How somebody's own pull request gets past the rule, once that is on. */
-export async function wayForPeople(project: Project) {
+/**
+ * How somebody's own pull request gets past the rule, once that is on. In a public
+ * repository GitHub does not report the label, and versions of the factory from
+ * before that do not notice it. Only the version of this guide is sure to.
+ */
+export async function wayForPeople(project: Project, { revision }: Factory) {
 	const workflow = await readOnGitHub(project, workflowPath);
 	if (!workflow.includes(clearingLabel)) return "none";
-	const { on } = z
-		.object({
-			on: z.object({
-				pull_request_target: z
-					.object({ types: z.array(z.string()) })
-					.partial()
-					.nullish(),
-			}),
-		})
-		.parse(parse(workflow));
-	// GitHub blocks this event in public repositories, unless a policy allows it.
-	return (await isPublic(project)) &&
-		on.pull_request_target?.types?.includes("labeled")
-		? "blocked"
-		: "label";
+	return project.isPublic && !workflow.includes(revision) ? "unsure" : "label";
 }
 
 const isOff = `The rule "${rulesetName}" is off, so a pull request can be merged before the factory is done with it.`;
@@ -44,7 +38,7 @@ const comeBack = `To turn it on, start this guide again and choose "${lastStepCh
 /** Says what the rule does here, above all to the person's own pull requests. */
 function explainRule(
 	walk: Walk,
-	{ branch }: Project,
+	{ branch, isPublic }: Project,
 	way: Awaited<ReturnType<typeof wayForPeople>>,
 ) {
 	walk.say(
@@ -52,15 +46,17 @@ function explainRule(
 	);
 	if (way === "label")
 		walk.say(
-			`As an admin, you let each of those through with the label ${clearingLabel}.`,
+			`As an admin, you let each of those through with the label ${clearingLabel}.${
+				isPublic
+					? " Your repository is public, so also write any comment on the pull request, or the factory notices only within the hour. The label can't help pull requests from forks. For one of those, you turn the rule off for a moment."
+					: ""
+			}`,
 		);
-	if (way === "blocked")
+	else
 		walk.warn(
-			`Your own pull requests would most likely be stuck. The label ${clearingLabel} should let them through, but it needs the event pull_request_target, and GitHub blocks that in public repositories unless you allowed it. You would have to turn the rule off for each of them.`,
-		);
-	if (way === "none")
-		walk.warn(
-			"Your own pull requests would be stuck, because the version of the factory in your project has no way to let them through. Go through the setup again first, to get a newer version.",
+			way === "none"
+				? "Your own pull requests would be stuck, because the version of the factory in your project has no way to let them through. Go through the setup again first, to get a newer version."
+				: `Your own pull requests could be stuck. The label ${clearingLabel} should let them through, but in a public repository that needs a recent version of the factory, and your project has another one than this guide. Go through the setup again first, to get the same.`,
 		);
 }
 
@@ -89,7 +85,7 @@ export async function offerRule(
 	walk: Walk,
 	project: Project,
 	config: ProjectConfig,
-	isFactory: boolean,
+	factory: Factory,
 ): Promise<string[]> {
 	const { client } = project;
 	const read = async () =>
@@ -111,13 +107,13 @@ export async function offerRule(
 					: `The rule "${rulesetName}" is missing. Go through the setup again, and I make a new one.`,
 			];
 		}
-		const way = await wayForPeople(project);
+		const way = await wayForPeople(project, factory);
 		explainRule(walk, project, way);
-		if (isFactory && way !== "label") {
+		if (way !== "label" && isOwnProject(project, factory)) {
 			walk.say(
-				"This is the factory's own repository, so I leave the rule off until the label works here.",
+				"This is the factory's own repository, so I leave the rule off until the label is sure to work here.",
 			);
-			return [isOff];
+			return [`${isOff} Go through the setup again, and then I offer it.`];
 		}
 		if (!(await walk.decide(`Should I turn the rule "${rulesetName}" on now?`)))
 			return [`${isOff} ${comeBack}`];

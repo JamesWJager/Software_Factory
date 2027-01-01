@@ -214,7 +214,7 @@ it("stops when somebody closes the ticket", async () => {
 });
 
 it("writes down a ticket of the person's own", async () => {
-	world.repository.private = false;
+	world.repository.visibility = "public";
 	world.write("README.md", "Shop");
 	world.write(".github/CONTRIBUTING.md", "Welcome");
 	world.git("add", "-A");

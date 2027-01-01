@@ -52,6 +52,8 @@ export type Project = {
 	owner: { login: string; isOrganization: boolean };
 	/** The default branch. */
 	branch: string;
+	/** Anybody can read it. GitHub then reports less to its workflows. */
+	isPublic: boolean;
 	client: GitHubClient;
 	/** Reads another repository with the same sign-in. */
 	connect: (repository: string) => GitHubClient;
@@ -142,6 +144,7 @@ const repositorySchema = z.object({
 	full_name: z.string(),
 	default_branch: z.string().min(1),
 	owner: z.object({ login: z.string(), type: z.string() }),
+	visibility: z.string().optional(),
 	permissions: z.object({ admin: z.boolean() }).optional(),
 });
 
@@ -244,6 +247,7 @@ export async function findProject(
 						isOrganization: found.owner.type === "Organization",
 					},
 					branch: found.default_branch,
+					isPublic: found.visibility === "public",
 					client: connect(found.full_name, token),
 					connect: (repository) => connect(repository, token),
 				},
@@ -346,9 +350,11 @@ export async function isOnGitHub(
 	return code === 0;
 }
 
-/** Whether everybody can see the project. Its owner can change that any time. */
-export const isPublic = async ({ client }: Project) =>
-	!(await client.get("", z.object({ private: z.boolean() }))).private;
+/** The copy of the factory that the guide runs from. */
+export type Factory = { root: string; revision: string };
+/** Whether the project is the factory's own repository, which has limits. */
+export const isOwnProject = ({ repository }: Project, { root }: Factory) =>
+	readCompatibility(root).repository.toLowerCase() === repository.toLowerCase();
 
 /** What a file says on the default branch, which is what the factory goes by. */
 export const readOnGitHub = ({ git, branch }: Project, path: string) =>

@@ -20,6 +20,7 @@ import { type Choices, openChoices, settleChoices } from "./choices.js";
 import { showWhatIsLeft, takeLastStep } from "./last-step.js";
 import {
 	checkFolder,
+	type Factory,
 	ignoredFiles,
 	isOnGitHub,
 	type Project,
@@ -35,8 +36,6 @@ import {
 } from "./settings.js";
 import { isFactoryOff, lastStep, numbers, ticketsAtStart } from "./tickets.js";
 import type { Walk } from "./walk.js";
-
-export type Factory = { root: string; revision: string };
 
 async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 	const usual = "CLAUDE_API_KEY";
@@ -418,7 +417,7 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	let left: string[] = [];
 	if (passed !== false) {
 		start(7);
-		left = await takeLastStep(walk, project, factory.root);
+		left = await takeLastStep(walk, project, factory);
 	}
 
 	walk.heading(

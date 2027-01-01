@@ -4,6 +4,7 @@ import {
 	beforeLastStep,
 	comeBack,
 	everything,
+	factoryRevision,
 	files,
 	GuideWorld,
 	keepSaved,
@@ -174,28 +175,37 @@ it("still finds a ticket that worked after another one was deleted", async () =>
 	expect(text).toContain("Ticket #5 went all the way");
 });
 
-it("warns where the label can't help people past the rule", async () => {
-	await worked();
-	world.repository.private = false;
-	const open = await world.walk(comeBack, turnOn("no"));
-	expect(open.text).toContain("would most likely be stuck");
-	expect(open.text).not.toContain("you let each of those through");
-
-	// A factory from before the label.
+/** Another version of the factory is at work than the one of this guide. */
+function changeWorkflow(from: string, to: string) {
 	const path = ".github/workflows/software-factory.yml";
-	world.write(
-		path,
-		world.read(path).replaceAll("skip-factory-review", "nothing"),
-	);
-	world.git("commit", "-qam", "Older");
+	world.write(path, world.read(path).replaceAll(from, to));
+	world.git("commit", "-qam", "Another version");
 	world.git("push", "-q", "origin", "main");
+}
+
+it("says how people get past the rule in a public repository", async () => {
+	await worked();
+	world.repository.visibility = "public";
+	const open = await world.walk(comeBack, turnOn("no"));
+	expect(open.text).toContain("with the label skip-factory-review");
+	expect(open.text).toContain("also write any comment on the pull request");
+	expect(open.text).toContain("can't help pull requests from forks");
+
+	changeWorkflow(factoryRevision, "0".repeat(40));
+	const other = await world.walk(comeBack, turnOn("no"));
+	expect(other.text).toContain("could be stuck");
+	expect(other.text).not.toContain("you let each of those through");
+
+	// A factory from before the label has no way in any repository.
+	world.repository.visibility = "private";
+	changeWorkflow("skip-factory-review", "nothing");
 	const older = await world.walk(comeBack, turnOn("no"));
 	expect(older.text).toContain("would be stuck, because the version");
 });
 
 it("keeps to the limits of the factory's own repository", async () => {
 	world.becomeFactory();
-	world.repository.private = false;
+	world.repository.visibility = "public";
 	const team = await world.walk(...beforeLastStep);
 	expect(team.ending).toBe("finished");
 	expect(team.text).toContain("This is the factory's own repository");
@@ -213,15 +223,15 @@ it("keeps to the limits of the factory's own repository", async () => {
 		later,
 	);
 	expect(text).toContain("Start with one small ticket");
-	expect(text).not.toContain("offer you the merge rule");
 
 	world.github.addIssue(5);
 	world.complete(5);
+	changeWorkflow(factoryRevision, "0".repeat(40));
 	const rule = await world.walk(comeBack);
-	expect(rule.text).toContain("I leave the rule off until the label works");
+	expect(rule.text).toContain("I leave the rule off until the label is sure");
 	expect(enforcement()).toBe("disabled");
 
-	world.repository.private = true;
+	changeWorkflow("0".repeat(40), factoryRevision);
 	await world.walk(comeBack, turnOn("yes"));
 	expect(enforcement()).toBe("active");
 });

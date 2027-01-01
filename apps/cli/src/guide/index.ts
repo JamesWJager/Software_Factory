@@ -10,12 +10,13 @@ import type { Machine } from "./machine.js";
 import {
 	checkFactory,
 	checkFolder,
+	type Factory,
 	findProject,
 	isOnGitHub,
 } from "./project.js";
 import { finishPullRequest } from "./publish.js";
 import { finishRemoval, remove } from "./removal.js";
-import { type Factory, setUp } from "./setup.js";
+import { setUp } from "./setup.js";
 import type { Terminal } from "./terminal.js";
 import { lastStep, lastStepChoice } from "./tickets.js";
 import { createWalk } from "./walk.js";
@@ -91,10 +92,7 @@ export async function guide(input: {
 		if (answer === 1) return remove(walk, project, factory.root, true);
 		if (answer === 2) {
 			walk.heading(lastStep);
-			return showWhatIsLeft(
-				walk,
-				await takeLastStep(walk, project, factory.root),
-			);
+			return showWhatIsLeft(walk, await takeLastStep(walk, project, factory));
 		}
 	}
 	return setUp(walk, project, factory);
