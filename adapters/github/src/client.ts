@@ -157,3 +157,19 @@ export function createClient(options: {
 	};
 }
 export type GitHubClient = ReturnType<typeof createClient>;
+
+/** The same access, which asks before each write whether it may still go on. */
+export const askingBeforeWrites = (
+	client: GitHubClient,
+	mayWrite: () => Promise<unknown>,
+): GitHubClient => ({
+	...client,
+	async mutate(query, input, schema) {
+		await mayWrite();
+		return client.mutate(query, input, schema);
+	},
+	async send(method, path, body, schema) {
+		await mayWrite();
+		return client.send(method, path, body, schema);
+	},
+});

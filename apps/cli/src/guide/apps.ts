@@ -6,6 +6,7 @@ import {
 	checkApp,
 	isAppKey,
 	missingPermissions,
+	namedPermissions,
 } from "../../../../adapters/github/src/auth.js";
 import { trustedEnvironment } from "../../../../packages/distribution/src/index.js";
 import type { SettingName } from "../../../../packages/onboarding/src/index.js";
@@ -48,22 +49,6 @@ const roles = {
 
 const makeKey =
 	'Scroll down to "Private keys" and press "Generate a private key". Your browser saves a file that ends in .pem.';
-
-/** How GitHub's pages name the permissions the factory needs. */
-const permissionNames: Record<string, string> = {
-	checks: "Checks",
-	contents: "Contents",
-	issues: "Issues",
-	pull_requests: "Pull requests",
-	statuses: "Commit statuses",
-};
-const access = { read: "Read-only", write: "Read and write" };
-const listed = (permissions: Record<string, "read" | "write">) =>
-	Object.entries(permissions)
-		.map(
-			([name, level]) => `${permissionNames[name] ?? name}: ${access[level]}`,
-		)
-		.join(", ");
 
 /** The form for a new App on GitHub, filled in as far as GitHub allows. */
 export function newAppPage(project: Project, role: AppRole) {
@@ -212,7 +197,7 @@ function problemOf(
 	const fitsOther = !Object.keys(missingPermissions(other, found.permissions))
 		.length;
 	return {
-		text: `To be your ${label}, App ${appId} still needs these permissions: ${listed(missing)}.${
+		text: `To be your ${label}, App ${appId} still needs these permissions: ${namedPermissions(missing)}.${
 			fitsOther
 				? ` It looks like your ${roles[other].label}. If you mixed them up, stop with Ctrl+C, start again and type the App ID of your ${label}.`
 				: ""
@@ -316,7 +301,13 @@ export async function connectApp(
 			"replace",
 			files.take,
 		);
-		if (!isReplaced) return;
+		if (!isReplaced) {
+			walk.say(
+				`I can't see its permissions either. A newer version of the factory can need more than the one before, so please compare them on its page. It needs: ${namedPermissions(appPermissions(role))}.`,
+			);
+			walk.show(apps);
+			return;
+		}
 	}
 
 	if (!known) {

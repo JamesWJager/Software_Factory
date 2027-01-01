@@ -16,6 +16,11 @@ import {
 	type TicketText,
 	triageTicket,
 } from "../../routing/src/index.js";
+import {
+	HeldBack,
+	type MayWork,
+	unlessHeldBack,
+} from "../../switches/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
 import { clearanceSteps, type Occasion, type Proposals } from "./clearance.js";
 import {
@@ -122,6 +127,8 @@ export function ticketPipeline(options: {
 	base: string;
 	times: Times;
 	nameOf: NameOf;
+	/** Asked before agents start, and before what they made is published. */
+	mayWork: MayWork;
 }) {
 	const {
 		config,
@@ -133,6 +140,7 @@ export function ticketPipeline(options: {
 		base,
 		times,
 		nameOf,
+		mayWork,
 	} = options;
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
@@ -317,7 +325,10 @@ export function ticketPipeline(options: {
 				runId,
 				usage: nothingUsed,
 				detail: messageOf(error),
-				result: { type: "released" },
+				result:
+					error instanceof HeldBack
+						? { type: "stopped", outcome: "infrastructure-failure" }
+						: { type: "released" },
 			});
 			throw error;
 		}
@@ -423,12 +434,28 @@ export function ticketPipeline(options: {
 	): Promise<{ handoff?: Handoff; note: string }> {
 		if (event.kind === "ignored") return react(event, runId);
 		const answer = await react(event, runId).catch(async (error) => {
+			unlessHeldBack(error);
 			// Trouble with one ticket must not keep the others behind.
 			throw Error(await withFollowUps(messageOf(error), runId, event), {
 				cause: error,
 			});
 		});
-		return { ...answer, note: await withFollowUps(answer.note, runId, event) };
+		const note = await withFollowUps(answer.note, runId, event);
+		const { handoff } = answer;
+		if (!handoff) return { note };
+		try {
+			// The last moment before the jobs with the agents start.
+			await mayWork();
+		} catch (error) {
+			const nothing = {
+				usage: nothingUsed,
+				outcome: "infrastructure-failure" as const,
+				detail: messageOf(error),
+			};
+			await stopAll(handoff, () => nothing);
+			throw error;
+		}
+		return { handoff, note };
 	}
 
 	/**
@@ -519,12 +546,44 @@ export function ticketPipeline(options: {
 		const [verdict] = verdicts;
 		if (!run || !verdict || verdicts.length !== handoff.runs.length)
 			throw Error("Every run needs a verdict");
-		return withFollowUps(
-			await (run.request.task === "review"
-				? review.end(handoff, verdicts)
-				: publishChange(run, verdict)),
-			run.request.runId,
-		);
+		try {
+			await mayWork();
+			return await withFollowUps(
+				await (run.request.task === "review"
+					? review.end(handoff, verdicts)
+					: publishChange(run, verdict)),
+				run.request.runId,
+			);
+		} catch (error) {
+			// After a fault, this job can run again and publish what was paid for.
+			if (error instanceof HeldBack && error.reason !== "unreadable")
+				await stopAll(handoff, (index) =>
+					unpublished(verdicts[index] as Verdict, error.message),
+				);
+			throw error;
+		}
+	}
+
+	/** What is recorded about a run whose result was held back. */
+	const unpublished = (verdict: Verdict, reason: string) => ({
+		...verdict.settlement,
+		detail: [
+			...("reason" in verdict ? [`${verdict.reason}.`] : []),
+			`Its result was not published. ${reason}`,
+		].join(" "),
+	});
+	/** Ends runs because the factory may not go on, and publishes nothing. */
+	async function stopAll(
+		{ runs }: Handoff,
+		endOf: (index: number) => Omit<Parameters<typeof factory.stop>[1], "runId">,
+	) {
+		for (const [index, { request }] of runs.entries()) {
+			const { ticket, runId, task } = request;
+			const run = { ...endOf(index), runId };
+			if (task === "review")
+				await factory.finishReview({ ticket, ...run, isStopped: true });
+			else await factory.stop(ticket, run);
+		}
 	}
 
 	/** Publishes only an accepted change of the run that still holds the ticket. */

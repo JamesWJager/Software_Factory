@@ -1,6 +1,7 @@
 import type { ticketOrchestrator } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { ProjectCheck } from "../../contracts/src/index.js";
+import { unlessHeldBack } from "../../switches/src/index.js";
 import { canStillWait, judgeChecks } from "./gate.js";
 
 /** What the project's own checks say after a merge. */
@@ -136,7 +137,10 @@ export function verificationSteps(options: {
 		for (const ticket of await factory.unverified())
 			await verify(ticket, runId).then(
 				(note) => notes.push(note),
-				({ message }: Error) => failures.push({ ticket, message }),
+				(error) => {
+					const { message } = unlessHeldBack(error) as Error;
+					failures.push({ ticket, message });
+				},
 			);
 		return { notes, failures };
 	}

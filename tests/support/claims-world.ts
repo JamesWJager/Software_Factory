@@ -60,6 +60,7 @@ export function setup(settings = "autonomyLevel: 3") {
 				},
 				completePublication: async (_, runId) => published.get(runId),
 			},
+			mayWork: async () => undefined,
 			schedule: async (ticket, work) => void scheduled.push([ticket, work]),
 			now: () => clock.now,
 			wait: async () => {},

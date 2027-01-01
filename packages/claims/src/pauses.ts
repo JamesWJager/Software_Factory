@@ -6,6 +6,7 @@ import {
 	unshownPauses,
 	withPause,
 } from "../../breakers/src/index.js";
+import { unlessHeldBack } from "../../switches/src/index.js";
 import {
 	changeOperations,
 	load,
@@ -45,6 +46,7 @@ export function pauseKeeper(options: {
 			try {
 				return await action();
 			} catch (error) {
+				unlessHeldBack(error);
 				problems.push(error instanceof Error ? error.message : String(error));
 				return undefined;
 			}
