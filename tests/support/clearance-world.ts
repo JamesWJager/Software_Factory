@@ -96,6 +96,13 @@ export async function proposed(
 		report: (action: string, about = pull) =>
 			world.run(event(action, "owner", about)),
 		open: (at: number, ref: string, user?: User) => open(github, at, ref, user),
+		/** GitHub's log of the branches is out of reach. Only an event helps then. */
+		withoutLog: () =>
+			github.refuse("GET", "/activity", () => ({
+				status: 403,
+				headers: {},
+				body: { message: "Resource not accessible by integration" },
+			})),
 		gate: (sha = head()) =>
 			github.checkRuns.findLast(
 				({ name, head_sha }) =>

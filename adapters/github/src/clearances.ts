@@ -23,6 +23,11 @@ const pullSchema = z.object({
 	user: z.object({ login: z.string() }).nullable(),
 	labels: z.array(z.object({ name: z.string() })),
 });
+const moveSchema = z.object({
+	ref: z.string(),
+	after: z.string(),
+	timestamp: z.iso.datetime(),
+});
 const ruleSchema = z.object({
 	type: z.string(),
 	ruleset_source_type: z.string(),
@@ -34,6 +39,9 @@ const ruleSchema = z.object({
 		})
 		.nullish(),
 });
+
+/** What GitHub answers about a log that this App may not see. */
+const unreadable = ["forbidden", "not-found"];
 
 /**
  * Reads what a clearance depends on. `factory` are the logins of the factory's
@@ -60,6 +68,8 @@ export function proposals(
 			return pulls.map((pull) => ({
 				number: pull.number,
 				head: pull.head.sha,
+				branch: pull.head.ref,
+				repository: pull.head.repo?.full_name,
 				isLabeled: pull.labels.some(isClearingLabel),
 				// A check belongs to a commit, so it would clear both.
 				isFromFactory: own.has(pull.head.sha),
@@ -84,6 +94,26 @@ export function proposals(
 				isByAdmin:
 					actor?.type === "User" && !app && (await isAdmin(actor.login)),
 			};
+		},
+
+		async headsOf({ branch, repository }) {
+			if (repository === undefined) return [];
+			const ref = `refs/heads/${branch}`;
+			const source = isHere(repository) ? client : client.at(repository);
+			// GitHub keeps this log itself. Its first page has the latest moves.
+			const moves = await source
+				.get(`/activity?ref=${encodeURIComponent(ref)}`, moveSchema.array())
+				.catch((error) => {
+					if (error instanceof GitHubError && unreadable.includes(error.kind))
+						return [];
+					throw error;
+				});
+			return moves
+				.filter((move) => move.ref === ref)
+				.map(({ after, timestamp }) => ({
+					head: after,
+					since: new Date(timestamp),
+				}));
 		},
 
 		async removeLabel(pullRequest) {

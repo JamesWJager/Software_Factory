@@ -144,6 +144,7 @@ it("does not cover an older commit that somebody puts in its place", async () =>
 
 it("does not take an old event for a new label", async () => {
 	const world = await proposed();
+	world.withoutLog();
 	const first = world.head();
 	// Somebody else added it to the first commit, and that run never worked.
 	const old = world.labeling("owner");
@@ -164,6 +165,7 @@ it("does not take an old event for a new label", async () => {
 
 it("does not take the event of one person for the label of another", async () => {
 	const world = await proposed();
+	world.withoutLog();
 	world.github.permissions.set("triager", "triage");
 	const old = world.labeling("triager");
 	// In the same second, as far as GitHub says.
@@ -188,8 +190,9 @@ it("does not count a label that came before the commit", async () => {
 	expect(world.labels()).toEqual([]);
 });
 
-it("asks for the label again when GitHub never reported it", async () => {
+it("says so when nothing shows which commit got the label", async () => {
 	const world = await proposed();
+	world.withoutLog();
 	world.labeling("owner");
 	await world.tell("schedule");
 	// The run for the label may still be on its way.
@@ -197,7 +200,94 @@ it("asks for the label again when GitHub never reported it", async () => {
 	expect(world.gate()).toBeUndefined();
 	await afterHours(world, 2);
 	expect(world.gate()).toBeUndefined();
+	expectRefusal(world, "GitHub did not tell the factory");
+});
+
+it("needs no event where GitHub's log of the branch can be read", async () => {
+	// In public repositories, GitHub blocks the events of pull requests.
+	const world = await proposed();
+	world.labeling("owner");
+	await world.tell("schedule");
+	expect(passes(world)).toBe(true);
+
+	const late = await proposed();
+	late.labeling("owner");
+	await afterHours(late, 48);
+	expect(passes(late)).toBe(true);
+
+	const comment = await proposed();
+	comment.labeling("owner");
+	await comment.tell("issue_comment", {
+		action: "created",
+		issue: { number: 50, title: "x", body: "x", pull_request: {} },
+	});
+	expect(passes(comment)).toBe(true);
+});
+
+it("takes a clearance back from a commit whose replacement nobody reported", async () => {
+	const world = await proposed();
+	const first = world.head();
+	world.labeling("owner");
+	await world.tell("schedule");
+	expect(passes(world, first)).toBe(true);
+	world.push();
+	await world.tell("schedule");
 	expectRefusal(world, "add the label again");
+	expect(passes(world, first)).toBe(false);
+});
+
+it("goes by when the branch got its commit, not by when the commit was pushed", async () => {
+	const world = await proposed();
+	const hidden = world.push("elsewhere", world.head());
+	world.labeling("owner");
+	world.github.refs.set("refs/heads/feature", hidden);
+	await world.tell("schedule");
+	expect(world.gate(hidden)).toBeUndefined();
+	expectRefusal(world, "add the label again");
+
+	// Within the same second, nobody knows which was first.
+	const close = await proposed();
+	const earlier = close.push("elsewhere", close.head());
+	close.github.refs.set("refs/heads/feature", earlier);
+	close.labeling("owner");
+	await close.tell("schedule");
+	expect(close.gate(earlier)).toBeUndefined();
+});
+
+it("waits when GitHub's log does not know the latest commit yet", async () => {
+	const world = await proposed();
+	const log = world.github.moves.splice(0);
+	world.labeling("owner");
+	await world.tell("schedule");
+	expect(world.gate()).toBeUndefined();
+	expect(world.labels()).toEqual(["skip-factory-review"]);
+	world.github.moves.push(...log);
+	await world.tell("schedule");
+	expect(passes(world)).toBe(true);
+});
+
+it("reads the log of a fork, and never that of a branch here with its name", async () => {
+	const world = await proposed();
+	const at = (after: string) => ({
+		ref: "refs/heads/feature",
+		after,
+		timestamp: world.github.moves[0]?.timestamp ?? "",
+	});
+	Object.assign(world.pull.head, { repo: { full_name: "stranger/shop" } });
+	world.github.forks.set("stranger/shop", [at("e".repeat(40))]);
+	world.labeling("owner");
+	await world.tell("schedule");
+	expect(world.gate()).toBeUndefined();
+	world.github.forks.set("stranger/shop", [at(world.head())]);
+	await world.tell("schedule");
+	expect(passes(world)).toBe(true);
+
+	// Somebody deleted theirs.
+	const gone = await proposed();
+	Object.assign(gone.pull.head, { repo: null });
+	gone.labeling("owner");
+	await gone.tell("schedule");
+	expect(gone.gate()).toBeUndefined();
 });
 
 it("only works for the branch that the merge rule protects", async () => {
@@ -551,6 +641,7 @@ it("clears a commit that another pull request had before", async () => {
 	world.pull.state = "closed";
 	world.github.refs.set("refs/heads/other", world.head());
 	const other = world.open(51, "other");
+	world.later();
 	// The run takes time before it takes the old one back.
 	world.github.beforeNext(
 		"GET",
@@ -644,6 +735,7 @@ it("keeps a label that counts when another clearance of the commit ends meanwhil
 	await world.label("owner");
 	world.github.refs.set("refs/heads/other", world.head());
 	const other = world.open(51, "other");
+	world.later();
 	const event = world.labeling("owner", { about: other });
 	// The first one is closed after this run has looked at it.
 	const head = world.head();
@@ -703,6 +795,7 @@ it("takes clearances back even when its records cannot be read", async () => {
 it("counts the second label where GitHub does not know when a commit came", async () => {
 	const world = await proposed();
 	// A fork, in a project whose workflows never run for it.
+	world.withoutLog();
 	world.github.pushedAt.delete(world.head());
 	await world.label("owner");
 	expectRefusal(world, "add the label again");

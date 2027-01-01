@@ -13,6 +13,9 @@ const levels: Record<string, number> = { read: 1, write: 2 };
  */
 function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 	const level = method === "GET" ? "read" : "write";
+	// An App can read what everybody can, also of a fork.
+	if (!path.startsWith(`/repos/${github.repository}`) && path !== "/graphql")
+		return [];
 	const [, area = "", subject = "", detail = ""] = path
 		.replace(`/repos/${github.repository}`, "")
 		.split(/[/?]/);
@@ -28,7 +31,11 @@ function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 	if ([area, detail].some((part) => /^check-(runs|suites)$/.test(part ?? "")))
 		return ["checks", level];
 	if (detail === "status") return ["statuses", level];
-	if (["git", "compare", "commits", "merges", "dispatches"].includes(area))
+	if (
+		["git", "compare", "commits", "merges", "dispatches", "activity"].includes(
+			area,
+		)
+	)
 		return ["contents", level];
 	// Every App can read what a repository is, its rules and who may use it.
 	if (["", "collaborators", "rules"].includes(area) && level === "read")

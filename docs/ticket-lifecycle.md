@@ -105,6 +105,7 @@ The factory starts its own work by sending the workflow a message with a ticket 
 - `publish` can be run again. It finds what an earlier attempt did, so a ticket keeps one pull request. To repeat the agent's work, use "Re-run all jobs", which claims the ticket anew and is charged like any run.
 - The factory does not start when somebody else has commits on the ticket's branch.
 - GitHub switches off the hourly start in public repositories after 60 days without activity. Turn the workflow on again in the Actions tab.
+- **In a public repository, the factory hears about pull requests later.** GitHub [blocks](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2) the event `pull_request_target` there, which tells the factory about a push, a merge, a closed pull request or the label. Nothing is lost, because the factory finds all of it at its next start: when a named workflow ends, when somebody comments, or within the hour. GitHub lists each blocked event as a failed run of the workflow, which you can ignore. [Why the factory leaves the block in place](adr/0016-clearances.md#where-github-blocks-the-event).
 
 ### Reviews by agents
 
@@ -169,7 +170,7 @@ This is a clearance. The check says who gave it, and that the factory did not re
 - **Taking it back:** take the label off, or close the pull request.
 - **When the label does not count:** the factory takes it off and says why in a comment. That happens when somebody other than an admin added it, when an App did, or when the factory itself opened the pull request.
 
-- **When nothing happens:** the factory has to be running. While its workflow is disabled, the label does nothing.
+- **When nothing happens:** the factory has to be running. While its workflow is disabled, the label does nothing. In a public repository, [the factory does not hear about the label](#from-a-ticket-to-a-pull-request). Write any comment on the pull request, and it looks at once. Otherwise it looks within an hour.
 
 [Who counts](security.md#clearances), and [why it works this way](adr/0016-clearances.md).
 
