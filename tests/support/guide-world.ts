@@ -1,0 +1,399 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { appPermissions } from "../../adapters/github/src/auth.js";
+import type {
+	GitHubRequest,
+	GitHubResponse,
+} from "../../adapters/github/src/http.js";
+import { guide } from "../../apps/cli/src/guide/index.js";
+import type { Machine } from "../../apps/cli/src/guide/machine.js";
+import { Stopped, type Terminal } from "../../apps/cli/src/guide/terminal.js";
+import type { Secret } from "../../packages/secrets/src/index.js";
+import { FakeGitHub } from "./fake-github.js";
+
+const keyPair = () =>
+	generateKeyPairSync("rsa", {
+		modulusLength: 2048,
+		privateKeyEncoding: { type: "pkcs8", format: "pem" },
+		publicKeyEncoding: { type: "spki", format: "pem" },
+	});
+export const engineeringKey = keyPair();
+export const reviewKey = keyPair();
+export const claudeKey = `sk-ant-api03-${"a1B2".repeat(20)}`;
+export const factoryRevision = "f".repeat(40);
+
+type App = {
+	publicKey: string;
+	slug: string;
+	permissions: Record<string, string>;
+	selection: "selected" | "all" | undefined;
+};
+/** What the person answers to the question that fits. */
+export type Answer = [
+	question: RegExp,
+	answer: string | ((world: GuideWorld) => string),
+];
+
+/**
+ * A person at a terminal, a project with its repository, and GitHub. Git is
+ * real. Everything beyond this computer is pretended.
+ */
+export class GuideWorld {
+	readonly github = new FakeGitHub();
+	readonly apps = new Map<number, App>();
+	readonly shown: string[] = [];
+	readonly opened: string[] = [];
+	/** What the GitHub CLI was given to save, by environment and name. */
+	readonly saved = new Map<string, string>();
+	readonly commands: { command: string; args: string[] }[] = [];
+	readonly folder = mkdtempSync(join(tmpdir(), "factory-guide-"));
+	readonly origin = join(this.folder, "origin.git");
+	readonly project = join(this.folder, "project");
+	readonly #settings = join(this.folder, "gitconfig");
+	readonly runs: object[] = [];
+
+	repository = { admin: true, owner: { login: "acme", type: "User" } };
+	comparison: GitHubResponse["body"] = { status: "identical", behind_by: 0 };
+	hasGh = true;
+	isSignedIn = true;
+	factoryChanges = "";
+	credential: Awaited<ReturnType<Machine["checkCredential"]>> = "works";
+	runConclusion = "success";
+
+	constructor() {
+		writeFileSync(
+			this.#settings,
+			`[user]\n\tname = Owner\n\temail = owner@example.com\n[init]\n\tdefaultBranch = main\n[url "${pathToFileURL(this.origin)}"]\n\tinsteadOf = https://github.com/acme/shop.git\n`,
+		);
+		execFileSync("git", ["init", "-q", "--bare", this.origin], {
+			env: this.#environment,
+		});
+		mkdirSync(this.project);
+		this.git("init", "-q");
+		this.write("package.json", '{"dependencies":{"react":"19"}}');
+		this.write(".github/workflows/ci.yml", "name: CI\non: [push]\n");
+		this.git("add", "-A");
+		this.git("commit", "-qm", "Start");
+		this.git("remote", "add", "origin", "https://github.com/acme/shop.git");
+		this.git("push", "-q", "origin", "main");
+	}
+	remove() {
+		rmSync(this.folder, { recursive: true, force: true });
+	}
+
+	get #environment() {
+		return {
+			...process.env,
+			GIT_CONFIG_GLOBAL: this.#settings,
+			GIT_CONFIG_NOSYSTEM: "1",
+			LC_ALL: "C",
+		};
+	}
+	git(...args: string[]) {
+		return execFileSync("git", args, {
+			cwd: this.project,
+			env: this.#environment,
+			encoding: "utf8",
+			stdio: ["pipe", "pipe", "pipe"],
+		}).trim();
+	}
+	write(path: string, text: string) {
+		const target = join(this.project, path);
+		mkdirSync(dirname(target), { recursive: true });
+		writeFileSync(target, text);
+	}
+	read(path: string) {
+		return readFileSync(join(this.project, path), "utf8");
+	}
+	has(path: string) {
+		return existsSync(join(this.project, path));
+	}
+	/** Files on the default branch of GitHub. */
+	get published() {
+		return this.git("ls-tree", "-r", "--name-only", "origin/main").split("\n");
+	}
+	/** Makes GitHub refuse pushes to the default branch, as a rule would. */
+	protectMain() {
+		writeFileSync(
+			join(this.origin, "hooks/update"),
+			'#!/bin/sh\n[ "$1" != refs/heads/main ] || { echo "GH013: Repository rule violations found" >&2; exit 1; }\n',
+			{ mode: 0o755 },
+		);
+	}
+	/** Opens a pull request on GitHub for a branch, or changes its state. */
+	propose(branch: string, state: "open" | "closed" | "merged" = "open") {
+		this.github.pulls.set(1, {
+			number: 1,
+			title: "Files",
+			body: "",
+			state: state === "open" ? "open" : "closed",
+			merged: state === "merged",
+			merge_commit_sha: null,
+			head: { ref: branch, sha: "a".repeat(40) },
+			base: { ref: "main" },
+			user: { login: "owner", type: "User" },
+		});
+	}
+	/** Merges a branch on GitHub into one new commit. */
+	squash(branch: string) {
+		this.propose(branch, "merged");
+		const git = (...args: string[]) =>
+			execFileSync("git", ["-C", this.origin, ...args], {
+				env: this.#environment,
+				encoding: "utf8",
+			}).trim();
+		const commit = git(
+			...["-c", "user.name=GitHub", "-c", "user.email=github@example.com"],
+			...["commit-tree", `${branch}^{tree}`, "-p", "main", "-m", "Merged"],
+		);
+		git("update-ref", "refs/heads/main", commit);
+	}
+	/** Lets commits fail here, as a check of the project's own would. */
+	refuseCommits(isRefused: boolean) {
+		const hook = join(this.project, ".git/hooks/pre-commit");
+		if (isRefused)
+			writeFileSync(hook, "#!/bin/sh\necho no >&2\nexit 1\n", { mode: 0o755 });
+		else rmSync(hook);
+	}
+	commit(message: string, ...files: string[]) {
+		this.git("add", "-A", "--", ...files);
+		this.git("commit", "-qm", message);
+	}
+	saveKey(name: string, { privateKey }: { privateKey: string }) {
+		const path = join(this.folder, `${name}.private-key.pem`);
+		writeFileSync(path, privateKey);
+		return path;
+	}
+	/** An App as its owner created it, installed the way the guide asks. */
+	addApp(id: number, role: "engineering" | "review", over: Partial<App> = {}) {
+		const { publicKey } = role === "engineering" ? engineeringKey : reviewKey;
+		this.apps.set(id, {
+			publicKey,
+			slug: `acme-${role}`,
+			permissions: { metadata: "read", ...appPermissions(role) },
+			selection: "selected",
+			...over,
+		});
+	}
+
+	#installation(token: Secret | undefined): GitHubResponse {
+		const [header = "", body = "", signature = ""] =
+			token?.reveal().split(".") ?? [];
+		const answer = (status: number, body: object) => ({
+			status,
+			headers: {},
+			body,
+		});
+		const id = Number(
+			JSON.parse(Buffer.from(body, "base64url").toString()).iss,
+		);
+		const app = this.apps.get(id);
+		const isSigned =
+			app &&
+			verify(
+				"RSA-SHA256",
+				Buffer.from(`${header}.${body}`),
+				createPublicKey(app.publicKey),
+				Buffer.from(signature, "base64url"),
+			);
+		if (!isSigned)
+			return answer(401, { message: "A JSON web token could not be decoded" });
+		return app.selection
+			? answer(200, {
+					id: 99,
+					app_id: id,
+					app_slug: app.slug,
+					suspended_at: null,
+					permissions: app.permissions,
+					repository_selection: app.selection,
+				})
+			: answer(404, { message: "Not Found" });
+	}
+
+	async #answer(request: GitHubRequest): Promise<GitHubResponse> {
+		const { method, path } = request;
+		const answer = (body: unknown, status = 200) => ({
+			status,
+			headers: {},
+			body,
+		});
+		const factory = "/repos/JamesWJager/Software_Factory";
+		if (path === factory) return answer({ default_branch: "main" });
+		if (path === `${factory}/compare/main...${factoryRevision}`)
+			return this.comparison === undefined
+				? answer({ message: "Not Found" }, 404)
+				: answer(this.comparison);
+		if (path === "/repos/acme/shop/installation")
+			return this.#installation(request.token);
+		const { admin, owner } = this.repository;
+		if (path === "/repos/acme/shop" && method === "GET")
+			return answer({
+				full_name: "acme/shop",
+				default_branch: "main",
+				owner,
+				permissions: { admin },
+			});
+		const workflow = "/repos/acme/shop/actions/workflows/software-factory.yml";
+		if (path === `${workflow}/dispatches`) {
+			this.github.requests.push({ method, path, body: request.body });
+			this.runs.unshift({
+				id: this.runs.length + 1,
+				status: "completed",
+				conclusion: this.runConclusion,
+				html_url: "https://github.com/acme/shop/actions/runs/7",
+			});
+			return answer(undefined, 204);
+		}
+		if (path.startsWith(`${workflow}/runs?`))
+			return answer({ workflow_runs: this.runs.slice(0, 1) });
+		return this.github.transport(request);
+	}
+
+	readonly machine: Machine = {
+		platform: process.platform,
+		home: this.folder,
+		nodeVersion: "24.1.0",
+		run: async (command, args, { cwd, input = "" } = {}) => {
+			this.commands.push({ command, args });
+			const ended = (code: number | undefined, stdout = "", stderr = "") => ({
+				code,
+				stdout,
+				stderr,
+			});
+			if (command === "gh") {
+				if (!this.hasGh) return ended(undefined);
+				if (args[0] === "--version") return ended(0, "gh version 2");
+				if (args[0] === "auth")
+					return this.isSignedIn
+						? ended(0, "gho_ownertoken0123456789\n")
+						: ended(1, "", "no oauth token");
+				const [, , name = "", , environment = ""] = args;
+				this.saved.set(`${environment}/${name}`, input);
+				const found = this.github.environments.get(environment);
+				if (!found) return ended(1, "", "HTTP 404: Not Found");
+				if (!found.secrets.includes(name)) found.secrets.push(name);
+				return ended(0);
+			}
+			if (cwd === process.cwd()) return ended(0, this.factoryChanges);
+			const { status, stdout, stderr } = spawnSync(command, args, {
+				cwd,
+				env: this.#environment,
+				input,
+				encoding: "utf8",
+			});
+			return ended(status ?? 1, stdout, stderr);
+		},
+		open: (address) => {
+			this.opened.push(address);
+		},
+		github: (request) => this.#answer(request),
+		checkCredential: async () => this.credential,
+		wait: async () => {},
+		now: () => new Date("2027-03-10T12:00:00Z"),
+	};
+
+	/**
+	 * Lets somebody walk through the guide. Every question has to be expected, in
+	 * this order. After the last answer the person presses Ctrl+C.
+	 */
+	async walk(...answers: Answer[]) {
+		const from = this.shown.length;
+		const show = (text = "") => {
+			this.shown.push(text);
+		};
+		const ask = async (question: string) => {
+			show(question);
+			const next = answers.shift();
+			if (!next) throw new Stopped();
+			if (!next[0].test(question))
+				throw Error(
+					`Expected ${next[0]}, but was asked:\n${this.shown.slice(-6).join("\n")}`,
+				);
+			return typeof next[1] === "string" ? next[1] : next[1](this);
+		};
+		const terminal: Terminal = {
+			heading: show,
+			say: show,
+			steps: (texts) => texts.forEach(show),
+			list: (texts) => texts.forEach(show),
+			show,
+			done: (text) => show(`✓ ${text}`),
+			warn: (text) => show(`! ${text}`),
+			ask,
+			askSecret: ask,
+		};
+		let ending: "finished" | "stopped" = "finished";
+		await guide({
+			terminal,
+			machine: this.machine,
+			factory: { root: process.cwd(), revision: factoryRevision },
+			project: this.project,
+		}).catch((error) => {
+			if (!(error instanceof Stopped)) throw error;
+			show(error.message);
+			ending = "stopped";
+		});
+		if (answers.length)
+			throw Error(`Never asked: ${answers.map(([q]) => q).join(", ")}`);
+		return { ending, text: this.shown.slice(from).join("\n") };
+	}
+}
+
+// What a person answers on the way, in the usual order.
+export const workflow = ".github/workflows/software-factory.yml";
+export const installed = [
+	".factory/config.yml",
+	".factory/factory.lock",
+	".factory/installation.json",
+	workflow,
+];
+export const suggested: Answer = [/use these choices/, ""];
+export const github: Answer = [/create this on GitHub/, "yes"];
+/** A new App: form, ID, key file, and its deletion. */
+export const newApp = (
+	id: number,
+	role: "engineering" | "review",
+	key: { privateKey: string },
+): Answer[] => [
+	[/already have an App/, ""],
+	[/open it in your browser/, ""],
+	[/Type the App ID/, String(id)],
+	[/\.pem file/, (world) => world.saveKey(role, key)],
+	[/delete .*pem/, "yes"],
+];
+export const engineering = newApp(11, "engineering", engineeringKey);
+export const review = newApp(22, "review", reviewKey);
+export const claude: Answer[] = [
+	[/number/, "1"],
+	[/open it in your browser/, ""],
+	[/Paste it here/, claudeKey],
+];
+export const files: Answer = [/Should I do that/, "yes"];
+export const rule: Answer = [/create this on GitHub/, "yes"];
+export const test: Answer = [/Should I start it/, "yes"];
+export const everything = [
+	suggested,
+	github,
+	...engineering,
+	...review,
+	...claude,
+	files,
+	rule,
+	test,
+];
+export const keepSaved: Answer[] = [
+	[/keep both/, ""],
+	[/keep both/, ""],
+	[/keep it/, ""],
+];

@@ -38,7 +38,7 @@ import {
 	configure,
 	proposeChoices,
 	type SettingName,
-	settings,
+	settingNames,
 } from "../../../packages/onboarding/src/index.js";
 import {
 	approvalCategories,
@@ -51,6 +51,9 @@ import {
 } from "../../../packages/registry/src/index.js";
 import { Secret } from "../../../packages/secrets/src/index.js";
 import { simulate } from "../../../packages/simulation/src/index.js";
+import { guide } from "./guide/index.js";
+import { machine } from "./guide/machine.js";
+import { createTerminal, Stopped } from "./guide/terminal.js";
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
@@ -74,7 +77,6 @@ function readJson(path: string) {
 	}
 }
 
-const settingNames = Object.keys(settings) as SettingName[];
 const text = { type: "string" } as const;
 const flag = { type: "boolean" } as const;
 
@@ -180,6 +182,36 @@ const commands: Record<
 	string,
 	{ usage: string; run: (args: string[]) => void | Promise<void> }
 > = {
+	guide: {
+		usage: "guide [project]",
+		run: async (args) => {
+			const { positionals } = parseArgs({ args, allowPositionals: true });
+			if (!process.stdin.isTTY || !process.stdout.isTTY)
+				throw Error(
+					"The guide talks with a person, so it needs a terminal. For scripts, use setup, provision, doctor and uninstall",
+				);
+			try {
+				await guide({
+					terminal: createTerminal(),
+					machine,
+					factory: { root: factoryRoot(), revision: factoryRevision() },
+					project: positionals[0],
+				});
+			} catch (error) {
+				if (error instanceof Stopped)
+					console.log(`\n${error.message || "Stopped."}`);
+				else {
+					console.error(
+						`\n${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+				console.log(
+					"What we finished stays. Start the guide again to go on from there.",
+				);
+				process.exitCode = error instanceof Stopped ? 130 : 1;
+			}
+		},
+	},
 	validate: {
 		usage: "validate",
 		run: () => {

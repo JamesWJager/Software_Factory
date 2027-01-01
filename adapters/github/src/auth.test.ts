@@ -3,7 +3,13 @@ import { inspect } from "node:util";
 import { expect, it } from "vitest";
 import { parseProjectConfig } from "../../../packages/config/src/index.js";
 import { Secret } from "../../../packages/secrets/src/index.js";
-import { authenticate, loadIdentity } from "./auth.js";
+import {
+	appPermissions,
+	authenticate,
+	checkApp,
+	loadIdentity,
+	missingPermissions,
+} from "./auth.js";
 import type { GitHubRequest, Transport } from "./http.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
@@ -276,4 +282,53 @@ it("reports an outage the same way as every other request", async () => {
 		throw Error("socket hang up");
 	};
 	await expect(connect(down)).rejects.toMatchObject({ kind: "unavailable" });
+});
+
+it("names every permission an App needs, for all its purposes", () => {
+	// The documentation lists the same ones for the owner.
+	expect(appPermissions("engineering")).toEqual({
+		checks: "read",
+		contents: "write",
+		issues: "write",
+		pull_requests: "write",
+		statuses: "read",
+	});
+	expect(appPermissions("review")).toEqual({
+		checks: "write",
+		contents: "read",
+		pull_requests: "write",
+		statuses: "read",
+	});
+	const { issues, ...rest } = appPermissions("engineering");
+	expect(issues).toBe("write");
+	expect(
+		missingPermissions("engineering", { ...rest, issues: "read" }),
+	).toEqual({ issues: "write" });
+	// More than needed is no reason to send somebody back.
+	expect(missingPermissions("review", { ...rest, checks: "write" })).toEqual(
+		{},
+	);
+});
+
+it.each([
+	[401, "wrong-key"],
+	[404, "not-installed"],
+])("takes the answer %i to an App's signature as %s", async (status, answer) => {
+	const requests: GitHubRequest[] = [];
+	const found = await checkApp({
+		transport: async (request) => {
+			requests.push(request);
+			return { status, headers: {}, body: { message: "No" } };
+		},
+		appId: 11,
+		privateKey: new Secret(privateKey),
+		repository: "acme/shop",
+		now: () => now,
+	});
+	expect(found).toEqual({ status: answer });
+	// It only looks, and the key itself never leaves.
+	expect(requests.map(({ method, path }) => [method, path])).toEqual([
+		["GET", "/repos/acme/shop/installation"],
+	]);
+	expect(requests[0]?.token?.reveal()).not.toContain("PRIVATE KEY");
 });

@@ -1,0 +1,175 @@
+import {
+	provision,
+	readResources,
+} from "../../../../adapters/github/src/provisioning.js";
+import type { ProjectConfig } from "../../../../packages/config/src/index.js";
+import {
+	planProvisioning,
+	renderProvisioning,
+	rulesetName,
+	turnRulesetOn,
+} from "../../../../packages/installation/src/index.js";
+import type { Secret } from "../../../../packages/secrets/src/index.js";
+import { type Project, pages, reasonOf } from "./project.js";
+import type { Walk } from "./walk.js";
+
+/** GitHub blocks a branch that waits for a factory that is not there. */
+export async function turnRuleOff(walk: Walk, project: Project, why: string) {
+	await walk.untilFixed(async () => {
+		const { ruleset } = await readResources(project.client);
+		if (typeof ruleset === "string" || !ruleset.isActive) return undefined;
+		return {
+			text: `The rule "${rulesetName}" is on. ${why}`,
+			steps: [
+				`Open "${rulesetName}" in the list on the page.`,
+				'Set "Enforcement status" to Disabled.',
+				'Scroll down and press "Save changes". Without that, nothing changes.',
+			],
+			page: pages(project).rules,
+		};
+	});
+}
+
+/**
+ * Creates the labels, environments and rule that are missing, after a yes to
+ * exactly these. It never changes one that exists.
+ */
+export async function prepareGitHub(
+	walk: Walk,
+	project: Project,
+	config: ProjectConfig,
+) {
+	const { client, repository } = project;
+	for (;;) {
+		const plan = planProvisioning(config, await readResources(client));
+		const missing = plan.resources.filter(({ action }) => action === "create");
+		const badPlace = plan.resources.find(
+			({ kind, action }) => kind === "environment" && action === "manual",
+		);
+		if (badPlace) {
+			walk.warn(`Environment ${badPlace.name}: ${badPlace.step}.`);
+			walk.say(
+				"I can't go on without a safe place for the keys. On a private repository, environments need a paid plan of GitHub.",
+			);
+			await walk.openPage(
+				pages(project).environments,
+				"The environments of your project",
+			);
+			await walk.pause("Press Enter to look again, or Ctrl+C to stop.");
+			continue;
+		}
+		const rule = plan.resources.find(({ kind }) => kind === "ruleset");
+		if (config.identities.review && rule?.action === "manual") {
+			const { ruleset } = await readResources(client);
+			if (typeof ruleset === "object" && rule.step !== turnRulesetOn) {
+				await walk.explain({
+					text: `The rule "${rulesetName}" does not fit your choices.`,
+					steps: [
+						`${rule.step}.`,
+						"Or delete the rule on that page, and I make a new one.",
+					],
+					page: pages(project).rules,
+				});
+				await walk.pause("Press Enter when that is done, and I'll look again.");
+				continue;
+			}
+			if (ruleset === "not-offered") walk.warn(`${rule.step}.`);
+		}
+		if (!missing.length) {
+			walk.done(`${repository} has every setting the factory needs`);
+			return;
+		}
+		const labels = missing.filter(({ kind }) => kind === "label");
+		walk.say("This is missing on GitHub, and I can create it:");
+		walk.list([
+			...(labels.length
+				? [
+						`${labels.length} labels that show where a ticket stands: ${labels.map(({ name }) => name).join(", ")}`,
+					]
+				: []),
+			...missing
+				.filter(({ kind }) => kind !== "label")
+				.map(
+					({ kind, name, description }) =>
+						`${kind === "ruleset" ? "Rule" : "Environment"} ${name}: ${description}`,
+				),
+		]);
+		walk.say("Nothing that exists is changed.");
+		if (
+			!(await walk.approve("Should I create this on GitHub?", () =>
+				renderProvisioning(plan),
+			))
+		)
+			walk.stop("Nothing was created on GitHub.");
+		const { refused } = await provision({
+			client,
+			config,
+			approval: plan.digest,
+		});
+		if (!refused.length) {
+			walk.done("Created, and checked on GitHub");
+			return;
+		}
+		for (const { kind, name, reason } of refused)
+			walk.warn(`GitHub refused ${kind} ${name}: ${reason}`);
+		if (refused.every(({ kind }) => kind === "ruleset")) {
+			walk.say(
+				`Without the rule, GitHub lets people merge before the factory is done. Merge only when the check "Factory / merge-eligibility" has passed. GitHub offers such rules for public repositories and with its paid plans.`,
+			);
+			return;
+		}
+		walk.say(
+			"On a private repository, environments need a paid plan of GitHub. Without them any branch could read your keys, so I can't go on.",
+		);
+		await walk.pause("Press Enter to try again, or Ctrl+C to stop.");
+	}
+}
+
+/** Whether GitHub holds a secret. Nobody can read its value, not even you. */
+export async function hasSecret(
+	project: Project,
+	environment: string,
+	name: string,
+) {
+	const { environments } = await readResources(project.client);
+	return Boolean(
+		environments
+			?.find((found) => found.name.toLowerCase() === environment)
+			?.secrets?.includes(name),
+	);
+}
+
+/** Hands a secret to the GitHub CLI, which encrypts it before it is sent. */
+export async function saveSecret(
+	walk: Walk,
+	project: Project,
+	{
+		environment,
+		name,
+		value,
+	}: { environment: string; name: string; value: Secret },
+) {
+	await walk.untilFixed(async () => {
+		const saved = await walk.machine.run(
+			"gh",
+			[
+				"secret",
+				"set",
+				name,
+				"--env",
+				environment,
+				"--repo",
+				`github.com/${project.repository}`,
+			],
+			{ input: value.reveal() },
+		);
+		if (saved.code !== 0)
+			return {
+				text: `GitHub did not take ${name}. It said: ${reasonOf(saved, [value])}`,
+			};
+		return (await hasSecret(project, environment, name))
+			? undefined
+			: { text: `GitHub does not show ${name} in ${environment} yet.` };
+	});
+	walk.done(`Saved on GitHub as ${name}, in the environment ${environment}`);
+}

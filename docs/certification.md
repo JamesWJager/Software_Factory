@@ -39,6 +39,7 @@ Record an excerpt for each result, and the commit it is about. Take out names, k
 | Check | Do | Expect |
 | --- | --- | --- |
 | Clean installation | Prepare as above, from a fresh clone | `doctor` exits with 0 |
+| Guided setup and removal | In a second empty repository, run `pnpm guide <project>`. Stop it once and start it again. Then remove the factory with it. Do this on Windows too | It ends with a passed test on GitHub, asks for nothing twice, and leaves no file of the factory behind |
 | Repository discovery | `discover <project>` | It names TypeScript, the test command and the file of the `CI` workflow |
 | Team and skill resolution | `team <project>` | It lists every agent with its skills and no error |
 | GitHub App authentication | Start the workflow by hand | The `decide` job ends without an error |

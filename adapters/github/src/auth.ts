@@ -47,6 +47,26 @@ export const purposes = {
 >;
 export type Purpose = keyof typeof purposes;
 
+/** Every permission one App needs, for all its purposes together. */
+export function appPermissions(identity: IdentityName) {
+	const needed = new Map<string, Level>();
+	for (const purpose of Object.values(purposes)) {
+		if (purpose.identity !== identity) continue;
+		for (const [name, level] of Object.entries(purpose.permissions))
+			if (needed.get(name) !== "write") needed.set(name, level);
+	}
+	return Object.fromEntries([...needed].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+/** Whether a text is a whole private key of the kind GitHub gives an App. */
+export function isAppKey(text: string) {
+	try {
+		return createPrivateKey(text).asymmetricKeyType === "rsa";
+	} catch {
+		return false;
+	}
+}
+
 /** Reads an App's key from the environment of a trusted job. */
 export function loadIdentity(
 	config: ProjectConfig,
@@ -58,11 +78,8 @@ export function loadIdentity(
 	const value = secrets[identity.privateKeySecret];
 	if (!value?.trim())
 		throw Error(`Secret ${identity.privateKeySecret} is not set`);
-	try {
-		if (createPrivateKey(value).asymmetricKeyType !== "rsa") throw Error();
-	} catch {
+	if (!isAppKey(value))
 		throw Error(`Secret ${identity.privateKeySecret} is not a private key`);
-	}
 	return { appId: identity.appId, privateKey: new Secret(value) };
 }
 
@@ -91,6 +108,10 @@ const installationSchema = z.object({
 	app_slug: z.string().min(1),
 	suspended_at: z.string().nullish(),
 });
+const reachSchema = installationSchema.extend({
+	permissions: z.record(z.string(), z.string()),
+	repository_selection: z.string(),
+});
 const grantSchema = z.object({
 	token: z.string().min(1),
 	expires_at: z.iso.datetime(),
@@ -98,6 +119,68 @@ const grantSchema = z.object({
 	repository_selection: z.string(),
 	repositories: z.array(z.object({ full_name: z.string() })).optional(),
 });
+
+/** What an App with these permissions lacks to act as this identity. */
+export const missingPermissions = (
+	identity: IdentityName,
+	granted: Record<string, string>,
+) =>
+	Object.fromEntries(
+		Object.entries(appPermissions(identity)).filter(
+			([name, level]) => granted[name] !== level && granted[name] !== "write",
+		),
+	);
+
+export type AppCheck =
+	| { status: "wrong-key" | "not-installed" | "suspended" }
+	| {
+			status: "installed";
+			slug: string;
+			/** What its owner lets it do there, as GitHub names it. */
+			permissions: Record<string, string>;
+			/** Whether its owner gave it every repository of the account. */
+			isEverywhere: boolean;
+	  };
+
+/**
+ * Signs in as an App to see whether a key belongs to it and how it is installed
+ * on a repository. It gets no token and changes nothing. The key only signs the
+ * request, so it never leaves this computer.
+ */
+export async function checkApp(input: {
+	transport: Transport;
+	appId: number;
+	privateKey: Secret;
+	repository: string;
+	now: () => Date;
+}): Promise<AppCheck> {
+	const { transport, appId, privateKey, repository, now } = input;
+	const { owner, name } = parseRepository(repository);
+	const token = appToken(appId, privateKey, now());
+	const path = `/repos/${owner}/${name}/installation`;
+	const found = await exchange(
+		transport,
+		{ method: "GET", path, token },
+		reachSchema,
+		now(),
+	).catch((error) => {
+		if (!(error instanceof GitHubError)) throw error;
+		if (error.kind === "unauthorized") return "wrong-key" as const;
+		if (error.kind === "not-found") return "not-installed" as const;
+		throw error;
+	});
+	if (typeof found === "string") return { status: found };
+	const { data } = found;
+	if (data.app_id !== appId)
+		throw Error("GitHub answered for an unexpected App");
+	if (data.suspended_at) return { status: "suspended" };
+	return {
+		status: "installed",
+		slug: data.app_slug,
+		permissions: data.permissions,
+		isEverywhere: data.repository_selection === "all",
+	};
+}
 
 const hour = 3_600_000;
 const minute = 60_000;

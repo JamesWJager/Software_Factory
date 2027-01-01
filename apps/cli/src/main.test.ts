@@ -247,7 +247,7 @@ it.concurrent("sets a project up without prompts once its exact plan is approved
 
 it.concurrent("asks the same choices interactively and writes only after a yes", async () => {
 	const { project, run } = setupProject("setup-interactive");
-	const answers = "\n\n2\n\n\n\n\nCLAUDE_KEY\n\n\n\n";
+	const answers = "\n\n2\n\n\n\n\nCLAUDE_KEY\n\n\n\n\n";
 	const flags = ["--autonomy-level", "2", "--provider-secret", "CLAUDE_KEY"];
 	const supplied = digestOf((await run(["plan", ...flags])).stdout);
 	const refused = await run(["setup", "--interactive"], `${answers}no\n`);
@@ -428,4 +428,12 @@ it.concurrent("previews GitHub settings with the owner's token and changes nothi
 	expect(preview.stdout).toContain("files that setup wrote to trunk");
 	expect(preview.stdout).toMatch(/provision again with --approve [a-f0-9]{64}/);
 	expect(preview.stdout).not.toContain("ghp_owner");
+});
+
+it.concurrent("guides only a person at a terminal", async () => {
+	const { project, run } = setupProject("guide");
+	const result = await run(["guide", project], "yes\n");
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain("it needs a terminal");
+	expect(readdirSync(project)).toEqual(["package.json"]);
 });

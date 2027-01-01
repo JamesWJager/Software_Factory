@@ -65,6 +65,22 @@ it("suggests leaving out specialists for technology the project lacks", () => {
 	]);
 });
 
+it("suggests waiting for the workflows that check the project", () => {
+	const workflow = (name: string) => `.github/workflows/${name}.yml`;
+	expect(
+		propose({
+			[workflow("ci")]: "name: CI\non: [push, pull_request]",
+			[workflow("lint")]: "name: Lint\non: {pull_request: {}}",
+			[workflow("again")]: "name: CI\non: push",
+			[workflow("nightly")]: "name: Nightly\non: {schedule: []}",
+			[workflow("unnamed")]: "on: push",
+			[workflow("two")]: 'name: "Build, test"\non: push',
+			[workflow("broken")]: "name: [",
+			[workflow("software-factory")]: "name: Own\non: push",
+		}),
+	).toEqual(parseProjectConfig("checks: {workflows: [CI, Lint]}"));
+});
+
 it("suggests nothing when there is no evidence to go on", () => {
 	expect(propose({})).toEqual(parseProjectConfig("{}"));
 	expect(propose({ "package.json": "{" }).disabledAgents).toBeUndefined();
@@ -89,6 +105,7 @@ it("gives the same configuration for the same answers, asked or supplied", async
 		"engineering-app-id": "11",
 		"review-app-id": "22",
 		"require-up-to-date": "Yes",
+		"ci-workflows": "CI, Lint",
 	});
 	const { ask, tell } = person(
 		"",
@@ -102,11 +119,12 @@ it("gives the same configuration for the same answers, asked or supplied", async
 		"11",
 		"22",
 		"yes",
+		"CI, Lint",
 	);
 	expect(await askChoices(base, ask, tell)).toEqual(supplied);
 	expect(supplied).toEqual(
 		parseProjectConfig(
-			"{securityProfile: enterprise, autonomyLevel: 3, disabledAgents: [css, react], budgets: {maxAttempts: 2, maxCostPerTicket: 4.5}, credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}, pullRequests: {requireUpToDate: true}}",
+			"{securityProfile: enterprise, autonomyLevel: 3, disabledAgents: [css, react], budgets: {maxAttempts: 2, maxCostPerTicket: 4.5}, credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}, pullRequests: {requireUpToDate: true}, checks: {workflows: [CI, Lint]}}",
 		),
 	);
 });
@@ -115,7 +133,7 @@ it("keeps every current choice when each question is left blank", async () => {
 	const base = parseProjectConfig(
 		"{autonomyLevel: 2, disabledAgents: [css], execution: {model: some-model}, budgets: {maxTokensPerTicket: 9, maxMonthlyAiCost: 20}, identities: {review: {appId: 22, privateKeySecret: KEY}}}",
 	);
-	const { ask, tell, shown } = person(...Array(11).fill(""));
+	const { ask, tell, shown } = person(...Array(12).fill(""));
 	expect(await askChoices(base, ask, tell)).toEqual(base);
 	expect(shown.join("\n")).toContain("[css]");
 	expect(shown.join("\n")).toContain("[none]");
@@ -138,7 +156,7 @@ it("clears an optional choice when told none", () => {
 it("asks again after an answer it cannot accept, without repeating it", async () => {
 	const { ask, tell, shown } = person(
 		...["", "", "9", "2", "", "", "", ""],
-		...["sk-ant-synthetic", "CLAUDE_KEY", "", "", "perhaps", "no"],
+		...["sk-ant-synthetic", "CLAUDE_KEY", "", "", "perhaps", "no", ""],
 	);
 	expect(await askChoices(parseProjectConfig("{}"), ask, tell)).toMatchObject({
 		autonomyLevel: 2,
@@ -154,7 +172,7 @@ it("asks again after an answer it cannot accept, without repeating it", async ()
 it("asks again when a choice does not fit the team", async () => {
 	const base = parseProjectConfig("{}");
 	const { ask, tell, shown } = person(
-		...["", "", "", "raect", "react", "", "", "", "", "", "", ""],
+		...["", "", "", "raect", "react", "", "", "", "", "", "", "", ""],
 	);
 	const check = (config: ProjectConfig) =>
 		void resolveProjectTeam(process.cwd(), project(), config);

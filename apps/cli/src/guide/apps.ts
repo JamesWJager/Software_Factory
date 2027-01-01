@@ -1,0 +1,296 @@
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+	type AppCheck,
+	appPermissions,
+	checkApp,
+	isAppKey,
+	missingPermissions,
+} from "../../../../adapters/github/src/auth.js";
+import { trustedEnvironment } from "../../../../packages/distribution/src/index.js";
+import type { SettingName } from "../../../../packages/onboarding/src/index.js";
+import { Secret } from "../../../../packages/secrets/src/index.js";
+import type { Choices } from "./choices.js";
+import { cleanPath } from "./paths.js";
+import { type Project, pages } from "./project.js";
+import { hasSecret, saveSecret } from "./settings.js";
+import type { Problem, Walk } from "./walk.js";
+
+export type AppRole = "engineering" | "review";
+const roles = {
+	engineering: {
+		setting: "engineering-app-id",
+		suffix: "engineering",
+		secret: "FACTORY_ENGINEERING_KEY",
+		description: "Publishes the changes of the software factory",
+		other: "review",
+	},
+	review: {
+		setting: "review-app-id",
+		suffix: "review",
+		secret: "FACTORY_REVIEW_KEY",
+		description: "Publishes the reviews of the software factory",
+		other: "engineering",
+	},
+} as const satisfies Record<
+	AppRole,
+	{ setting: SettingName; other: AppRole } & Record<string, string>
+>;
+
+/** How GitHub's pages name the permissions the factory needs. */
+const permissionNames: Record<string, string> = {
+	checks: "Checks",
+	contents: "Contents",
+	issues: "Issues",
+	pull_requests: "Pull requests",
+	statuses: "Commit statuses",
+};
+const access = { read: "Read-only", write: "Read and write" };
+const listed = (permissions: Record<string, "read" | "write">) =>
+	Object.entries(permissions)
+		.map(
+			([name, level]) => `${permissionNames[name] ?? name}: ${access[level]}`,
+		)
+		.join(", ");
+
+/** The form for a new App on GitHub, filled in as far as GitHub allows. */
+export function newAppPage(project: Project, role: AppRole) {
+	const { suffix, description } = roles[role];
+	const { login } = project.owner;
+	const query = new URLSearchParams({
+		// Names are unique on all of GitHub, and hold 34 characters at most.
+		name: `${login.slice(0, 33 - suffix.length)}-${suffix}`,
+		description,
+		url: `https://github.com/${project.repository}`,
+		public: "false",
+		webhook_active: "false",
+		...appPermissions(role),
+	});
+	return `${pages(project).newApp}?${query}`;
+}
+
+async function askAppId(
+	walk: Walk,
+	question: string,
+	taken: number | undefined,
+	current?: number,
+) {
+	for (;;) {
+		const answer = (await walk.ask(question)).trim();
+		if (!answer) return current;
+		const id = Number(answer);
+		if (/^Iv/.test(answer))
+			walk.warn(
+				'That is the Client ID. The App ID is the number above it, next to "App ID".',
+			);
+		else if (!/^\d{1,12}$/.test(answer) || id === 0)
+			walk.warn("An App ID is a number, such as 1234567.");
+		else if (id === taken)
+			walk.warn(
+				"That is the App you already connected. The factory needs two different ones, because GitHub lets no App approve its own pull request.",
+			);
+		else return id;
+	}
+}
+
+/** Reads the file GitHub gave out. What it holds is never shown. */
+async function askKey(walk: Walk) {
+	for (;;) {
+		const typed = await walk.ask(
+			"Drag the .pem file into this window, or type its path:",
+		);
+		if (!typed.trim()) continue;
+		if (/-----BEGIN|PRIVATE KEY/.test(typed)) {
+			walk.warn(
+				"That is the key itself. Please give me the file instead, so that the key does not stay on your screen.",
+			);
+			continue;
+		}
+		const path = cleanPath(typed, walk.machine);
+		if (!existsSync(path) || !statSync(path).isFile()) {
+			walk.warn(`There is no file at ${path}.`);
+			continue;
+		}
+		const text = statSync(path).size > 65_536 ? "" : readFileSync(path, "utf8");
+		if (isAppKey(text)) return { path, key: new Secret(text) };
+		walk.warn(
+			"That file holds no key of an App. GitHub's file ends in .pem, and its name has the name of the App in it.",
+		);
+	}
+}
+
+/** What still keeps a signed-in App from doing its part. */
+function problemOf(
+	found: Exclude<AppCheck, { status: "wrong-key" }>,
+	{ repository }: Project,
+	{ role, appId, page }: { role: AppRole; appId: number; page: string },
+): Problem | undefined {
+	if (found.status === "suspended")
+		return {
+			text: `App ${appId} is suspended on ${repository}. End that on the page of its installation.`,
+			page,
+		};
+	if (found.status !== "installed")
+		return {
+			text: `The key is right, but App ${appId} is not installed on ${repository} yet.`,
+			steps: [
+				'Press "Edit" next to the App, then "Install App" on the left.',
+				`Choose "Only select repositories" and pick ${repository}.`,
+			],
+			page,
+		};
+	const missing = missingPermissions(role, found.permissions);
+	if (!Object.keys(missing).length) return undefined;
+	const { other } = roles[role];
+	const fitsOther = !Object.keys(missingPermissions(other, found.permissions))
+		.length;
+	return {
+		text: `App ${appId} still needs these permissions: ${listed(missing)}.${
+			fitsOther
+				? ` It looks like the App for the ${other} part. If you mixed them up, stop with Ctrl+C, start again and type the other App ID.`
+				: ""
+		}`,
+		steps: [
+			'Press "Edit" next to the App, then "Permissions & events" on the left.',
+			'Under "Repository permissions", set what is missing. Then save at the bottom.',
+			'Press "Install App" on the left, then the gear, and accept the new permissions.',
+		],
+		page,
+	};
+}
+
+/** Tries the key until the App can do its part on this project. */
+async function verifyApp(
+	walk: Walk,
+	project: Project,
+	target: { role: AppRole; appId: number; page: string },
+) {
+	const { repository } = project;
+	const { appId, page } = target;
+	let file = await askKey(walk);
+	for (;;) {
+		const found = await checkApp({
+			transport: walk.machine.github,
+			appId,
+			privateKey: file.key,
+			repository,
+			now: walk.machine.now,
+		});
+		if (found.status === "wrong-key") {
+			walk.warn(
+				`GitHub does not accept this key for App ${appId}. It may belong to your other App, or somebody deleted it. A wrong clock on this computer also causes this.`,
+			);
+			file = await askKey(walk);
+			continue;
+		}
+		let problem = problemOf(found, project, target);
+		if (!problem && found.status === "installed" && found.isEverywhere) {
+			walk.warn(
+				`${found.slug} is installed on all your repositories. Whoever gets hold of its key could then change every one of them.`,
+			);
+			if (await walk.confirm("Do you want to limit it? I recommend that."))
+				problem = {
+					text: "This is how to limit it.",
+					steps: [
+						'Press "Edit" next to the App, then "Install App" on the left, then the gear.',
+						`Choose "Only select repositories", pick ${repository} and any other project that uses this App, and save.`,
+					],
+					page,
+				};
+		}
+		if (!problem) {
+			if (found.status === "installed")
+				walk.done(
+					`Signed in as ${found.slug}. It is installed on ${repository} and may do all it needs to`,
+				);
+			return file;
+		}
+		await walk.explain(problem);
+		await walk.pause("Press Enter when that is done, and I'll look again.");
+	}
+}
+
+/** Creates or takes over one App, and saves its key where only the factory can use it. */
+export async function connectApp(
+	walk: Walk,
+	project: Project,
+	choices: Choices,
+	role: AppRole,
+) {
+	const { setting, secret: usualName, other } = roles[role];
+	const { apps } = pages(project);
+	const identity = () => choices.config.identities[role];
+	const secretName = () => identity()?.privateKeySecret ?? usualName;
+	const otherId = choices.config.identities[other]?.appId;
+	const known = identity()?.appId;
+
+	const hasKey = await hasSecret(project, trustedEnvironment, secretName());
+	if (known && hasKey) {
+		walk.done(`App ${known} is chosen, and GitHub has a key for it`);
+		walk.say(
+			"GitHub shows nobody a saved key, so I can't look at it. If you stopped while you replaced it, please replace it again. The test at the end tries it.",
+		);
+		const answer = await walk.ask(
+			"Press Enter to keep both, or type replace for another App or key:",
+		);
+		if (!/^replace$/i.test(answer.trim())) return;
+	}
+
+	let appId = await askAppId(
+		walk,
+		known
+			? `Press Enter to go on with App ${known}, or type the App ID of another one:`
+			: "If you already have an App for this, type its App ID. Otherwise press Enter, and we make one:",
+		otherId,
+		known,
+	);
+	const isNew = appId === undefined;
+	if (isNew) {
+		walk.say("GitHub has a form for this, and I fill it in. On that page:");
+		walk.steps([
+			"If GitHub says the name is taken, choose another one. Any name works.",
+			'Leave everything else as it is, and press "Create GitHub App" at the bottom.',
+			'On the page that follows, copy the number next to "App ID".',
+		]);
+		if (project.owner.isOrganization)
+			walk.say(
+				`Only an owner of ${project.owner.login}, or somebody they let manage its Apps, can create one. If GitHub shows you no form, ask one of them.`,
+			);
+		await walk.openPage(newAppPage(project, role), "The form");
+	}
+	while (appId === undefined)
+		appId = await askAppId(walk, "Type the App ID:", otherId);
+	const answers = { [setting]: String(appId) };
+	// A saved key belongs to the App before, until the new one takes its place.
+	if (!hasKey) await choices.set(answers);
+	walk.say(
+		isNew
+			? "Now two more things, on the same page:"
+			: `Two things on the page of App ${appId}:`,
+	);
+	walk.steps([
+		'Scroll down to "Private keys" and press "Generate a private key". Your browser saves a file that ends in .pem.',
+		`Press "Install App" on the left, then "Install", or the gear if it is installed already. Choose "Only select repositories", pick ${project.repository} and save.`,
+	]);
+	if (!isNew)
+		await walk.openPage(apps, 'Your Apps. Press "Edit" next to the right one');
+	const { path, key } = await verifyApp(walk, project, {
+		role,
+		appId,
+		page: apps,
+	});
+	// Somebody who has to edit a file may take a while, so that comes first.
+	if (choices.isOwn()) await choices.set(answers);
+	await saveSecret(walk, project, {
+		environment: trustedEnvironment,
+		name: secretName(),
+		value: key,
+	});
+	await choices.set(answers);
+	walk.say(
+		"Nobody needs the file any more. You can always make a new key on the page of the App.",
+	);
+	if (await walk.confirm(`Should I delete ${path}?`)) {
+		rmSync(path);
+		walk.done("Deleted");
+	}
+}
