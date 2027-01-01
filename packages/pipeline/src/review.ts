@@ -16,6 +16,7 @@ import {
 	type ChangeOverview,
 	selectReviewers,
 } from "../../routing/src/index.js";
+import { HeldBack } from "../../switches/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
 import { type ChecksVerdict, canStillWait, judgeChecks } from "./gate.js";
 import {
@@ -442,6 +443,7 @@ export function reviewSteps(options: {
 					usage: nothingUsed,
 					detail: messageOf(error),
 					outcome: "infrastructure-failure",
+					isStopped: error instanceof HeldBack,
 				});
 			throw error;
 		}

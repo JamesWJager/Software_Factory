@@ -264,6 +264,16 @@ it("waits when GitHub's log does not know the latest commit yet", async () => {
 	world.github.moves.push(...log);
 	await world.tell("schedule");
 	expect(passes(world)).toBe(true);
+
+	// It still shows the one from before, which is older than the label.
+	const behind = await proposed();
+	const late = behind.github.moves.slice();
+	behind.labeling("owner");
+	const pushed = behind.push();
+	behind.github.moves.splice(0, Number.POSITIVE_INFINITY, ...late);
+	behind.github.pushedAt.delete(pushed);
+	await behind.tell("schedule");
+	expect(behind.gate(pushed)?.conclusion).not.toBe("success");
 });
 
 it("does not go by the log for a fork, whose owner can give its name away", async () => {

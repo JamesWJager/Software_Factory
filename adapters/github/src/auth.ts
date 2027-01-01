@@ -32,6 +32,11 @@ export const purposes = {
 		identity: "engineering",
 		permissions: { checks: "read", contents: "read", statuses: "read" },
 	},
+	/** Reads the switches. Nothing of the factory may ever change one. */
+	"read-switches": {
+		identity: "engineering",
+		permissions: { actions_variables: "read" },
+	},
 	"publish-review": {
 		identity: "review",
 		permissions: {
@@ -57,6 +62,25 @@ export function appPermissions(identity: IdentityName) {
 	}
 	return Object.fromEntries([...needed].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
+
+/** How GitHub's pages name the permissions the factory needs. */
+const permissionNames: Record<string, string> = {
+	actions_variables: "Variables",
+	checks: "Checks",
+	contents: "Contents",
+	issues: "Issues",
+	pull_requests: "Pull requests",
+	statuses: "Commit statuses",
+};
+const levelNames = { read: "Read-only", write: "Read and write" };
+/** Lists permissions with the words a person finds on GitHub's pages. */
+export const namedPermissions = (permissions: Record<string, Level>) =>
+	Object.entries(permissions)
+		.map(
+			([name, level]) =>
+				`${permissionNames[name] ?? name}: ${levelNames[level]}`,
+		)
+		.join(", ");
 
 /** Whether a text is a whole private key of the kind GitHub gives an App. */
 export function isAppKey(text: string) {
@@ -224,10 +248,7 @@ export async function authenticate(input: {
 	if (installation.suspended_at)
 		throw Error(`The ${identity} App is suspended on ${repository}`);
 
-	const needed = Object.entries(permissions)
-		.map(([permission, level]) => `${permission}: ${level}`)
-		.join(", ");
-	const incomplete = `The ${identity} App must be installed with ${needed}`;
+	const incomplete = `The ${identity} App needs these repository permissions: ${namedPermissions(permissions)}. Add what is missing on the page of the App, and accept it where the App is installed on ${repository}.`;
 	const { data: grant } = await exchange(
 		transport,
 		{
