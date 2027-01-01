@@ -10,7 +10,7 @@ Read the [specifications from Foundation through v1.0.0](docs/specs/README.md) f
 
 ## Set it up in your project
 
-You need Node.js 24, pnpm, Git and the GitHub CLI, signed in as an admin of your project's repository.
+You need Node.js 24, pnpm, Git and the GitHub CLI, signed in as an admin of your project's repository. If you use nvm, [switch to the right version](docs/installation.md#set-up-with-the-guide) first.
 
 ```sh
 pnpm install --frozen-lockfile
