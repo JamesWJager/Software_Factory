@@ -62,7 +62,11 @@ export type ReviewPublisher = {
 		summary: string;
 	}): Promise<void>;
 	/** What the project's own checks say about a commit. */
-	checks(head: string, options?: { isNew?: boolean }): Promise<ProjectCheck[]>;
+	checks(
+		head: string,
+		/** `explain` adds why each failed check failed, as far as that is known. */
+		options?: { isNew?: boolean; explain?: boolean },
+	): Promise<ProjectCheck[]>;
 	/** The evidence of every decision under a name, oldest first. */
 	evidence(head: string, name: string): Promise<string[]>;
 	/** When a commit reached the Git host. Infinity when nobody knows. */
@@ -510,7 +514,10 @@ export function reviewSteps(options: {
 	/** The checks of the project that failed on a commit. */
 	const failuresOn = async (head: string) =>
 		options.reviews
-			? judgeChecks(config, await options.reviews.checks(head)).failed
+			? judgeChecks(
+					config,
+					await options.reviews.checks(head, { explain: true }),
+				).failed
 			: [];
 
 	return { begin, end, subject, failuresOn };

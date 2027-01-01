@@ -5,6 +5,7 @@ import { writeAccess } from "./access.js";
 import type { GitHubClient } from "./client.js";
 
 const runSchema = z.object({
+	id: z.number(),
 	name: z.string(),
 	status: z.string(),
 	conclusion: z.string().nullable(),
@@ -12,6 +13,12 @@ const runSchema = z.object({
 		.object({ title: z.string().nullish(), summary: z.string().nullish() })
 		.nullish(),
 	app: z.object({ id: z.number(), slug: z.string().nullish() }).nullable(),
+});
+const annotationSchema = z.object({
+	path: z.string(),
+	start_line: z.number(),
+	annotation_level: z.enum(["failure", "warning", "notice"]).nullable(),
+	message: z.string().nullable(),
 });
 const statusSchema = z.object({
 	context: z.string(),
@@ -43,6 +50,11 @@ const conclusions: Record<string, ProjectCheck["state"]> = {
 };
 /** Time for GitHub to list the checks that a push starts. */
 const settling = 30_000;
+/** The most that the messages of one check take up. */
+const longestMessages = 4_000;
+/** What annotations are called, the most telling first. */
+const levels = { failure: "error", warning: "warning", notice: "notice" };
+const ranks = Object.keys(levels);
 
 /** Reads what a project's own checks and people say about a pull request. */
 export function gateReader(
@@ -52,7 +64,32 @@ export function gateReader(
 ) {
 	const canWrite = writeAccess(client);
 
-	async function list(head: string): Promise<ProjectCheck[]> {
+	/**
+	 * What a check points at, as far as it fits, the errors first. GitHub Actions
+	 * says why a job failed only here. Nothing if it cannot be read, because the
+	 * result of the check counts all the same.
+	 */
+	async function messagesOf(id: number) {
+		const found = await client
+			.list(`/check-runs/${id}/annotations`, annotationSchema)
+			.catch(() => []);
+		const rank = (level: string | null) => ranks.indexOf(level ?? "notice");
+		const text = found
+			.sort((a, b) => rank(a.annotation_level) - rank(b.annotation_level))
+			.flatMap(({ path, start_line: line, annotation_level, message }) => {
+				if (!message) return [];
+				// GitHub names its own folder when it knows no file.
+				const place = path === ".github" ? "" : `, ${path}:${line}`;
+				return `${levels[annotation_level ?? "notice"]}${place}: ${message}`;
+			})
+			.join("\n");
+		const cut = "\n(shortened)";
+		return text.length > longestMessages
+			? text.slice(0, longestMessages - cut.length) + cut
+			: text;
+	}
+
+	async function list(head: string, explain: boolean): Promise<ProjectCheck[]> {
 		const runs = await client.list(
 			`/commits/${head}/check-runs?filter=latest`,
 			runSchema,
@@ -65,23 +102,30 @@ export function gateReader(
 		);
 		/** Whoever names a check may put anything into its name. */
 		const plain = (name: string) => name.replace(/\s+/g, " ").trim();
-		return [
-			...runs
-				.filter(
-					({ app, name }) =>
-						!apps.includes(app?.id ?? 0) &&
-						!(app?.slug === "github-actions" && name.startsWith(factoryJob)),
-				)
-				.map(({ name, status, conclusion, output }) => ({
+		const results = runs
+			.filter(
+				({ app, name }) =>
+					!apps.includes(app?.id ?? 0) &&
+					!(app?.slug === "github-actions" && name.startsWith(factoryJob)),
+			)
+			.map(async ({ id, name, status, conclusion, output }) => {
+				const state =
+					status !== "completed" || conclusion === null
+						? ("pending" as const)
+						: (conclusions[conclusion] ?? ("failed" as const));
+				const messages =
+					explain && state === "failed" ? await messagesOf(id) : "";
+				return {
 					name: plain(name),
-					state:
-						status !== "completed" || conclusion === null
-							? ("pending" as const)
-							: (conclusions[conclusion] ?? ("failed" as const)),
-					detail: [conclusion, output?.title, output?.summary]
+					state,
+					// A summary can be long, so the messages go before it.
+					detail: [conclusion, output?.title, messages, output?.summary]
 						.filter(Boolean)
 						.join("\n"),
-				})),
+				};
+			});
+		return [
+			...(await Promise.all(results)),
 			...statuses.map(({ context, state, description }) => ({
 				name: plain(context),
 				state:
@@ -115,15 +159,16 @@ export function gateReader(
 		/**
 		 * The latest result of every check that the project runs on a commit.
 		 * `isNew` says that it was just pushed, so checks may still appear.
+		 * `explain` adds what each failed check points at, for whoever corrects it.
 		 */
 		async checks(
 			head: string,
-			{ isNew = false } = {},
+			{ isNew = false, explain = false } = {},
 		): Promise<ProjectCheck[]> {
-			const found = await list(head);
+			const found = await list(head, explain);
 			if (found.length || !isNew) return found;
 			await client.wait(settling);
-			return list(head);
+			return list(head, explain);
 		},
 
 		pushedAt,
