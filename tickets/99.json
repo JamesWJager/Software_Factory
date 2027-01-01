@@ -47,7 +47,21 @@
 			"runId": "actions-53190601792-1/security",
 			"agent": "security",
 			"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
-			"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae"
+			"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
+			"result": {
+				"at": "2027-01-01T19:54:26.297Z",
+				"summary": "When an agent is asked to correct a pull request, it now also gets the messages GitHub attached to each failed check, with errors first. I trust the change: it meets all four acceptance criteria, and I found only one small wording problem in the documentation.\n\n**What I checked**\n- Messages are ordered and cut at 4,000 characters per check, and show the file and line where there is one.\n- The text reaches the agent only inside the quote that marks it as untrusted. That quote's closing marker depends on its content, so a message cannot end it.\n- Unreadable or malformed annotations leave the report as before.\n- No new permission is needed: the token used for this already has access to checks.\n- Which checks count, and the merge decision, are unchanged.\n- `pnpm check` on a clone of the change passed: lint, build, 1,204 tests and configuration validation.\n- Repair tickets opened after a failed merge still lack the messages. I read the ticket as being about correcting a proposed change, as the author did.\n\n**What I could not check**\n- No real GitHub response was tried, so the shape of annotations rests on the fake service and my knowledge of GitHub's interface.",
+				"findings": [
+					{
+						"severity": "minor",
+						"path": "docs/ticket-lifecycle.md",
+						"line": 152,
+						"problem": "The two new sentences were inserted between \"A failure goes back to the lead agent and uses up an attempt.\" and \"Nobody can dispute it.\" The word \"it\" used to mean the failure. It now follows \"the agent gets only what the check itself reports\", so a reader can take it to mean that the check's report, or the annotations, cannot be disputed.",
+						"evidence": "The changed line reads: \"... If a check has none or they cannot be read, the agent gets only what the check itself reports. Nobody can dispute it. A cancelled check is not a failure: ...\"",
+						"expected": "Move \"Nobody can dispute it.\" back to directly after \"uses up an attempt.\", or write \"Nobody can dispute a failed check.\""
+					}
+				]
+			}
 		},
 		{
 			"runId": "actions-53190601792-1/typescript",
