@@ -33,7 +33,7 @@ It first checks that both folders are clean and up to date. Then it goes through
 | --- | --- |
 | 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter to use all of it, or type the number of a choice to change that one |
 | 2. GitHub | It creates the labels and the two environments that will hold your keys |
-| 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. If you already have one, type its App ID. Otherwise the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
+| 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. If you already have one, type its App ID and drag its key file in. Otherwise the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
 | 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
 | 6. Your project | It writes the factory's files, commits only them, and pushes. If a rule protects your default branch, it uses a pull request |

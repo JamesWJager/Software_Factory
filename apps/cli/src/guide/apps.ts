@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import {
 	type AppCheck,
 	appPermissions,
@@ -13,7 +14,7 @@ import type { Choices } from "./choices.js";
 import { cleanPath } from "./paths.js";
 import { type Project, pages } from "./project.js";
 import { hasSecret, saveSecret } from "./settings.js";
-import type { Problem, Walk } from "./walk.js";
+import type { Early, Problem, Walk } from "./walk.js";
 
 export type AppRole = "engineering" | "review";
 /** The guide names each App the same way everywhere, and says whose work it carries. */
@@ -44,6 +45,9 @@ const roles = {
 	AppRole,
 	{ setting: SettingName; other: AppRole } & Record<string, string>
 >;
+
+const makeKey =
+	'Scroll down to "Private keys" and press "Generate a private key". Your browser saves a file that ends in .pem.';
 
 /** How GitHub's pages name the permissions the factory needs. */
 const permissionNames: Record<string, string> = {
@@ -81,12 +85,19 @@ async function askAppId(
 	walk: Walk,
 	question: string,
 	role: AppRole,
+	files: KeyFiles,
 	taken: number | undefined,
 	current?: number,
 ) {
 	for (;;) {
 		const answer = (await walk.ask(question)).trim();
 		if (!answer) return current;
+		const early = files.take(answer);
+		if (early === "taken")
+			walk.done(
+				`I have the key file ${files.name}, and use it in a moment. First this question`,
+			);
+		if (early !== "other") continue;
 		const id = Number(answer);
 		if (/^Iv/.test(answer))
 			walk.warn(
@@ -102,29 +113,76 @@ async function askAppId(
 	}
 }
 
-/** Reads the file GitHub gave out. What it holds is never shown. */
-async function askKey(walk: Walk, role: AppRole) {
-	for (;;) {
-		const typed = await walk.ask(
-			`Drag the .pem file of the ${roles[role].label} into this window, or type its path:`,
-		);
-		if (!typed.trim()) continue;
-		if (/-----BEGIN|PRIVATE KEY/.test(typed)) {
-			walk.warn(
-				"That is the key itself. Please give me the file instead, so that the key does not stay on your screen.",
-			);
-			continue;
-		}
+/** A key file of GitHub, read into memory. What it holds is never shown. */
+type KeyFile = { path: string; key: Secret };
+
+/**
+ * Takes the key file wherever somebody drags it in. A person who already has
+ * it does not wait for the question.
+ */
+function keyFileReader(walk: Walk) {
+	let file: KeyFile | undefined;
+	const read = (typed: string): KeyFile | undefined => {
 		const path = cleanPath(typed, walk.machine);
 		if (!existsSync(path) || !statSync(path).isFile()) {
-			walk.warn(`There is no file at ${path}.`);
-			continue;
+			// What was typed could be a part of a key, so it is not repeated.
+			walk.warn(
+				"There is no file at this path. Please drag the file in again.",
+			);
+			return undefined;
 		}
 		const text = statSync(path).size > 65_536 ? "" : readFileSync(path, "utf8");
 		if (isAppKey(text)) return { path, key: new Secret(text) };
 		walk.warn(
 			"That file holds no key of an App. GitHub's file ends in .pem, and its name has the name of the App in it.",
 		);
+		return undefined;
+	};
+	const take: Early = (typed) => {
+		if (/-----BEGIN|PRIVATE KEY/.test(typed)) {
+			walk.warn(
+				"That is the key itself. Please give me the file instead, so that the key does not stay on your screen.",
+			);
+			return "again";
+		}
+		// No other answer in this step has a slash or the ending of such a file.
+		if (!/[\\/]|\.pem\b/i.test(typed)) return "other";
+		const found = read(typed);
+		if (!found) return "again";
+		file = found;
+		return "taken";
+	};
+	return {
+		take,
+		/** Hands out the file that is there, once. */
+		use() {
+			const found = file;
+			file = undefined;
+			return found;
+		},
+		get name() {
+			return file && basename(file.path);
+		},
+	};
+}
+type KeyFiles = ReturnType<typeof keyFileReader>;
+
+/** Gets the key file. `help` shows how to make one, and may be given the file. */
+async function askKey(
+	walk: Walk,
+	role: AppRole,
+	files: KeyFiles,
+	help: () => Promise<unknown>,
+): Promise<KeyFile> {
+	for (;;) {
+		const file = files.use();
+		if (file) return file;
+		const typed = await walk.ask(
+			`Drag the .pem file of the ${roles[role].label} into this window, or press Enter to see how to get one:`,
+		);
+		if (!typed.trim()) await help();
+		else if (files.take(typed) === "other")
+			walk.warn("That is no path of a file. Please drag the file in.");
 	}
 }
 
@@ -173,11 +231,17 @@ async function verifyApp(
 	walk: Walk,
 	project: Project,
 	target: { role: AppRole; appId: number; page: string },
+	files: KeyFiles,
 ) {
 	const { repository } = project;
 	const { role, appId, page } = target;
 	const { label, other } = roles[role];
-	let file = await askKey(walk, role);
+	const help = async () => {
+		walk.say("This is how to make a new key:");
+		walk.steps([`Press "Edit" next to your ${label}.`, makeKey]);
+		await walk.openPage(page, "This is the page", files.take);
+	};
+	let file = await askKey(walk, role, files, help);
 	for (;;) {
 		const found = await checkApp({
 			transport: walk.machine.github,
@@ -190,7 +254,7 @@ async function verifyApp(
 			walk.warn(
 				`GitHub does not accept this key for your ${label}, App ${appId}. It may belong to your ${roles[other].label}, or somebody deleted it. A wrong clock on this computer also causes this.`,
 			);
-			file = await askKey(walk, role);
+			file = await askKey(walk, role, files, help);
 			continue;
 		}
 		let problem = problemOf(found, project, target);
@@ -215,8 +279,14 @@ async function verifyApp(
 				);
 			return file;
 		}
-		await walk.explain(problem);
-		await walk.pause("Press Enter when that is done, and I'll look again.");
+		// Somebody may find out here that it is the wrong App's key.
+		const isEarly =
+			(await walk.explain(problem, files.take)) ||
+			(await walk.pause(
+				"Press Enter when that is done, and I'll look again.",
+				files.take,
+			));
+		if (isEarly) file = files.use() ?? file;
 	}
 }
 
@@ -233,6 +303,7 @@ export async function connectApp(
 	const secretName = () => identity()?.privateKeySecret ?? usualName;
 	const otherId = choices.config.identities[other]?.appId;
 	const known = identity()?.appId;
+	const files = keyFileReader(walk);
 
 	const hasKey = await hasSecret(project, trustedEnvironment, secretName());
 	if (known && hasKey) {
@@ -243,6 +314,7 @@ export async function connectApp(
 		const isReplaced = await walk.orType(
 			`Press Enter to keep both, or type replace for another ${label} or key:`,
 			"replace",
+			files.take,
 		);
 		if (!isReplaced) return;
 	}
@@ -259,6 +331,7 @@ export async function connectApp(
 			? `Press Enter to go on with App ${known} as your ${label}, or type the App ID of another one:`
 			: `If you already have ${an}, type its App ID. Otherwise press Enter, and we make one:`,
 		role,
+		files,
 		otherId,
 		known,
 	);
@@ -274,34 +347,33 @@ export async function connectApp(
 			walk.say(
 				`Only an owner of ${project.owner.login}, or somebody they let manage its Apps, can create one. If GitHub shows you no form, ask one of them.`,
 			);
-		await walk.openPage(newAppPage(project, role), "The form");
+		await walk.openPage(newAppPage(project, role), "The form", files.take);
 	}
 	while (appId === undefined)
 		appId = await askAppId(
 			walk,
 			`Type the App ID of the ${label}:`,
 			role,
+			files,
 			otherId,
 		);
 	const answers = { [setting]: String(appId) };
 	// A saved key belongs to the App before, until the new one takes its place.
 	if (!hasKey) await choices.set(answers);
-	walk.say(
-		isNew
-			? "Now two more things, on the same page:"
-			: `Two things on the page of your ${label}, App ${appId}:`,
+	// The page of a new App is still open. Whoever has the file needs no steps.
+	if (isNew && !files.name) {
+		walk.say("Now two more things, on the same page:");
+		walk.steps([
+			makeKey,
+			`Press "Install App" on the left, then "Install". Choose "Only select repositories", pick ${project.repository} and press "Install".`,
+		]);
+	}
+	const { path, key } = await verifyApp(
+		walk,
+		project,
+		{ role, appId, page: apps },
+		files,
 	);
-	walk.steps([
-		`Scroll down to "Private keys" and press "Generate a private key". Your browser saves a file that ends in .pem.${isNew ? "" : " If you still have such a file of this App, you can use that one instead."}`,
-		`Press "Install App" on the left, then "Install", or the gear if it is installed already. Choose "Only select repositories", pick ${project.repository} and save.`,
-	]);
-	if (!isNew)
-		await walk.openPage(apps, `Your Apps. Press "Edit" next to your ${label}`);
-	const { path, key } = await verifyApp(walk, project, {
-		role,
-		appId,
-		page: apps,
-	});
 	// Somebody who has to edit a file may take a while, so that comes first.
 	if (choices.isOwn()) await choices.set(answers);
 	await saveSecret(walk, project, {
