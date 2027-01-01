@@ -44,6 +44,79 @@ it("reads the latest results of a project's own checks", async () => {
 	expect(wait).not.toHaveBeenCalled();
 });
 
+const annotation = (
+	annotation_level: string,
+	message: string,
+	path = "src/a.ts",
+	start_line = 3,
+) => ({ annotation_level, message, path, start_line });
+
+it("adds what a failed check points at, the errors first", async () => {
+	const { github, head, gate } = setup();
+	github.checksOf = () => [
+		{
+			id: 5,
+			name: "test",
+			conclusion: "failure",
+			output: { title: "Tests", summary: "1 of 9" },
+		},
+		{ id: 6, name: "lint" },
+	];
+	github.annotations.set(5, [
+		annotation("notice", "Took 9 minutes", ".github", 1),
+		annotation("warning", "Unused b", "src/b.ts", 7),
+		annotation("failure", "Expected 2, got 3"),
+		// GitHub puts what has no place in a file there.
+		annotation("failure", "Process completed with exit code 1.", ".github", 9),
+	]);
+	github.annotations.set(6, [annotation("warning", "Old syntax")]);
+	const [failed, passed] = await gate.checks(head, { explain: true });
+	expect(failed?.detail).toBe(
+		[
+			"failure",
+			"Tests",
+			"error, src/a.ts:3: Expected 2, got 3",
+			"error: Process completed with exit code 1.",
+			"warning, src/b.ts:7: Unused b",
+			"notice: Took 9 minutes",
+			"1 of 9",
+		].join("\n"),
+	);
+	expect(passed?.detail).toBe("success");
+	const [unasked] = await gate.checks(head);
+	expect(unasked?.detail).toBe("failure\nTests\n1 of 9");
+});
+
+it("shortens the messages of a check to a fixed length", async () => {
+	const { github, head, gate } = setup();
+	github.checksOf = () => [{ id: 5, name: "test", conclusion: "failure" }];
+	github.annotations.set(5, [
+		annotation("warning", "w".repeat(5_000)),
+		annotation("failure", "The one error"),
+	]);
+	const [failed] = await gate.checks(head, { explain: true });
+	const messages = failed?.detail.replace("failure\n", "") ?? "";
+	expect(messages).toHaveLength(4_000);
+	expect(messages).toMatch(/^error, src\/a\.ts:3: The one error\nwarning/);
+	expect(messages).toMatch(/w\n\(shortened\)$/);
+});
+
+it.each([
+	["cannot be read", () => ({ status: 403, body: { message: "No" } })],
+	["make no sense", () => ({ status: 200, body: [{ path: 1 }] })],
+])("reports a failed check as before if annotations %s", async (_, answer) => {
+	const { github, head, gate } = setup();
+	github.checksOf = () => [{ name: "test", conclusion: "failure" }];
+	github.failures.push(
+		...Array(10).fill((request: { path: string }) =>
+			request.path.includes("/annotations") ? answer() : undefined,
+		),
+	);
+	expect(await gate.checks(head, { explain: true })).toEqual([
+		{ name: "test", state: "failed", detail: "failure" },
+	]);
+});
+
 it("gives checks a moment to appear", async () => {
 	const { github, head, gate, wait } = setup();
 	github.checksOf = () => [];

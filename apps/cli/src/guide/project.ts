@@ -53,6 +53,8 @@ export type Project = {
 	/** The default branch. */
 	branch: string;
 	client: GitHubClient;
+	/** Reads another repository with the same sign-in. */
+	connect: (repository: string) => GitHubClient;
 	git: Git;
 };
 
@@ -243,6 +245,7 @@ export async function findProject(
 					},
 					branch: found.default_branch,
 					client: connect(found.full_name, token),
+					connect: (repository) => connect(repository, token),
 				},
 			};
 			return undefined;

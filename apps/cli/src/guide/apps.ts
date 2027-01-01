@@ -12,6 +12,7 @@ import { trustedEnvironment } from "../../../../packages/distribution/src/index.
 import type { SettingName } from "../../../../packages/onboarding/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
 import type { Choices } from "./choices.js";
+import { describeApp, type FoundApp, findApps } from "./found-apps.js";
 import { cleanPath } from "./paths.js";
 import { type Project, pages } from "./project.js";
 import { hasSecret, saveSecret } from "./settings.js";
@@ -66,25 +67,34 @@ export function newAppPage(project: Project, role: AppRole) {
 	return `${pages(project).newApp}?${query}`;
 }
 
+/** Asks for an App ID, a number of the list, or a word for a new App. */
 async function askAppId(
 	walk: Walk,
 	question: string,
 	role: AppRole,
 	files: KeyFiles,
 	taken: number | undefined,
-	current?: number,
-) {
+	offered: FoundApp[] = [],
+): Promise<number | "enter" | "new"> {
 	for (;;) {
 		const answer = (await walk.ask(question)).trim();
-		if (!answer) return current;
+		if (!answer) return "enter";
+		if (/^new$/i.test(answer)) return "new";
 		const early = files.take(answer);
 		if (early === "taken")
 			walk.done(
 				`I have the key file ${files.name}, and use it in a moment. First this question`,
 			);
 		if (early !== "other") continue;
-		const id = Number(answer);
-		if (/^Iv/.test(answer))
+		const typed = Number(answer);
+		// While there is a list, a short number can only mean a place in it.
+		const isPlace = offered.length > 0 && /^\d{1,2}$/.test(answer);
+		const id = isPlace ? offered[typed - 1]?.id : typed;
+		if (id === undefined)
+			walk.warn(
+				`There is no number ${answer} in this list. An App ID is longer, such as 1234567.`,
+			);
+		else if (/^Iv/.test(answer))
 			walk.warn(
 				'That is the Client ID. The App ID is the number above it, next to "App ID".',
 			);
@@ -96,6 +106,71 @@ async function askAppId(
 			);
 		else return id;
 	}
+}
+
+/** Lets somebody choose an App they have. Nothing means that they want a new one. */
+async function chooseApp(
+	walk: Walk,
+	project: Project,
+	role: AppRole,
+	files: KeyFiles,
+	{
+		taken,
+		current,
+		gone,
+	}: Record<"taken" | "current" | "gone", number | undefined>,
+): Promise<number | undefined> {
+	const { label, an } = roles[role];
+	walk.say(
+		`I'm looking for ${current ? `another ${label}` : an} in your other projects.`,
+	);
+	const found = await findApps(project, role, [taken, current, gone]).catch(
+		(error) => {
+			const reason = error instanceof Error ? error.message : String(error);
+			walk.warn(
+				`That did not work, but you can go on without it. The reason: ${reason.replace(/\.$/, "")}.`,
+			);
+			return undefined;
+		},
+	);
+	const offered = found?.apps ?? [];
+	if (found && offered.length) {
+		walk.say("Your other projects use:");
+		walk.steps(offered.map(describeApp));
+		if (found.more)
+			walk.say(
+				`There are ${found.more} more. To use one of those, type its App ID.`,
+			);
+		walk.say(
+			"Projects that share an App hold the same key. If this project is sensitive, or if other people manage it, a new App is safer.",
+		);
+	} else if (found)
+		walk.say(
+			found.isComplete
+				? "I found none there."
+				: "I found none in the 500 repositories that changed last.",
+		);
+	if (!current) {
+		walk.say(
+			'This page lists the Apps you already have. The App ID is behind "Edit":',
+		);
+		walk.show(pages(project).apps);
+	}
+	const place = offered.length > 1 ? `1 to ${offered.length}` : "1";
+	const pick = offered.length ? `${place} to use one from the list, ` : "";
+	const question = current
+		? `Press Enter to go on with App ${current} as your ${label}. To change it, type ${pick}the App ID of another one, or new to make one:`
+		: offered.length
+			? `Type ${place} to use ${offered.length > 1 ? "one of them" : "it"} as your ${label}, or press Enter to make a new one. For any other App, type its App ID:`
+			: `If you already have ${an}, type its App ID. Otherwise press Enter, and we make one:`;
+	const answer = await askAppId(walk, question, role, files, taken, offered);
+	if (answer === "enter") return current;
+	if (answer === "new") return undefined;
+	if (offered.some(({ id }) => id === answer) && !files.name)
+		walk.say(
+			"GitHub shows nobody a saved key, so I need the key file of this App once more. If you no longer have it, make a new key. The old one keeps working in your other projects, so don't delete it.",
+		);
+	return answer;
 }
 
 /** A key file of GitHub, read into memory. What it holds is never shown. */
@@ -173,7 +248,7 @@ async function askKey(
 
 /** What still keeps a signed-in App from doing its part. */
 function problemOf(
-	found: Exclude<AppCheck, { status: "wrong-key" }>,
+	found: Exclude<AppCheck, { status: "wrong-key" | "unknown-app" }>,
 	{ repository }: Project,
 	{ role, appId, page }: { role: AppRole; appId: number; page: string },
 ): Problem | undefined {
@@ -187,7 +262,7 @@ function problemOf(
 		return {
 			text: `The key is right, but your ${label}, App ${appId}, is not installed on ${repository} yet.`,
 			steps: [
-				`Press "Edit" next to your ${label}, then "Install App" on the left.`,
+				`Press "Edit" next to your ${label}, then "Install App" on the left. If another project uses it already, press the gear there.`,
 				`Choose "Only select repositories" and pick ${repository}.`,
 			],
 			page,
@@ -211,7 +286,10 @@ function problemOf(
 	};
 }
 
-/** Tries the key until the App can do its part on this project. */
+/**
+ * Tries the key until the App can do its part on this project. Nothing means
+ * that there is no such App.
+ */
 async function verifyApp(
 	walk: Walk,
 	project: Project,
@@ -235,6 +313,7 @@ async function verifyApp(
 			repository,
 			now: walk.machine.now,
 		});
+		if (found.status === "unknown-app") return undefined;
 		if (found.status === "wrong-key") {
 			walk.warn(
 				`GitHub does not accept this key for your ${label}, App ${appId}. It may belong to your ${roles[other].label}, or somebody deleted it. A wrong clock on this computer also causes this.`,
@@ -281,8 +360,10 @@ export async function connectApp(
 	project: Project,
 	choices: Choices,
 	role: AppRole,
-) {
-	const { setting, secret: usualName, other, label, an } = roles[role];
+	/** An App ID that turned out to belong to no App. */
+	gone?: number,
+): Promise<void> {
+	const { setting, secret: usualName, other, label } = roles[role];
 	const { apps } = pages(project);
 	const identity = () => choices.config.identities[role];
 	const secretName = () => identity()?.privateKeySecret ?? usualName;
@@ -310,22 +391,11 @@ export async function connectApp(
 		}
 	}
 
-	if (!known) {
-		walk.say(
-			'This page lists the Apps you already have. The App ID is behind "Edit":',
-		);
-		walk.show(apps);
-	}
-	let appId = await askAppId(
-		walk,
-		known
-			? `Press Enter to go on with App ${known} as your ${label}, or type the App ID of another one:`
-			: `If you already have ${an}, type its App ID. Otherwise press Enter, and we make one:`,
-		role,
-		files,
-		otherId,
-		known,
-	);
+	let appId = await chooseApp(walk, project, role, files, {
+		taken: otherId,
+		current: known === gone ? undefined : known,
+		gone,
+	});
 	const isNew = appId === undefined;
 	if (isNew) {
 		walk.say("GitHub has a form for this, and I fill it in. On that page:");
@@ -340,14 +410,11 @@ export async function connectApp(
 			);
 		await walk.openPage(newAppPage(project, role), "The form", files.take);
 	}
-	while (appId === undefined)
-		appId = await askAppId(
-			walk,
-			`Type the App ID of the ${label}:`,
-			role,
-			files,
-			otherId,
-		);
+	while (appId === undefined) {
+		const question = `Type the App ID of the ${label}:`;
+		const answer = await askAppId(walk, question, role, files, otherId);
+		if (typeof answer === "number") appId = answer;
+	}
 	const answers = { [setting]: String(appId) };
 	// A saved key belongs to the App before, until the new one takes its place.
 	if (!hasKey) await choices.set(answers);
@@ -359,12 +426,19 @@ export async function connectApp(
 			`Press "Install App" on the left, then "Install". Choose "Only select repositories", pick ${project.repository} and press "Install".`,
 		]);
 	}
-	const { path, key } = await verifyApp(
+	const file = await verifyApp(
 		walk,
 		project,
 		{ role, appId, page: apps },
 		files,
 	);
+	if (!file) {
+		walk.warn(
+			`GitHub knows no App ${appId}. Somebody may have deleted it, or the number is wrong. Please choose again.`,
+		);
+		return connectApp(walk, project, choices, role, appId);
+	}
+	const { path, key } = file;
 	// Somebody who has to edit a file may take a while, so that comes first.
 	if (choices.isOwn()) await choices.set(answers);
 	await saveSecret(walk, project, {
