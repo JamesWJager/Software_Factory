@@ -118,6 +118,25 @@ function writtenBlockers(issue: Issue, repository: string) {
 }
 
 /**
+ * The last time that somebody added or removed a label, as GitHub recorded it.
+ * `isIgnored` leaves out what some of them did.
+ */
+export async function lastLabeling(
+	client: GitHubClient,
+	number: number,
+	name: string,
+	isIgnored: (actor: z.infer<typeof user>) => boolean = () => false,
+) {
+	const events = await client.list(`/issues/${number}/timeline`, eventSchema);
+	return events.findLast(
+		({ event, actor, label }) =>
+			(event === "labeled" || event === "unlabeled") &&
+			label?.name.toLowerCase() === name &&
+			!(actor && isIgnored(actor)),
+	);
+}
+
+/**
  * Who authorized work on an open ticket, if anyone with authority did. The label
  * alone proves nothing: issue forms and people without write access can set it.
  * An App that acts for a person counts only when the project names it. The
@@ -135,13 +154,7 @@ export function authorizationReader(
 ) {
 	const canWrite = writeAccess(client);
 	return async (number: number): Promise<Authorization | undefined> => {
-		const events = await client.list(`/issues/${number}/timeline`, eventSchema);
-		const last = events.findLast(
-			({ event, actor, label }) =>
-				(event === "labeled" || event === "unlabeled") &&
-				label?.name.toLowerCase() === authorizingLabel &&
-				!(actor && isOwn(actor)),
-		);
+		const last = await lastLabeling(client, number, authorizingLabel, isOwn);
 		const app = last?.performed_via_github_app;
 		if (
 			last?.event !== "labeled" ||

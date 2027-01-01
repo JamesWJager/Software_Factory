@@ -63,6 +63,7 @@ Specialists will combine three sources of guidance:
 - [Specifications and evidence by release](docs/specs/README.md)
 - [Approval through named Apps](docs/adr/0011-approvals-through-named-apps.md)
 - [Keeping one PR up to date at a time](docs/adr/0012-one-update-at-a-time.md)
+- [Why an admin can let a pull request through with a label](docs/adr/0016-clearances.md)
 - [Proposed self-maintenance decision](docs/adr/0013-trusted-predecessor.md)
 - [Proposed switches decision](docs/adr/0014-switches-in-repository-variables.md)
 - [Runtime, distribution, and testing](docs/architecture.md)

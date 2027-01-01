@@ -42,6 +42,18 @@ A label that an App adds for a person looks like that person's own, but nobody m
 - The audit record names the person and the App for every run, and the pull request names the latest approval at the moment it was opened.
 - Going back is limited. A factory from before this setting refuses a configuration that has it, and cannot read the records of any ticket that an App approved, finished ones included.
 
+### Clearances
+
+The merge rule also holds back pull requests by people. An admin can [let one through](ticket-lifecycle.md#pull-requests-by-people) with the label `skip-factory-review`, and the rule stays on. Anyone who may sort issues can add a label, so the label alone proves nothing. [A decision record](adr/0016-clearances.md) has the reasons.
+
+- Only an admin of the repository counts, who could turn the rule off anyway. Write access is not enough. If the rule comes from the organization, nobody in the repository can clear anything.
+- No App and no bot counts, whoever it acts for. `authorization.viaApps` has no effect here. GitHub does not say so when a tool uses a person's token, the `gh` command or an OAuth app, so do not give an agent such access as an admin.
+- It covers the commit that the pull request had when the label was added. If somebody pushed while you were looking at an older page, that is the new commit. Look at the latest changes before you merge.
+- It never works on the factory's own pull requests, or on another one with a commit that an agent made.
+- The project's own checks still count, and none may fail. If none ran, or a required one was skipped, the label lets the commit through all the same, and the check says so. Their workflows run as the pull request defines them, so look at changes to them yourself.
+- After a push or when the label comes off, it takes the factory a minute or two to take a clearance back. An earlier commit can pass until then. If a bot takes the label off, or GitHub does not report something, it can take an hour.
+- A pause of merges holds back cleared pull requests too, also one that repairs the default branch. End the pause first to merge it.
+
 ### Permissions of a role
 
 Start with no permissions. The orchestrator grants only operations allowed by project policy for the assigned task. Agent instructions cannot increase those grants. The following examples distinguish local work and recommendations from privileged operations.
@@ -131,7 +143,7 @@ The factory counts problems across all tickets. When there are too many of one k
 A problem counts for a week. A pause takes effect with the result that caused it, in the same save. Runs that already started end normally.
 
 - **Implementation and reviews:** no new run gets a ticket. Triage and verification continue.
-- **Merges:** the `merge-eligibility` check of every commit that was ready changes to "Merges are paused". The pull request that repairs the development branch is exempt. GitHub stops a merge only where a branch rule requires this check.
+- **Merges:** the `merge-eligibility` check of every commit that was ready or [cleared](#clearances) changes to "Merges are paused". The factory's own pull request that repairs the development branch is exempt. A cleared one is not. GitHub stops a merge only where a branch rule requires this check.
 - **Tickets:** a failed merge is still recorded and reported on its own ticket.
 
 The factory opens an issue that lists what happened. A person ends the pause by closing that issue. The factory checks on GitHub that they have write access. It opens the issue again when somebody else closed it, or a commit or a merged pull request did. Every pause needs such a decision, and counting starts again after it.
@@ -158,6 +170,8 @@ The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git r
 - `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided. `via` names the App that passed on an authorization for that person.
 - `run-started`: the agent, task, provider, model, permissions, limits, who authorized the work (`initiator`, and `initiatedVia` when an App passed it on), and the commits and digests of everything the agent was given. Without `model`, the provider chose.
 - `run-ended`: the outcome, a short reason, and what the run used. `estimated` marks costs that nobody billed. A run that reported after it was given up has a second one.
+
+A [clearance](#clearances) has no ticket, so it is not in these files. The check on its commit names the admin, and GitHub keeps the history of the label.
 
 `operations.json` beside them holds each pause with its cause and who ended it. Prompts, answers and transcripts are left out. Reasons are cut short, and common credential formats are removed from them. No filter knows every secret, so agents get none [but their own](#credentials-and-provider-selection). Read the records with:
 

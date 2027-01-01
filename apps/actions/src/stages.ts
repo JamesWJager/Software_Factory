@@ -10,6 +10,7 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import { checkPublisher } from "../../../adapters/github/src/checks.js";
+import { proposals } from "../../../adapters/github/src/clearances.js";
 import type { GitHubClient } from "../../../adapters/github/src/client.js";
 import { readEvent, workStarter } from "../../../adapters/github/src/events.js";
 import { gateReader } from "../../../adapters/github/src/gate.js";
@@ -25,6 +26,7 @@ import {
 	loadProjectConfig,
 	type ProjectConfig,
 } from "../../../packages/config/src/index.js";
+import { mergeDecision } from "../../../packages/contracts/src/index.js";
 import {
 	defaultTimeouts,
 	entryPointOf,
@@ -108,9 +110,10 @@ async function prepare(options: {
 		tickets.login,
 		config.authorization?.viaApps,
 	);
+	const baseBranch = await changes.client.defaultBranch();
 	const pulls = pullRequests(changes.client, {
 		self: changes.login,
-		baseBranch: await changes.client.defaultBranch(),
+		baseBranch,
 		nameOf,
 	});
 	const reviews = await reviewsBy(connect, config);
@@ -131,6 +134,10 @@ async function prepare(options: {
 		}),
 		tracker,
 		pulls,
+		proposals: proposals(changes.client, {
+			factory: [changes.login, ...(reviews ? [reviews.login] : [])],
+			baseBranch,
+		}),
 		results: {
 			// Only verification needs this access, so only it can fail for want of it.
 			async checks(...about) {
@@ -166,15 +173,17 @@ async function reviewsBy(connect: Connect, config: ProjectConfig) {
 	const { review } = config.identities;
 	if (!review) return undefined;
 	const { client, login } = await connect("publish-review");
-	const check = checkPublisher(client, { appId: review.appId }).publish;
-	const { checks, people } = gateReader(client, {
+	const { publish: check, evidence } = checkPublisher(client, {
+		appId: review.appId,
+	});
+	const { checks, people, pushedAt, isHeldBack } = gateReader(client, {
 		apps: appsOf(config),
 	});
 	const gate: Gate = {
 		show: ({ head, evidence, decidedAt, ...decision }) =>
 			check({
 				head,
-				name: "merge-eligibility",
+				name: mergeDecision,
 				evidence,
 				decidedAt,
 				...gateCheck(
@@ -193,10 +202,14 @@ async function reviewsBy(connect: Connect, config: ProjectConfig) {
 		},
 	};
 	return {
+		login,
 		publish: reviewPublisher(client, { self: login }).publish,
 		check,
+		evidence,
 		checks,
 		people,
+		pushedAt,
+		isHeldBack,
 		gate,
 	};
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isClearingLabel } from "../../../packages/contracts/src/index.js";
 import { workEvent } from "../../../packages/distribution/src/index.js";
 import type { ScheduledWork } from "../../../packages/lifecycle/src/index.js";
 import type { FactoryEvent } from "../../../packages/pipeline/src/index.js";
@@ -18,8 +19,25 @@ const issueEvent = z.object({
 	}),
 	label: z.object({ name: z.string() }).nullish(),
 });
+const label = z.object({ name: z.string() });
+const repository = z.object({ full_name: z.string() });
 const pullRequestEvent = z.object({
-	pull_request: z.object({ head: z.object({ ref: z.string() }) }),
+	repository: repository.optional(),
+	action: z.string().optional(),
+	label: label.nullish(),
+	pull_request: z.object({
+		head: z.object({ ref: z.string(), repo: repository.nullish() }),
+		labels: z.array(label).optional(),
+	}),
+});
+const clearanceEvent = z.object({
+	before: z.string().optional(),
+	sender: z.object({ login: z.string() }),
+	pull_request: z.object({
+		number,
+		updated_at: z.iso.datetime(),
+		head: z.object({ sha: z.string() }),
+	}),
 });
 const workflowEvent = z.object({
 	workflow_run: z.object({ head_branch: z.string().nullable() }),
@@ -32,8 +50,9 @@ const dispatchEvent = z.object({
 
 /**
  * Reads what GitHub says started a workflow. An event only tells where to look:
- * the state of a ticket always comes from GitHub itself. The one exception is
- * the text of a ticket at the moment somebody authorized it.
+ * the state of a ticket always comes from GitHub itself. The exceptions are the
+ * text of a ticket at the moment somebody authorized it, and the commit that a
+ * pull request had when it got the label for a clearance.
  */
 export function readEvent(name: string, payload: unknown): FactoryEvent {
 	switch (name) {
@@ -58,11 +77,47 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 			};
 		}
 		case "pull_request_target": {
-			const { pull_request: pull } = pullRequestEvent.parse(payload);
-			const ticket = ticketOfBranch(pull.head.ref);
-			return ticket === undefined
-				? { kind: "ignored", reason: "The factory did not open this" }
-				: { kind: "ticket", ticket };
+			const {
+				action,
+				label: changed,
+				pull_request: pull,
+				repository: here,
+			} = pullRequestEvent.parse(payload);
+			const isLabeling = action === "labeled" || action === "unlabeled";
+			// Anybody can give a branch of their fork such a name.
+			const isFork =
+				here !== undefined && pull.head.repo?.full_name !== here.full_name;
+			const ticket = isFork ? undefined : ticketOfBranch(pull.head.ref);
+			if (!isLabeling && ticket !== undefined)
+				return { kind: "ticket", ticket };
+			if (
+				isLabeling
+					? !(changed && isClearingLabel(changed))
+					: !pull.labels?.some(isClearingLabel)
+			)
+				return {
+					kind: "ignored",
+					reason: isLabeling
+						? "No label of the factory"
+						: "The factory did not open this",
+				};
+			const {
+				before,
+				sender,
+				pull_request: about,
+			} = clearanceEvent.parse(payload);
+			return {
+				kind: "clearance",
+				pullRequest: about.number,
+				before: action === "unlabeled" ? about.head.sha : before,
+				...(action === "labeled" && {
+					given: {
+						head: about.head.sha,
+						by: sender.login,
+						at: new Date(about.updated_at),
+					},
+				}),
+			};
 		}
 		case "workflow_run": {
 			const { workflow_run: run, repository } = workflowEvent.parse(payload);
@@ -70,7 +125,7 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 				return { kind: "development-checks" };
 			const ticket = ticketOfBranch(run.head_branch ?? "");
 			return ticket === undefined
-				? { kind: "ignored", reason: "The factory did not start this" }
+				? { kind: "clearance" }
 				: { kind: "checks", ticket };
 		}
 		case "repository_dispatch":

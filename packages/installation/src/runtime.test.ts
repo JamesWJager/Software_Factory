@@ -13,6 +13,7 @@ import {
 	parseProjectConfig,
 } from "../../config/src/index.js";
 import { applyInstallation, planInstallation, verifyRuntime } from "./index.js";
+import { recordOf } from "./manifest.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -159,4 +160,41 @@ it("updates a workflow the project adjusted and keeps its time limits", () => {
 	expect(planInstallation(input(next)).conflicts).toEqual([]);
 	edit(workflow, (content) => content.replace("ubuntu-24.04", "self-hosted"));
 	expect(planInstallation(input(next)).conflicts).toEqual([workflow]);
+});
+
+it("updates an adjusted workflow that an earlier factory wrote another way", () => {
+	const { projectRoot, edit } = installed();
+	edit(
+		".factory/config.yml",
+		() =>
+			"autonomyLevel: 3\nidentities: { engineering: { appId: 1 }, review: { appId: 2 } }\ncredentials: { providerSecret: CLAUDE_KEY }\n",
+	);
+	const input = () => ({
+		factoryRoot: process.cwd(),
+		factoryRevision: revision,
+		projectRoot,
+		choices: loadProjectConfig(join(projectRoot, ".factory/config.yml")),
+	});
+	applyInstallation(input(), planInstallation(input()).digest);
+	// Before clearances, no label on a pull request started the factory.
+	let earlier = "";
+	edit(workflow, (text) => {
+		earlier = text.replace(/\n +- labeled\n +- unlabeled/, "");
+		expect(earlier).not.toBe(text);
+		return earlier.replace(": 90", ": 120");
+	});
+	const planned = () =>
+		planInstallation(input()).files.find(({ path }) => path === workflow);
+	// Whatever else differs could have been changed here.
+	expect(planned()?.action).toBe("conflict");
+	const { unadjusted } = recordOf(workflow, earlier);
+	edit(".factory/installation.json", (text) => {
+		const manifest = JSON.parse(text);
+		Object.assign(manifest.files[workflow], { unadjusted });
+		return JSON.stringify(manifest);
+	});
+	expect(planned()).toMatchObject({
+		action: "update",
+		content: expect.stringMatching(/- unlabeled[\s\S]*timeout-minutes: 120/),
+	});
 });

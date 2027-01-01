@@ -35,18 +35,30 @@ export function checkPublisher(
 	client: GitHubClient,
 	{ appId }: { appId: number },
 ) {
+	/** Everything this App decided on a commit under a name, oldest first. */
+	async function decided(head: string, name: string) {
+		const existing = await client.list(
+			`/commits/${head}/check-runs?check_name=${encodeURIComponent(checkName(name))}&filter=all`,
+			runSchema,
+			"check_runs",
+		);
+		return existing
+			.filter((run) => run.app?.id === appId)
+			.sort((a, b) => a.id - b.id);
+	}
+
 	return {
+		/** The evidence of every decision on a commit, oldest first. */
+		async evidence(head: string, name: string) {
+			const runs = await decided(head, name);
+			return runs.map((run) => run.external_id ?? "");
+		},
+
 		async publish(check: FactoryCheck) {
 			const { head, evidence, conclusion } = check;
 			if (!sha.safeParse(head).success)
 				throw Error("A check needs the exact commit it is about");
-			const name = checkName(check.name);
-			const existing = await client.list(
-				`/commits/${head}/check-runs?check_name=${encodeURIComponent(name)}&filter=all`,
-				runSchema,
-				"check_runs",
-			);
-			const own = existing.filter((run) => run.app?.id === appId);
+			const own = await decided(head, check.name);
 			const same = own.find((run) => run.external_id === evidence);
 			if (same) {
 				if (same.conclusion !== conclusion)
@@ -61,7 +73,7 @@ export function checkPublisher(
 				"POST",
 				"/check-runs",
 				{
-					name,
+					name: checkName(check.name),
 					head_sha: head,
 					external_id: evidence,
 					status: "completed",

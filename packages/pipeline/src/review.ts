@@ -63,6 +63,12 @@ export type ReviewPublisher = {
 	}): Promise<void>;
 	/** What the project's own checks say about a commit. */
 	checks(head: string, options?: { isNew?: boolean }): Promise<ProjectCheck[]>;
+	/** The evidence of every decision under a name, oldest first. */
+	evidence(head: string, name: string): Promise<string[]>;
+	/** When a commit reached the Git host. Infinity when nobody knows. */
+	pushedAt(head: string): Promise<number>;
+	/** Whether checks wait until a person lets them run. */
+	isHeldBack(head: string): Promise<boolean>;
 	/** Who with write access approved this commit or asks for changes. */
 	people(
 		pullRequest: number,

@@ -30,7 +30,7 @@ Nobody else can give this authorization, agents included.
 
 7. Add `checks: { workflows: [CI] }` to `.factory/config.yml`, and run setup again. Commit and push the files.
 8. [Provision GitHub](installation.md#provision-github) with `GITHUB_TOKEN` and `--repository <owner/name>`. Approve its digest and follow every manual step it lists except turning on the ruleset. Put the App keys into `factory-trusted` and the provider credential into `factory-agents`.
-9. Run `doctor`. Leave the ruleset off until the last tickets, because it also holds back your own changes to `CI` and `.factory/config.yml`.
+9. Run `doctor`. Leave the ruleset off until the last tickets, because it also holds back your own changes to `CI` and `.factory/config.yml` until you label each one.
 
 ## Demonstrate each check
 
@@ -48,6 +48,7 @@ Record an excerpt for each result, and the commit it is about. Take out names, k
 | Independent review | Read the reviews and `Factory / review` | The review App reviewed the exact commit. The author is not among the reviewers |
 | Genuine rework and fresh review | Use tickets that are easy to get half right, until a reviewer blocks one. If none does, let `CI` also fail on a repository variable. Set the variable once a pull request is ready, run `CI` again, and unset it when the rework starts | The same pull request gets another commit from its author, and every reviewer looks at that commit |
 | Human approval and human merge | Turn on the ruleset. Use a ticket that changes a [protected file](security.md#profiles), such as `src/auth.ts`. Approve the pull request, comment on it, and merge | `Factory / merge-eligibility` asks for an approval and turns green after yours. Without the comment, that can take an hour |
+| A pull request by a person | Leave the ruleset on. Open a pull request of your own, and add `skip-factory-review` while `CI` runs. Push another commit after it passed, and add the label again | `Factory / merge-eligibility` waits for `CI`, and then passes in your name. The new commit loses the label, with a comment, and gets a check of its own |
 | Post-merge verification and ticket closure | Wait for `CI` on the default branch | The ticket closes with a comment that names the commit |
 | Safe duplicate event handling | Run all jobs of a finished `decide` run again, and start the workflow by hand twice | No second pull request, review or comment |
 | Unauthorized execution rejected | Open a ticket with only `needs-triage`. Edit another one after its approval and before its work starts | Nobody works on either. The second asks for a new approval or goes to `ready-for-human` |

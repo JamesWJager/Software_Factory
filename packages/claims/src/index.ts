@@ -1835,6 +1835,10 @@ export function ticketOrchestrator(options: {
 		authorize,
 		read,
 		readNotice: pauses.readNotice,
+		/** Whether people should not merge anything but a repair now. */
+		mergesPaused: async () =>
+			pauseOf(await loadOperations(await store.snapshot()), "merge") !==
+			undefined,
 		record,
 		describe,
 		resume,
