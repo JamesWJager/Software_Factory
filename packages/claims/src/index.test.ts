@@ -298,7 +298,7 @@ it("recovers a stale claim without using up an attempt", async () => {
 	await claim(factory);
 	world.tasks();
 	world.later(0.2);
-	expect(await factory.recover()).toEqual({ failures: [] });
+	expect(await factory.recover()).toEqual({ failures: [], heldBack: [] });
 	expect(world.labels()).toEqual(["in-progress"]);
 	world.later(1);
 	await Promise.all([world.start().recover(), world.start().recover()]);
@@ -403,7 +403,7 @@ it.each<[string, (world: World) => void, string, string[]]>([
 	const world = setup();
 	const factory = await inReview(world);
 	arrange(world);
-	expect(await world.start().recover()).toEqual({ failures: [] });
+	expect(await world.start().recover()).toEqual({ failures: [], heldBack: [] });
 	expect((await factory.read(7)).record?.state).toBe(state);
 	expect(world.labels()).toEqual([state]);
 	expect(world.tasks()).toEqual(tasks.map((task) => [7, task]));
@@ -768,7 +768,7 @@ it("drops a finding about a ticket that has moved on", async () => {
 			mergeCommit: c,
 		});
 	});
-	expect(await factory.recover()).toEqual({ failures: [] });
+	expect(await factory.recover()).toEqual({ failures: [], heldBack: [] });
 	// The merge was not lost, and the closed ticket is a matter of its own.
 	expect((await factory.read(7)).record).toMatchObject({
 		state: "ready-for-human",

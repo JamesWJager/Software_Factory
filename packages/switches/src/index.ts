@@ -1,5 +1,7 @@
-/** A kind of work with a switch of its own. */
-export type SwitchedOperation = "implementation" | "review" | "ticket-creation";
+import type { PausableOperation } from "../../breakers/src/index.js";
+
+/** What a switch of its own stops. Merges get one once the factory merges. */
+export type SwitchedOperation = Exclude<PausableOperation, "merge">;
 type Switch = {
 	/** The repository variable. */
 	name: string;
@@ -14,9 +16,9 @@ type Switch = {
 };
 
 const goesOn =
-	'It then goes on at its next hourly start. To go on at once, open "Actions", choose "Software Factory" and press "Run workflow".';
+	'Work then goes on at the next hourly start. To go on at once, open "Actions", choose "Software Factory" and press "Run workflow".';
 /** Every switch there is. Whatever reads or lists them goes by this. */
-export const switches: readonly [Switch, ...Switch[]] = [
+const switches: readonly [Switch, ...Switch[]] = [
 	{
 		name: "FACTORY_ENABLED",
 		off: "The factory is turned off",
@@ -40,7 +42,7 @@ export const switches: readonly [Switch, ...Switch[]] = [
 		operation: "ticket-creation",
 		off: "The factory opens no tickets",
 		meanwhile:
-			"It says on the ticket of a merge what that merge broke, and opens no other ticket for it later.",
+			'If a merge breaks a check, it only says so on the ticket of that merge. That stays so until you set it to "true".',
 	},
 ];
 /** The repository variable that stops everything the factory does on GitHub. */
@@ -80,30 +82,34 @@ export function unlessHeldBack(error: unknown) {
 export type MayWork = () => Promise<Date | undefined>;
 
 /**
- * Whether one kind of work may start at this moment, and when somebody last
- * changed its switch. A no stops nothing else, so this answers with it.
+ * Why one kind of work may not start at this moment, if so, and when somebody
+ * last changed its switch. A no stops nothing else, so this does not fail.
  */
 export type MayStart = (
 	operation: SwitchedOperation,
 ) => Promise<{ refusal?: HeldBack; changedAt?: Date | undefined }>;
 
-/** Says why a value holds work back, or nothing when it does not. */
-function refusalFor(
-	{ name, off, held = off, meanwhile }: Switch,
-	found: SwitchValue,
-) {
-	const { value } = found;
-	if (value === "true") return undefined;
+/** What a switch says, for people. Its value can be anything. */
+export function factOf({ name, value }: NonNullable<HeldBack["found"]>) {
 	const shown = JSON.stringify(
 		value.length > 40 ? `${value.slice(0, 40)}...` : value,
 	);
-	const fact = `${name} is ${shown} in the variables of this repository`;
-	return value === "false"
-		? new HeldBack(`${off}: ${fact}. ${meanwhile}`, "off", { ...found, name })
+	return `${name} is ${shown} in the variables of this repository`;
+}
+
+/** Says why a value holds work back, or nothing when it does not. */
+function refusalFor(
+	{ name, off, held, meanwhile }: Switch,
+	value: SwitchValue,
+) {
+	const found = { ...value, name };
+	if (found.value === "true") return undefined;
+	return found.value === "false"
+		? new HeldBack(`${off}: ${factOf(found)}. ${meanwhile}`, "off", found)
 		: new HeldBack(
-				`${held}: ${fact}, and only "true" lets it go on. Set it to "true" or "false".`,
+				`${held ?? off}: ${factOf(found)}. That is neither "true" nor "false", so it counts as off. ${meanwhile} To keep it off, set it to "false".`,
 				"unclear",
-				{ ...found, name },
+				found,
 			);
 }
 
@@ -115,17 +121,16 @@ type Read = (name: string) => Promise<SwitchValue | undefined>;
  * nothing goes on from half of its work.
  */
 function keeperOf(about: Switch, read: Read) {
-	const { name, off, held = off } = about;
 	let refusal: HeldBack | undefined;
 	let next: ReturnType<MayWork> | undefined;
 
 	async function ask() {
 		// Others that waited with this one may have got a no meanwhile.
 		if (refusal) throw refusal;
-		const found = await read(name).catch((error) => {
+		const found = await read(about.name).catch((error) => {
 			const reason = error instanceof Error ? error.message : String(error);
 			refusal = new HeldBack(
-				`${held}, because the factory cannot read the switch ${name}. ${reason}`,
+				`${about.held ?? about.off}, because the factory cannot read the switch ${about.name}. ${reason}`,
 				"unreadable",
 			);
 		});
@@ -152,11 +157,12 @@ export function switchKeeper(read: Read) {
 	const others = parts.map((about) => keeperOf(about, read));
 	const mayStart: MayStart = async (operation) => {
 		const keeper = others.find(({ about }) => about.operation === operation);
+		if (!keeper) throw Error(`There is no switch for ${operation}`);
 		try {
-			return { changedAt: await keeper?.mayGoOn() };
+			return { changedAt: await keeper.mayGoOn() };
 		} catch (error) {
 			if (!(error instanceof HeldBack)) throw error;
-			return { refusal: error };
+			return { refusal: error, changedAt: error.found?.changedAt };
 		}
 	};
 	return {

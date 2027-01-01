@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { GitHubRequest } from "../../../adapters/github/src/http.js";
 import { proposed } from "../../../tests/support/clearance-world.js";
 import {
+	before,
 	finding,
 	published,
 	reviewed,
@@ -44,22 +45,6 @@ async function claimed(world: World) {
 	const work = world.nextWork();
 	await work.decide();
 	return work;
-}
-
-/** Lets something happen right before the request with this number. */
-function before(
-	{ github }: World,
-	count: number,
-	matches: (request: GitHubRequest) => boolean,
-	action: () => void,
-) {
-	let seen = 0;
-	const probe = (request: GitHubRequest) => {
-		if (matches(request) && ++seen === count) action();
-		else github.failures.push(probe);
-		return undefined;
-	};
-	github.failures.push(probe);
 }
 
 it.each([

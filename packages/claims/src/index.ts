@@ -23,7 +23,7 @@ import {
 	ticketUsage,
 } from "../../budget/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
-import { isBlocking } from "../../execution/src/index.js";
+import { isBlocking, type RunTask } from "../../execution/src/index.js";
 import {
 	newTicket,
 	nextWork,
@@ -37,6 +37,7 @@ import {
 } from "../../lifecycle/src/index.js";
 import type { TriageDecision } from "../../routing/src/index.js";
 import {
+	factOf,
 	HeldBack,
 	type MayStart,
 	type MayWork,
@@ -155,6 +156,9 @@ const outcomes = {
 const outcomeOf = (result: RunResult): Settlement["outcome"] =>
 	result.type === "stopped" ? result.outcome : outcomes[result.type];
 
+/** A step has to be tried again later. The other steps need not wait for it. */
+class Postponed extends Error {}
+
 /** Runs in a row that may end without a result before a person has to look. */
 const patienceWithFailures = 3;
 
@@ -171,12 +175,20 @@ const usedUpForNow: DenialReason[] = [
 	"monthly-infrastructure-cost",
 ];
 
-/** What a pause or a switch has to let go on for a kind of work to start. */
-export const operationOf: Partial<Record<string, SwitchedOperation>> = {
+/** What a pause or a switch has to let go on for an agent to start. */
+export const operationOf = {
 	implement: "implementation",
 	rework: "implementation",
 	review: "review",
-} satisfies Partial<Record<ScheduledWork["task"], SwitchedOperation>>;
+} as const satisfies Record<RunTask, SwitchedOperation>;
+const operationFor = ({ task }: ScheduledWork) =>
+	task in operationOf ? operationOf[task as RunTask] : undefined;
+const isPaused = (operations: Operations, work: ScheduledWork) => {
+	const operation = operationFor(work);
+	return (
+		operation !== undefined && pauseOf(operations, operation) !== undefined
+	);
+};
 
 /** Adds to the audit records of a ticket, as soon as the document is saved. */
 const logged = (
@@ -455,12 +467,13 @@ export function ticketOrchestrator(options: {
 	}
 
 	/**
-	 * Says on a ticket that a switch holds back what belongs to it, and records
+	 * Says on a ticket that a switch held back an operation for it, and records
 	 * that. Once for each operation and each change of the switch.
 	 */
 	async function noteHold(
 		ticket: number,
-		{ task, head }: { task: string; head?: string },
+		operation: string,
+		revision: string | undefined,
 		{ found, message }: HeldBack,
 		/** What to tell on the ticket, if not that it waits. */
 		told?: { key: string; text: string },
@@ -468,12 +481,14 @@ export function ticketOrchestrator(options: {
 		// An outage passes, and the log of this job names it.
 		if (!found) return;
 		const { name, changedAt } = found;
-		const held = shortHash(JSON.stringify([task, head, name, changedAt]));
+		const held = shortHash(
+			JSON.stringify([operation, revision, name, changedAt]),
+		);
 		const { document } = await load(await store.snapshot(), ticket);
 		if (document?.held === held) return;
 		const { key, text } = told ?? {
 			key: `held-${name}-${changedAt.getTime()}`,
-			text: `This ticket waits, and needs no new approval. ${message}`,
+			text: `This ticket waits. ${message} It needs no new approval, unless somebody edits it.`,
 		};
 		await tracker.commentOnce(ticket, key, text);
 		await update(ticket, (state) => ({
@@ -484,40 +499,20 @@ export function ticketOrchestrator(options: {
 				{
 					type: "held-back",
 					at: now().toISOString(),
-					task,
-					...(head !== undefined && { revision: head }),
+					operation,
+					...(revision !== undefined && { revision }),
 					heldBy: switchBehind(found),
 				},
 			),
 		}));
 	}
 
-	/**
-	 * Whether work may start at this moment. If its switch is off, the ticket says
-	 * so. Otherwise this tells when somebody last changed the switch.
-	 */
-	async function mayBegin(
-		ticket: number,
-		operations: Operations,
-		work: ScheduledWork,
-	): Promise<{ isHeld: boolean; changedAt?: Date | undefined }> {
-		const operation = operationOf[work.task];
-		if (!operation) return { isHeld: false };
-		if (pauseOf(operations, operation)) return { isHeld: true };
-		const { refusal, changedAt } = await mayStart(operation);
-		if (refusal) await noteHold(ticket, work, refusal);
-		return { isHeld: refusal !== undefined, changedAt };
-	}
-
-	/**
-	 * Performs one step, unless the ticket has moved past it. Answers `held` when
-	 * work does not start now, and with the refusal when to try the step again.
-	 */
+	/** Performs one step, unless the ticket has moved past it. */
 	async function perform(
 		{ record, verifications = [], isRepair }: TicketDocument,
 		{ id, operation, at }: Pending,
 		operations: Operations,
-	): Promise<unknown> {
+	) {
 		const { ticket } = record;
 		switch (operation.type) {
 			case "set-state":
@@ -525,12 +520,11 @@ export function ticketOrchestrator(options: {
 				return;
 			case "schedule":
 				if (
-					JSON.stringify(nextWork(config, record)) !== JSON.stringify(operation)
+					!isPaused(operations, operation) &&
+					JSON.stringify(nextWork(config, record)) === JSON.stringify(operation)
 				)
-					return;
-				if ((await mayBegin(ticket, operations, operation)).isHeld)
-					return "held";
-				return options.schedule(ticket, operation);
+					await options.schedule(ticket, operation);
+				return;
 			case "ask-reporter":
 				return tracker.commentOnce(ticket, `ask-${id}`, operation.question);
 			case "request-authorization":
@@ -582,22 +576,25 @@ export function ticketOrchestrator(options: {
 						`corrective-${id}`,
 						`${failure} The factory opens no tickets at the moment, so nothing tracks the repair. This ticket closes by itself once the checks pass on the development branch.`,
 					);
-				const { refusal } = await mayStart("ticket-creation");
+				const corrective = correctiveTicket(ticket, evidence);
+				// A ticket that is open already is no new one.
+				const { refusal } = (await tracker.hasOpened(corrective))
+					? {}
+					: await mayStart("ticket-creation");
 				// An outage passes, and then the ticket is opened after all.
-				if (refusal && !refusal.found) return refusal;
-				if (refusal)
+				if (refusal && !refusal.found) throw new Postponed(refusal.message);
+				if (refusal?.found)
 					return noteHold(
 						ticket,
-						{ task: operation.type, head: evidence.mergeCommit },
+						operation.type,
+						evidence.mergeCommit,
 						refusal,
 						{
 							key: `corrective-${id}`,
-							text: `${failure} ${refusal.message} So nothing tracks the repair. This ticket closes by itself once the checks pass on the development branch.`,
+							text: `${failure} The factory opened no ticket for the repair, because ${factOf(refusal.found)}. It does not open one later either. If somebody has to take care of it, open one yourself. This ticket closes by itself once the checks pass on the development branch.`,
 						},
 					);
-				const { number, isNew } = await tracker.openOnce(
-					correctiveTicket(ticket, evidence),
-				);
+				const { number, isNew } = await tracker.openOnce(corrective);
 				// A repair can break the same checks again. It tracks itself.
 				if (number === ticket) return;
 				// Also when somebody else opened it, or this was interrupted.
@@ -640,21 +637,22 @@ export function ticketOrchestrator(options: {
 					await pauses.show().catch(() => {});
 			};
 			if (!document?.pending.length) return showPauses();
+			const { pending } = document;
 			const done = new Set<string>();
-			let refusal: HeldBack | undefined;
-			let next: Pending["operation"] | undefined;
-			let isStarted = false;
-			for (const step of document.pending) {
-				const outcome = await perform(document, step, operations);
-				if (outcome instanceof HeldBack) {
-					refusal = outcome;
-					continue;
+			let postponed: Postponed | undefined;
+			for (const step of pending)
+				try {
+					await perform(document, step, operations);
+					done.add(step.id);
+				} catch (error) {
+					if (!(error instanceof Postponed)) throw error;
+					postponed = error;
 				}
-				done.add(step.id);
-				if (step.operation.type !== "schedule") continue;
-				next = step.operation;
-				isStarted = outcome !== "held";
-			}
+			const next = pending.findLast(
+				({ operation }) => operation.type === "schedule",
+			)?.operation;
+			const isStarted =
+				next?.type === "schedule" && !isPaused(operations, next);
 			await saveAnyway(ticket, (state) => {
 				const current = known(state, ticket);
 				const left = current.pending.filter((step) => !done.has(step.id));
@@ -672,9 +670,9 @@ export function ticketOrchestrator(options: {
 					}),
 				};
 			});
-			if (refusal) {
+			if (postponed) {
 				await showPauses();
-				throw Error(refusal.message);
+				throw postponed;
 			}
 		}
 	}
@@ -794,7 +792,7 @@ export function ticketOrchestrator(options: {
 	/** Brings one ticket up to date, once something may have happened to it. */
 	async function sync(ticket: number) {
 		const { document } = await load(await store.snapshot(), ticket);
-		if (document) return recoverTicket(ticket);
+		if (document) return void (await recoverTicket(ticket));
 		const { open: isOpen, states } = await tracker.read(ticket);
 		if (isOpen && states.length) await open(ticket);
 	}
@@ -914,8 +912,10 @@ export function ticketOrchestrator(options: {
 		const blockers = await tracker.openBlockers(ticket);
 
 		let waits: ReturnType<typeof whatIsUsedUpForNow>;
+		let hold: Parameters<typeof noteHold> | undefined;
 		const result = await update<Claim>(ticket, async (state) => {
 			waits = undefined;
+			hold = undefined;
 			const current = known(state, ticket);
 			const message = `Claim #${ticket}`;
 			const refuse = (reason: Refusal, event?: TicketEvent) => ({
@@ -957,14 +957,19 @@ export function ticketOrchestrator(options: {
 			if (mine) return grant(mine.limits, current.record);
 			if (pauseOf(state.operations, "implementation"))
 				return held(current, message, "paused");
-			if ((await mayStart("implementation")).refusal)
-				return held(current, message, "turned-off");
 			if (blockers.length)
 				return refuse("blocked", {
 					id: `claim-refused:${runId}`,
 					type: "blocked",
 					by: blockers,
 				});
+			const { refusal } = await mayStart("implementation");
+			if (refusal) {
+				const work = nextWork(config, current.record);
+				const { head } = current.record;
+				hold = [ticket, work?.task ?? "implement", head, refusal];
+				return held(current, message, "turned-off");
+			}
 			const at = now().toISOString();
 			const admission = admitRun(config, state.ledger, {
 				runId,
@@ -997,7 +1002,7 @@ export function ticketOrchestrator(options: {
 		});
 		await carryOutUnlessHeld(ticket);
 		if (waits) await tracker.commentOnce(ticket, waits.id, waits.text);
-		if (!result.claimed && result.reason === "turned-off") await resume(ticket);
+		if (hold) await noteHold(...hold);
 		return result;
 	}
 
@@ -1330,14 +1335,14 @@ export function ticketOrchestrator(options: {
 		const { ticket, head, runs, atMost = {}, holdSeconds } = input;
 		const content = await tracker.read(ticket);
 		let waits: ReturnType<typeof whatIsUsedUpForNow>;
+		let hold: Parameters<typeof noteHold> | undefined;
 		const result = await update<ReviewClaim>(ticket, async (state) => {
 			waits = undefined;
+			hold = undefined;
 			const current = known(state, ticket);
 			const message = `Review #${ticket}`;
 			if (pauseOf(state.operations, "review"))
 				return held(current, message, "paused");
-			if ((await mayStart("review")).refusal)
-				return held(current, message, "turned-off");
 			const refuse = (reason: Refusal, document?: TicketDocument) => ({
 				message,
 				result: { claimed: false, reason } as const,
@@ -1362,6 +1367,11 @@ export function ticketOrchestrator(options: {
 						reason: "The ticket changed after it was authorized",
 					}).document,
 				);
+			const { refusal } = await mayStart("review");
+			if (refusal) {
+				hold = [ticket, "review", head, refusal];
+				return held(current, message, "turned-off");
+			}
 			const request = {
 				ticket,
 				role: "reviewer" as const,
@@ -1452,7 +1462,7 @@ export function ticketOrchestrator(options: {
 		});
 		await carryOutUnlessHeld(ticket);
 		if (waits) await tracker.commentOnce(ticket, waits.id, waits.text);
-		if (!result.claimed && result.reason === "turned-off") await resume(ticket);
+		if (hold) await noteHold(...hold);
 		return result;
 	}
 
@@ -1947,13 +1957,17 @@ export function ticketOrchestrator(options: {
 		return undefined;
 	}
 
-	async function recoverTicket(ticket: number) {
+	/**
+	 * Answers whether a switch keeps an agent from starting on it. What the ticket
+	 * needs may still be possible without one.
+	 */
+	async function recoverTicket(ticket: number): Promise<boolean> {
 		await releaseExpired(ticket);
 		await carryOut(ticket);
 		// One finding can hide another, such as a push before a merge.
 		for (let round = 0; round < 5; round++) {
 			const { document } = await load(await store.snapshot(), ticket);
-			if (!document || document.record.state === "completed") return;
+			if (!document || document.record.state === "completed") return false;
 			const event = await missedEvent(document);
 			if (!event) break;
 			await update(ticket, (state) =>
@@ -1968,30 +1982,33 @@ export function ticketOrchestrator(options: {
 
 		const state = await load(await store.snapshot(), ticket);
 		const { document } = state;
-		if (!document) return;
+		if (!document) return false;
 		const { record: current, awaitingAuthorization, scheduled } = document;
 		const { states, contentDigest } = await tracker.read(ticket);
 		if (states.length !== 1 || states[0] !== current.state)
 			await showState(ticket);
 		const work = nextWork(config, current);
-		if (!work || activeRuns(state, ticket).length) return;
-		const { isHeld, changedAt } = await mayBegin(
-			ticket,
-			state.operations,
-			work,
-		);
-		if (isHeld) return;
+		if (
+			!work ||
+			activeRuns(state, ticket).length ||
+			isPaused(state.operations, work)
+		)
+			return false;
+		const operation = operationFor(work);
+		const { refusal, changedAt } = operation ? await mayStart(operation) : {};
 		const startedAt = new Date(scheduled?.at ?? 0);
+		/** A start from before somebody changed a switch came to nothing. */
 		const isUnderway =
 			JSON.stringify(scheduled?.operation) === JSON.stringify(work) &&
 			now().getTime() - startedAt.getTime() < patience;
-		// A start from before a switch was turned on again came to nothing.
 		if (
 			isUnderway &&
 			!isAfter(changedAt, startedAt) &&
 			!isAfter(await mayWork(), startedAt)
 		)
-			return;
+			return false;
+		// Starting a job for it every hour would cost time and change nothing.
+		if (refusal) return true;
 		if (work.task === "triage" && awaitingAuthorization === contentDigest) {
 			// Assessing the same words again would only cost money.
 			const authorization = await tracker.authorization(ticket);
@@ -2000,20 +2017,22 @@ export function ticketOrchestrator(options: {
 				authorization,
 				contentDigest,
 			);
-			if (!authorization || latest?.content !== contentDigest) return;
+			if (!authorization || latest?.content !== contentDigest) return false;
 		}
 		await resume(ticket);
+		return false;
 	}
 
-	/**
-	 * Starts whatever a ticket needs next, unless a run already works on it. If a
-	 * switch does not let it start, the ticket says so.
-	 */
+	/** Starts whatever a ticket needs next, unless a run already works on it. */
 	async function resume(ticket: number) {
 		const state = await load(await store.snapshot(), ticket);
 		const work = state.document && nextWork(config, state.document.record);
-		if (!work || activeRuns(state, ticket).length) return;
-		if ((await mayBegin(ticket, state.operations, work)).isHeld) return;
+		if (
+			!work ||
+			activeRuns(state, ticket).length ||
+			isPaused(state.operations, work)
+		)
+			return;
 		await options.schedule(ticket, work);
 		await update(ticket, (state) => ({
 			result: undefined,
@@ -2026,6 +2045,7 @@ export function ticketOrchestrator(options: {
 	 * Puts right whatever went missing: runs that died, events that never came,
 	 * steps that were interrupted. Run it on a schedule. It is safe to run at any
 	 * time and more than once. A problem with one ticket does not stop the rest.
+	 * `heldBack` names tickets on which a switch lets no agent start.
 	 */
 	async function recover() {
 		const failures: { ticket?: number; message: string }[] = [];
@@ -2043,16 +2063,20 @@ export function ticketOrchestrator(options: {
 			snapshot = await store.snapshot();
 		}
 		const existing = ticketsIn(snapshot);
+		const heldBack: number[] = [];
 		const tickets = new Set([...existing, ...(await tracker.open())]);
 		for (const ticket of tickets)
 			try {
 				if (!existing.includes(ticket)) await open(ticket);
-				else if (!isFinished(await load(snapshot, ticket), ticket))
-					await recoverTicket(ticket);
+				else if (
+					!isFinished(await load(snapshot, ticket), ticket) &&
+					(await recoverTicket(ticket))
+				)
+					heldBack.push(ticket);
 			} catch (error) {
 				failed(ticket)(error);
 			}
-		return { failures };
+		return { failures, heldBack };
 	}
 
 	return {

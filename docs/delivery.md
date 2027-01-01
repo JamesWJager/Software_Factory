@@ -87,10 +87,10 @@ Add the variable of that kind in the same place, with the value `false`. The res
 | While this is `false` | What waits | What goes on |
 | --- | --- | --- |
 | `IMPLEMENTATION_ENABLED` | New code, and corrections after a review, failed checks or a conflict | Triage, reviews, and bringing finished pull requests up to date |
-| `REVIEW_ENABLED` | Reviews by agents. A change that needs one cannot become ready to merge | New code, and corrections of what reviews or checks found before |
-| `TICKET_CREATION_ENABLED` | Nothing. The ticket of a broken merge says what failed, and no other ticket for the repair is opened, also not later | Everything else, and the issue that announces a pause |
+| `REVIEW_ENABLED` | Reviews by agents. A change that needs one cannot become ready to merge | New code, corrections, and decisions about changes that have all their reviews |
+| `TICKET_CREATION_ENABLED` | Nothing. The ticket of a broken merge says what failed. The factory opens no ticket for the repair, also not later | Everything else, and the issue that announces a pause |
 
-- **What you see:** a ticket whose work waits gets one comment that names the switch and its value. The log of each run says it too. A run is red when the value is neither `true` nor `false` or cannot be read, unless it also started other work.
+- **What you see:** a ticket whose work waits gets a comment that names the switch and its value, once for each change of the switch. The log of a job that held something back says so too. Such a job is red when the value is neither `true` nor `false`, or cannot be read. If it also starts an agent for other work, it stays green, because a red one would stop that agent.
 - **Approvals:** work that waited needs no new one. If somebody edits the ticket meanwhile, it does, as always.
 
 ### How a switch behaves
@@ -99,7 +99,7 @@ Add the variable of that kind in the same place, with the value `false`. The res
 | --- | --- |
 | The value is `true`, or the variable does not exist | On. The operation still needs everything else that authorizes it. |
 | The variable has any other value | Off. The factory names a value that is neither `true` nor `false`. |
-| GitHub does not answer, or the App lacks the permission | Nothing that the switch governs starts. The factory says why and tries again later. |
+| GitHub does not answer, or the App lacks the permission | Nothing that the switch governs starts. The log of the job says why, and the factory tries again later. |
 | The organization or an environment has a variable of the same name | No effect. Only the repository's own variables count. |
 
 - **Work under way:** a switch takes effect before the next operation. It does not interrupt an agent. Cancel the workflow run to stop one early. Except for the master switch, what an agent delivers after a switch was turned off is still published.

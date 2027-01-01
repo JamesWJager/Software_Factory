@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { GitHubRequest } from "../../../adapters/github/src/http.js";
 import {
+	before,
 	finding,
 	published,
 	reviewed,
@@ -66,14 +67,14 @@ it("starts no agent that writes code while that is off, and then without a new a
 	await world.tell("schedule");
 	expect(comments(world)).toEqual([
 		expect.stringMatching(
-			/This ticket waits, and needs no new approval.*IMPLEMENTATION_ENABLED is "false"/,
+			/This ticket waits\. .*IMPLEMENTATION_ENABLED is "false".*needs no new approval/,
 		),
 	]);
 	expect(held(world)).toEqual([
 		{
 			type: "held-back",
 			at: expect.any(String),
-			task: "implement",
+			operation: "implement",
 			heldBy: {
 				switch: "IMPLEMENTATION_ENABLED",
 				value: "false",
@@ -104,7 +105,7 @@ it("keeps a change from becoming ready to merge while reviews are off", async ()
 	);
 	expect(comments(world).at(-1)).toContain("This ticket waits");
 	expect(held(world)).toMatchObject([
-		{ task: "review", revision: world.head(), heldBy: { value: "false" } },
+		{ operation: "review", revision: world.head(), heldBy: { value: "false" } },
 	]);
 	// Another ticket gets its code meanwhile.
 	github.addIssue(8, { ...ticket, body: `${ticket.body} again` });
@@ -148,10 +149,10 @@ it("records a broken merge on its own ticket while new tickets are off", async (
 	const said = comments(world).find((text) => text.includes(tickets));
 	expect(said).toMatch(/Checks failed on the merged commit .*: ci\./);
 	expect(said).toContain('TICKET_CREATION_ENABLED is "false"');
-	expect(said).toContain("nothing tracks the repair");
+	expect(said).toContain("does not open one later");
 	expect(held(world)).toMatchObject([
 		{
-			task: "open-corrective-ticket",
+			operation: "open-corrective-ticket",
 			heldBy: { switch: tickets, value: "false" },
 		},
 	]);
@@ -222,7 +223,7 @@ it("takes a correction for writing code, and publishes what was under way", asyn
 	expect(world.labels()).toEqual(["needs-rework"]);
 	expect(world.given).toHaveLength(3);
 	expect(held(world)).toMatchObject([
-		{ task: "rework", heldBy: { switch: coding } },
+		{ operation: "rework", heldBy: { switch: coding } },
 	]);
 
 	// The agent finishes its correction although code is turned off meanwhile.
@@ -232,9 +233,9 @@ it("takes a correction for writing code, and publishes what was under way", asyn
 	await rework.decide();
 	await rework.agent();
 	turn(world, coding, "false");
-	const before = world.head();
+	const first = world.head();
 	await rework.publish();
-	expect(world.head()).not.toBe(before);
+	expect(world.head()).not.toBe(first);
 	await world.settle();
 	expect(world.labels()).toEqual(["in-review"]);
 
@@ -292,52 +293,113 @@ it("keeps pauses and switches apart", async () => {
 	expect(world.labels()).toEqual(["in-review"]);
 });
 
-it("starts neither agent when its switch is turned off at the last moment", async () => {
-	const world = setup([works, reviewed(), reviewed()], { autonomyLevel: 3 });
+it.each([
+	[coding, "implement", "ready-for-agent"],
+	[reviewing, "review", "in-review"],
+])("starts no agent when %s is turned off at the last moment", async (name, operation, state) => {
+	const world =
+		name === coding
+			? setup([works, reviewed(), reviewed()], { autonomyLevel: 3 })
+			: await published([reviewed(), reviewed()]);
 	const { github } = world;
-	github.addIssue(7, ticket);
-	await world.run(world.authorize());
-	await world.run(world.nextWork());
-	for (const [name, task, state] of [
-		[coding, "implement", "ready-for-agent"],
-		[reviewing, "review", "in-review"],
-	] as const) {
-		const isQuestion = ({ path }: GitHubRequest) =>
-			path.endsWith(`/actions/variables/${name}`);
-		let questions = 0;
-		let claimed = false;
-		const probe = (request: GitHubRequest) => {
-			if (isQuestion(request) && ++questions === 2) {
-				claimed = github
-					.recorded("ledger.json")
-					.ledger.runs.some((run: { settled?: object }) => !run.settled);
-				turn(world, name, "false");
-			}
-			github.failures.push(probe);
-			return undefined;
-		};
-		github.failures.push(probe);
-		const work = world.nextWork();
-		expect(await work.decide()).toContain(`${name} is "false"`);
-		github.failures.splice(0);
-		expect(claimed).toBe(true);
-		expect(work.outputs().request).toBeUndefined();
-		expect(world.labels()).toEqual([state]);
-		expect(audit(world)).toContainEqual(
-			expect.objectContaining({
-				type: "run-ended",
-				usage: expect.objectContaining({ aiCost: 0 }),
-				heldBy: expect.objectContaining({ switch: name, value: "false" }),
-			}),
-		);
-		await world.tell("schedule");
-		expect(held(world).at(-1)).toMatchObject({ task });
-
-		turn(world, name, "true");
-		await world.tell("workflow_dispatch");
+	if (name === coding) {
+		github.addIssue(7, ticket);
+		await world.run(world.authorize());
 		await world.run(world.nextWork());
 	}
-	expect(world.labels()).toEqual(["ready-to-merge"]);
-	// Nothing of this counts as an attempt or an outage.
+	before(
+		world,
+		1,
+		({ path }) =>
+			path.endsWith(`/actions/variables/${name}`) &&
+			github
+				.recorded("ledger.json")
+				?.ledger.runs.some((run: { settled?: object }) => !run.settled),
+		() => turn(world, name, "false"),
+	);
+	const work = world.nextWork();
+	expect(await work.decide()).toContain(`${name} is "false"`);
+	expect(work.outputs().request).toBeUndefined();
+	expect(world.labels()).toEqual([state]);
+	expect(audit(world)).toContainEqual(
+		expect.objectContaining({
+			type: "run-ended",
+			usage: expect.objectContaining({ aiCost: 0 }),
+			heldBy: expect.objectContaining({ switch: name, value: "false" }),
+		}),
+	);
+	await world.settle();
+	await world.tell("schedule");
+	expect(held(world)).toMatchObject([{ operation }]);
+	// Nothing of this counts as an outage.
 	expect(github.recorded("operations.json")?.pauses ?? []).toEqual([]);
+
+	turn(world, name, "true");
+	await catchUp(world);
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("still decides what needs no further review while reviews are off", async () => {
+	const world = await published([reviewed(), reviewed()]);
+	const { github, pull } = world;
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	turn(world, reviewing, "false");
+	for (const [state, label] of [
+		["CHANGES_REQUESTED", "needs-approval"],
+		["APPROVED", "ready-to-merge"],
+	] as const) {
+		github.review(pull.number, state, world.head());
+		await world.tell("issue_comment", {
+			action: "created",
+			issue: { number: pull.number, title: "x", body: "x", pull_request: {} },
+		});
+		await world.settle();
+		expect(world.labels()).toEqual([label]);
+	}
+	expect(held(world)).toEqual([]);
+});
+
+it("returns a change that fails its checks while reviews are off", async () => {
+	const world = await published([]);
+	const { github } = world;
+	turn(world, reviewing, "false");
+	await world.settle();
+	expect(held(world)).toHaveLength(1);
+	// No event reports the result of the checks, so the hourly start finds it.
+	github.checksOf = () => [{ name: "ci", conclusion: "failure" }] as [];
+	turn(world, coding, "false");
+	await world.tell("schedule");
+	await world.settle();
+	expect(world.labels()).toEqual(["needs-rework"]);
+
+	// Somebody ran them again. Nothing is left to correct.
+	github.checksOf = () => [{ name: "ci", conclusion: "success" }] as [];
+	await world.tell("schedule");
+	expect(world.labels()).toEqual(["in-review"]);
+	expect(github.dispatches.length).toBeLessThan(2);
+	expect(world.given).toHaveLength(1);
+});
+
+it("names the ticket that already tracks a repair, and opens no other", async () => {
+	const world = await broken();
+	const { github } = world;
+	// The ticket is there, but the job stopped before it could say so.
+	before(
+		world,
+		1,
+		({ method, path }) =>
+			method === "POST" && path.endsWith("/acme/shop/issues"),
+		() => github.breakNext("POST", "/git/trees"),
+	);
+	await world.merge();
+	await expect(world.settle()).rejects.toThrow("Cannot reach GitHub");
+	turn(world, tickets, "false");
+	await world.tell("schedule");
+	expect(comments(world).join("\n")).toMatch(/Ticket \d+ tracks the repair/);
+	expect(comments(world).join("\n")).not.toContain("opened no ticket");
+	expect(held(world)).toEqual([]);
+	expect(
+		titles(world).filter((title) => title.startsWith("Repair")),
+	).toHaveLength(1);
 });

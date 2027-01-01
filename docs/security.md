@@ -172,7 +172,7 @@ The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git r
 - `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided. `via` names the App that passed on an authorization for that person.
 - `run-started`: the agent, task, provider, model, permissions, limits, who authorized the work (`initiator`, and `initiatedVia` when an App passed it on), and the commits and digests of everything the agent was given. Without `model`, the provider chose.
 - `run-ended`: the outcome, a short reason, and what the run used. `estimated` marks costs that nobody billed. A run that reported after it was given up has a second one. `heldBy` names the switch that stopped a run.
-- `held-back`: work that could not start because of a switch, and `heldBy`, which has the switch, its value and when it last changed. While `FACTORY_ENABLED` is off, the factory writes no such entry, because it writes nothing. Nor does it for a switch that it could not read.
+- `held-back`: an `operation` that a switch stopped, such as `review` or `open-corrective-ticket`, and `heldBy`, which has the switch, its value and when it last changed. While `FACTORY_ENABLED` is off, the factory writes no such entry, because it writes nothing. Nor does it for a switch that it could not read.
 
 A [clearance](#clearances) has no ticket, so it is not in these files. The check on its commit names the admin, and GitHub keeps the history of the label.
 

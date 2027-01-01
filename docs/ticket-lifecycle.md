@@ -92,7 +92,7 @@ The workflow in a project has three jobs. It works for one ticket at a time.
 | --- | --- | --- |
 | `decide` | Checks [the switches](delivery.md#emergency-controls), records what happened, triages by rules, claims a ticket and writes the request for a run | Both Apps |
 | `agent` | Runs one agent on a copy of the commit in the request. Each review gets a job of its own | Provider |
-| `publish` | Checks the switch for the whole factory again, [checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
+| `publish` | Checks the switch for the whole factory again, and that for new tickets if it has to open one, [checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
 
 It starts when an issue, a comment or a factory pull request changes, when a pull request gets or loses the label [`skip-factory-review`](#pull-requests-by-people), when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
 

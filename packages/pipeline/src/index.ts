@@ -406,6 +406,23 @@ export function ticketPipeline(options: {
 		);
 	}
 
+	/**
+	 * Does for these tickets what needs no agent, such as a decision for which all
+	 * reviews are in. A switch that refused stays closed for this job, so nothing
+	 * here can claim a run.
+	 */
+	async function withoutAgents(tickets: number[], runId: string) {
+		const notes: string[] = [];
+		const failures: { ticket: number; message: string }[] = [];
+		for (const ticket of tickets)
+			await work(ticket, runId).then(
+				({ note }) => notes.push(note),
+				(error) =>
+					failures.push({ ticket, message: messageOf(unlessHeldBack(error)) }),
+			);
+		return { notes, failures };
+	}
+
 	async function recover(runId: string) {
 		// Each step is for something else, so trouble with one stops no other.
 		const failed = (error: unknown) => ({
@@ -415,7 +432,13 @@ export function ticketPipeline(options: {
 		const steps = [
 			await factory
 				.recover()
-				.then(({ failures }) => ({ notes: [], failures }))
+				.then(async ({ failures, heldBack }) => {
+					const { notes, failures: more } = await withoutAgents(
+						heldBack,
+						runId,
+					);
+					return { notes, failures: [...failures, ...more] };
+				})
 				.catch(failed),
 			await verifyAll(runId).catch(failed),
 			await clearances
@@ -448,20 +471,21 @@ export function ticketPipeline(options: {
 		const note = await withFollowUps(answer.note, runId, event);
 		const { handoff } = answer;
 		if (!handoff) return { note };
-		// The last moment before the jobs with the agents start.
 		const nothing = {
 			usage: nothingUsed,
 			outcome: "infrastructure-failure" as const,
 		};
 		try {
+			// The last moment before the jobs with the agents start.
 			await mayWork();
 		} catch (error) {
 			if (error instanceof HeldBack)
 				await stopAll(handoff, error, () => nothing);
 			throw error;
 		}
-		const operation = operationOf[handoff.runs[0]?.request.task ?? ""];
-		const { refusal } = operation ? await mayStart(operation) : {};
+		const [run] = handoff.runs;
+		if (!run) throw Error("A request needs a run");
+		const { refusal } = await mayStart(operationOf[run.request.task]);
 		if (!refusal) return { handoff, note };
 		await stopAll(handoff, refusal, () => nothing);
 		return { note: `${note}\nIt does not start after all. ${refusal.message}` };

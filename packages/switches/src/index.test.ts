@@ -54,3 +54,28 @@ it("names a value that means nothing, but not all of a long one", async () => {
 	expect(error.message).toContain(`FACTORY_ENABLED is "${"x".repeat(40)}..."`);
 	expect(error.message).not.toContain("x".repeat(41));
 });
+
+it("closes the switch for one kind of work and leaves the others open", async () => {
+	const asked: string[] = [];
+	const keeper = switchKeeper(async (name) => {
+		asked.push(name);
+		return name === "REVIEW_ENABLED"
+			? { value: "flase", changedAt }
+			: undefined;
+	});
+	expect(await keeper.mayStart("implementation")).toEqual({});
+	expect((await keeper.mayStart("ticket-creation")).refusal).toBeUndefined();
+	const { refusal } = await keeper.mayStart("review");
+	expect(refusal).toMatchObject({
+		reason: "unclear",
+		found: { name: "REVIEW_ENABLED", value: "flase", changedAt },
+	});
+	expect(await keeper.mayWork()).toBeUndefined();
+	expect(keeper.refusals()).toEqual([refusal]);
+	expect(asked).toEqual([
+		"IMPLEMENTATION_ENABLED",
+		"TICKET_CREATION_ENABLED",
+		"REVIEW_ENABLED",
+		"FACTORY_ENABLED",
+	]);
+});

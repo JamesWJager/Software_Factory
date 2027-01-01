@@ -87,11 +87,11 @@ const entrySchema = z.discriminatedUnion("type", [
 		detail: text.optional(),
 		heldBy: heldBySchema.optional(),
 	}),
-	/** Work that could not start, because a switch was off. */
+	/** What could not be done, because a switch was off. */
 	z.strictObject({
 		type: z.literal("held-back"),
 		at,
-		task: text,
+		operation: text,
 		revision: commit.optional(),
 		heldBy: heldBySchema,
 	}),
