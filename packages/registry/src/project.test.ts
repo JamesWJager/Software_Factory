@@ -218,14 +218,7 @@ it("rejects local guidance that a symbolic link brings in from elsewhere", () =>
 
 it("rejects a shipped team without required reviewers", () => {
 	const root = project();
-	for (const dir of [
-		".factory",
-		".agents",
-		"agents",
-		"skills",
-		"teams",
-		"vendor",
-	])
+	for (const dir of [".agents", "agents", "skills", "teams", "vendor"])
 		cpSync(dir, join(root, dir), { recursive: true });
 	const define = (required: string) =>
 		writeFileSync(
