@@ -39,6 +39,19 @@ type App = {
 	permissions: Record<string, string>;
 	selection: "selected" | "all" | undefined;
 };
+/** What GitHub says about an App beside something it did. */
+type AppRef = { id: number; slug: string };
+/** Another repository of the same owner. */
+type Neighbor = {
+	isFork?: boolean;
+	/** Whether GitHub refuses everything but the configuration. */
+	isSilent?: boolean;
+	/** The factory's configuration on its default branch. */
+	config?: string;
+	checkSuites?: AppRef[];
+	/** The App behind each comment, or nothing for a person's own. */
+	comments?: (AppRef | null)[];
+};
 /** What the person answers to the question that fits. */
 export type Answer = [
 	question: RegExp,
@@ -52,6 +65,8 @@ export type Answer = [
 export class GuideWorld {
 	readonly github = new FakeGitHub();
 	readonly apps = new Map<number, App>();
+	/** The owner's other repositories, by name. The latest change comes first. */
+	readonly neighbors = new Map<string, Neighbor>();
 	readonly shown: string[] = [];
 	readonly opened: string[] = [];
 	/** What the GitHub CLI was given to save, by environment and name. */
@@ -65,8 +80,16 @@ export class GuideWorld {
 	readonly #settings = join(this.folder, "gitconfig");
 	readonly runs: object[] = [];
 
-	repository = { admin: true, owner: { login: "acme", type: "User" } };
+	repository = {
+		admin: true,
+		owner: { login: "acme", type: "User" },
+		visibility: "private",
+	};
 	comparison: GitHubResponse["body"] = { status: "identical", behind_by: 0 };
+	/** What GitHub says instead when it does not list the owner's repositories. */
+	searchAnswer:
+		| (() => GitHubResponse | undefined | Promise<GitHubResponse | undefined>)
+		| undefined;
 	hasGh = true;
 	isSignedIn = true;
 	factoryChanges = "";
@@ -190,8 +213,73 @@ export class GuideWorld {
 			...over,
 		});
 	}
+	/** Another project of the owner that uses these Apps, and what they did there. */
+	addNeighbor(
+		name: string,
+		ids: { engineering?: number; review?: number },
+		over: Neighbor = {},
+	) {
+		const identities = Object.entries(ids).map(
+			([role, id]) => `  ${role}: {appId: ${id}}\n`,
+		);
+		this.neighbors.set(name, {
+			config: `identities:\n${identities.join("")}`,
+			...over,
+		});
+	}
 
-	#installation(token: Secret | undefined): GitHubResponse {
+	/** A page of the owner's repositories, as the GraphQL API lists them. */
+	#search({ body }: GitHubRequest) {
+		const { query, variables } = body as {
+			query: string;
+			variables: { owner: string; path: string; after?: string };
+		};
+		const all = [...this.neighbors].filter(
+			([, { isFork }]) => !(isFork && query.includes("isFork: false")),
+		);
+		const start = Number(variables.after ?? 0);
+		const end = start + 100;
+		return {
+			data: {
+				repositoryOwner: {
+					repositories: {
+						nodes: all.slice(start, end).map(([name, { config }]) => ({
+							nameWithOwner: `${variables.owner}/${name}`,
+							object:
+								config !== undefined &&
+								variables.path === "HEAD:.factory/config.yml"
+									? { text: config }
+									: null,
+						})),
+						pageInfo: {
+							hasNextPage: end < all.length,
+							endCursor: all.length ? String(end) : null,
+						},
+					},
+				},
+			},
+		};
+	}
+	#neighborAnswer(path: string) {
+		const [, name = "", rest] =
+			/^\/repos\/acme\/([\w.-]+)\/([^?]+)/.exec(path) ?? [];
+		const neighbor = this.neighbors.get(name);
+		if (!neighbor) return undefined;
+		const { checkSuites = [], comments = [], isSilent } = neighbor;
+		const refusal = { message: "Resource not accessible" };
+		if (isSilent) return { status: 403, headers: {}, body: refusal };
+		const answer = (body: unknown) => ({ status: 200, headers: {}, body });
+		if (rest === "commits/HEAD/check-suites")
+			return answer({ check_suites: checkSuites.map((app) => ({ app })) });
+		if (rest === "issues/comments")
+			return answer(comments.map((app) => ({ performed_via_github_app: app })));
+		return undefined;
+	}
+
+	#installation(
+		token: Secret | undefined,
+		isAboutApp: boolean,
+	): GitHubResponse {
 		const [header = "", body = "", signature = ""] =
 			token?.reveal().split(".") ?? [];
 		const answer = (status: number, body: object) => ({
@@ -203,16 +291,16 @@ export class GuideWorld {
 			JSON.parse(Buffer.from(body, "base64url").toString()).iss,
 		);
 		const app = this.apps.get(id);
-		const isSigned =
-			app &&
-			verify(
-				"RSA-SHA256",
-				Buffer.from(`${header}.${body}`),
-				createPublicKey(app.publicKey),
-				Buffer.from(signature, "base64url"),
-			);
+		if (!app) return answer(404, { message: "Integration not found" });
+		const isSigned = verify(
+			"RSA-SHA256",
+			Buffer.from(`${header}.${body}`),
+			createPublicKey(app.publicKey),
+			Buffer.from(signature, "base64url"),
+		);
 		if (!isSigned)
 			return answer(401, { message: "A JSON web token could not be decoded" });
+		if (isAboutApp) return answer(200, { id, slug: app.slug });
 		return app.selection
 			? answer(200, {
 					id: 99,
@@ -238,14 +326,22 @@ export class GuideWorld {
 			return this.comparison === undefined
 				? answer({ message: "Not Found" }, 404)
 				: answer(this.comparison);
-		if (path === "/repos/acme/shop/installation")
-			return this.#installation(request.token);
-		const { admin, owner } = this.repository;
+		if (path === "/repos/acme/shop/installation" || path === "/app")
+			return this.#installation(request.token, path === "/app");
+		if (path === "/graphql") {
+			const { query } = request.body as { query: string };
+			if (query.includes("repositoryOwner"))
+				return (await this.searchAnswer?.()) ?? answer(this.#search(request));
+		}
+		const neighbor = this.#neighborAnswer(path);
+		if (neighbor) return neighbor;
+		const { admin, owner, visibility } = this.repository;
 		if (path === "/repos/acme/shop" && method === "GET")
 			return answer({
 				full_name: "acme/shop",
 				default_branch: "main",
 				owner,
+				visibility,
 				permissions: { admin },
 			});
 		const workflow = "/repos/acme/shop/actions/workflows/software-factory.yml";

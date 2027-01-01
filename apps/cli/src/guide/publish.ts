@@ -60,7 +60,7 @@ async function waitForMerge(
 		walk.warn(waiting[state]);
 		walk.show(pages(project).compare(branch, proposed));
 		const rule = state === "open" ? await ruleForPeople(project) : "off";
-		if (rule === "takes-label") explainLabel(walk);
+		if (rule === "takes-label") explainLabel(walk, project);
 		if (rule === "blocks") {
 			isRulePaused = true;
 			await explainHeldBack(walk, project);
@@ -136,7 +136,7 @@ async function proposePullRequest(
 	walk.say(
 		`The files are on the branch ${proposed}. On the page, press "Create pull request"${needsLabel ? "" : ", and then merge it"}.`,
 	);
-	if (needsLabel) explainLabel(walk);
+	if (needsLabel) explainLabel(walk, project);
 	await walk.openPage(
 		pages(project).compare(branch, proposed),
 		"Here you can open the pull request",

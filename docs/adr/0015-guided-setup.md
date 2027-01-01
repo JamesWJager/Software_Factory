@@ -10,6 +10,8 @@ The first real setups took a dozen commands, five pages on GitHub and three secr
 
 **It remembers almost nothing.** Each step looks at the project and at GitHub to see whether it is done, so an interrupted walk can go on, also from another computer once the files are pushed. Only the choices that are not in the project yet wait in a draft in the `.git` folder. The guide cannot look into a saved secret, so it says that and offers to replace it. A test at the end starts the factory on GitHub, which signs in with both Apps.
 
+**It finds Apps through other projects.** One pair of Apps can serve all projects of an owner, but GitHub documents no way to list a person's own Apps with the sign-in of the GitHub CLI. So the guide reads the factory's configuration in the owner's other repositories, which names each App and its part. Guessing the part from an App's permissions could offer the wrong one. The search only helps, so it has a time limit, and the walk goes on without it.
+
 **It changes no setting that exists.** The one exception is the color of a label for which nobody chose one. Where a rule blocks the setup or the removal, it opens the page, says what to press, and looks again. The commit holds the factory's files and nothing else, and it is never forced. The person may go on working in the same folder while the guide waits for them, so it checks the folder again right before it commits and pushes.
 
 A form that creates an App from a [manifest](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) would hand over the key without a file. It needs a web server on the person's computer and a browser on the same one. The filled-in form works everywhere, so the guide starts with that.

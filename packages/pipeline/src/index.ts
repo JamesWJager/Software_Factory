@@ -507,7 +507,9 @@ export function ticketPipeline(options: {
 		const cleared =
 			event?.kind === "clearance" || event?.kind === "recover"
 				? undefined
-				: await clearances.refresh().catch(messageOf);
+				: await clearances
+						.refresh(event?.kind === "pull-request" ? event : {})
+						.catch(messageOf);
 		return [note, update, cleared]
 			.filter((part) => part !== undefined)
 			.join("\n");

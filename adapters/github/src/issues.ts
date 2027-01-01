@@ -128,11 +128,19 @@ export async function lastLabeling(
 	isIgnored: (actor: z.infer<typeof user>) => boolean = () => false,
 ) {
 	const events = await client.list(`/issues/${number}/timeline`, eventSchema);
-	return events.findLast(
+	const index = events.findLastIndex(
 		({ event, actor, label }) =>
 			(event === "labeled" || event === "unlabeled") &&
 			label?.name.toLowerCase() === name &&
 			!(actor && isIgnored(actor)),
+	);
+	const found = events[index];
+	return (
+		found && {
+			...found,
+			/** Whether somebody closed it and opened it again since. */
+			isReopened: events.slice(index).some(({ event }) => event === "reopened"),
+		}
 	);
 }
 

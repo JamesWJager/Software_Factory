@@ -76,12 +76,17 @@ export async function ruleForPeople(project: Project) {
 }
 
 /** Shows how to get past the rule with the label, which leaves the rule on. */
-export function explainLabel(walk: Walk) {
+export function explainLabel(walk: Walk, { isPublic }: Project) {
 	walk.say(
 		`The rule "${rulesetName}" holds back pull requests that the factory did not review, and this is one. As an admin you can let it through:`,
 	);
 	walk.steps([
 		`On the page of the pull request, open "Labels" on the right and choose ${clearingLabel}.`,
+		...(isPublic
+			? [
+					"Write any comment on the pull request. In a public repository GitHub does not tell the factory about the label, so it would look only once an hour.",
+				]
+			: []),
 		`Wait a minute or two, until the check "${mergeCheck}" has passed.`,
 		"Merge the pull request.",
 	]);
