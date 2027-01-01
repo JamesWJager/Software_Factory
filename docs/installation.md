@@ -19,6 +19,8 @@ cd Software_Factory
 pnpm install --frozen-lockfile
 ```
 
+If you switch Node.js versions with [nvm](https://github.com/nvm-sh/nvm), run `nvm install` in that folder before you install the packages. It reads the version from `.nvmrc`. With [nvm for Windows](https://github.com/coreybutler/nvm-windows), name the version yourself: `nvm install 24`, then `nvm use 24`. If you installed pnpm with npm, install it again for that version.
+
 Then start the guide in that folder, with the path of your project:
 
 ```sh
