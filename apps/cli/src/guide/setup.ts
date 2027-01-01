@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { credentialKind } from "../../../../adapters/claude-code/src/credential.js";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
+import { authorizationReader } from "../../../../adapters/github/src/issues.js";
 import { readResources } from "../../../../adapters/github/src/provisioning.js";
 import {
 	agentEnvironment,
@@ -120,8 +121,8 @@ async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 	await choices.set({ "provider-secret": secretName() });
 }
 
-const active: TicketState[] = [
-	"needs-triage",
+/** States in which the factory goes on with a ticket by itself. */
+const underway: TicketState[] = [
 	"ready-for-agent",
 	"blocked",
 	"in-progress",
@@ -131,40 +132,62 @@ const active: TicketState[] = [
 	"ready-to-merge",
 	"verifying",
 ];
-/** Open tickets the factory may work on as soon as it is there. */
-async function waitingTickets({ client }: Project) {
+const numbers = (tickets: number[]) =>
+	tickets.map((number) => `#${number}`).join(", ");
+
+/**
+ * Open tickets the factory finds when it starts: those it goes on with, which
+ * costs money, and new ones that nobody has approved, which start no agent.
+ */
+async function ticketsAtStart({ client }: Project, { config }: Choices) {
 	const issue = z.object({
 		number: z.number(),
 		labels: z.array(z.object({ name: z.string() })),
+		pull_request: z.unknown().optional(),
 	});
-	const lists = await Promise.all(
-		active.map(async (state) =>
-			(await client.list(`/issues?state=open&labels=${state}`, issue)).filter(
-				({ labels }) => labels.some(({ name }) => name === state),
-			),
-		),
-	);
-	return [...new Set(lists.flat().map(({ number }) => number))].sort(
-		(a, b) => a - b,
-	);
+	const withLabel = async (state: TicketState) =>
+		(await client.list(`/issues?state=open&labels=${state}`, issue))
+			.filter(
+				(found) =>
+					!found.pull_request &&
+					found.labels.some(({ name }) => name === state),
+			)
+			.map(({ number }) => number);
+	const inOrder = (found: Iterable<number>) =>
+		[...new Set(found)].sort((a, b) => a - b);
+	// An approval can be older than the last words of a ticket. The factory then
+	// asks again, but this warns about it all the same.
+	const approval = authorizationReader(client, {
+		isOwn: ({ type }) => type === "Bot",
+		viaApps: config.authorization?.viaApps,
+	});
+	const goesOn = new Set((await Promise.all(underway.map(withLabel))).flat());
+	const untouched: number[] = [];
+	for (const number of await withLabel("needs-triage"))
+		if (goesOn.has(number)) continue;
+		else if (await approval(number)) goesOn.add(number);
+		else untouched.push(number);
+	return { goesOn: inOrder(goesOn), untouched: inOrder(untouched) };
 }
 
-/** Work that costs money must not start because somebody forgot a label. */
-async function askAboutTickets(walk: Walk, project: Project) {
-	const waiting = await waitingTickets(project);
-	if (!waiting.length) return;
-	walk.warn(
-		`These open tickets already have a label of the factory: ${waiting.map((number) => `#${number}`).join(", ")}. Once its files are on ${project.branch}, it can go on with them by itself, and that costs money.`,
-	);
-	walk.say(
-		`If you don't want that, take the labels off or close the tickets first: ${pages(project).issues}`,
-	);
-	if (!(await walk.confirm("May the factory work on them?")))
-		await walk.pause(
-			"Take the labels off now, and press Enter when that is done.",
+/** Work that costs money must not start because somebody forgot a ticket. */
+async function askAboutTickets(walk: Walk, project: Project, choices: Choices) {
+	for (;;) {
+		const { goesOn, untouched } = await ticketsAtStart(project, choices);
+		if (untouched.length)
+			walk.say(
+				`These open tickets have no approval that counts, so no agent starts on them: ${numbers(untouched)}. Somebody gives it by adding the label ready-for-agent.`,
+			);
+		if (!goesOn.length) return;
+		walk.warn(
+			`These open tickets are approved or already under way: ${numbers(goesOn)}. Once the factory's files are on ${project.branch}, it goes on with them by itself, and that costs money.`,
 		);
-	else return;
-	await askAboutTickets(walk, project);
+		walk.say(
+			`If you don't want that, close them first: ${pages(project).issues}`,
+		);
+		if (await walk.confirm("May the factory work on them?")) return;
+		await walk.pause("Close them now, and press Enter when that is done.");
+	}
 }
 
 const actionNames = {
@@ -385,16 +408,25 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	await connectClaude(walk, project, choices);
 
 	start(5);
-	await askAboutTickets(walk, project);
+	await askAboutTickets(walk, project, choices);
 	await writeFiles(walk, project, choices, factory);
 
 	start(6);
-	if (reviews) await prepareGitHub(walk, project, choices.config);
-	const waiting = await waitingTickets(project);
+	if (reviews) {
+		await prepareGitHub(walk, project, choices.config);
+		walk.say(
+			`The rule "${rulesetName}" stays off for now, so you have nothing to do there yet. You turn it on when your first ticket has worked, because it holds back every pull request until the factory has reported on it.`,
+		);
+	}
+	const { goesOn, untouched } = await ticketsAtStart(project, choices);
 	walk.say(
-		waiting.length
-			? `The test starts the factory once. It then also goes on with the waiting tickets, which costs money.`
-			: "The test starts the factory once. No ticket is waiting, so it only signs in with its Apps. No AI runs, and it costs nothing but a minute or two of GitHub Actions.",
+		goesOn.length
+			? `The test starts the factory once. It also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`
+			: `The test starts the factory once. ${
+					untouched.length
+						? `Nobody's approval counts for ${numbers(untouched)}, so no agent starts there.`
+						: "No ticket is waiting."
+				} It signs in with its Apps and runs no AI, so it costs nothing but a minute or two of GitHub Actions.`,
 	);
 	const passed = (await walk.confirm("Should I start it?"))
 		? await tryFactory(walk, project)

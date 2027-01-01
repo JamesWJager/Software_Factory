@@ -37,7 +37,7 @@ It first checks that both folders are clean and up to date. Then it goes through
 | 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
 | 6. Your project | It writes the factory's files, commits only them, and pushes. If a rule protects your default branch, it uses a pull request |
-| 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless tickets are already waiting, and it tells you if there are any |
+| 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless there are tickets that are already approved or under way, and it names them before you say yes. The rule stays off until your first ticket has worked |
 
 **Nothing happens without your yes.** Before it creates, writes, deletes or pushes anything, it says what that is and waits. Type `show` to see every detail first.
 

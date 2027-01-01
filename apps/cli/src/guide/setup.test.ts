@@ -371,7 +371,7 @@ it("warns before the factory could go on with old tickets", async () => {
 		...claude,
 		[/May the factory work on them/, "no"],
 		[
-			/Take the labels off/,
+			/Close them now/,
 			() => {
 				expect(world.published).not.toContain(workflow);
 				world.github.issues.delete(19);
@@ -383,8 +383,58 @@ it("warns before the factory could go on with old tickets", async () => {
 		test,
 	);
 	expect(ending).toBe("finished");
-	expect(text).toContain("have a label of the factory: #19.");
+	expect(text).toContain("approved or already under way: #19.");
 	expect(text).toContain("it costs nothing but");
+	expect(text).toContain("stays off for now");
+});
+
+it("tells tickets that cost money from those nobody approved", async () => {
+	const { github: project } = world;
+	const triage = { labels: [{ name: "needs-triage" }] };
+	const claude = { id: 1236702, slug: "claude" };
+	const factory = { login: "acme-engineering[bot]", type: "Bot" };
+	for (const number of [19, 20, 21, 22, 23]) project.addIssue(number, triage);
+	project.label(19, "ready-for-agent", "owner", "labeled", claude);
+	project.label(20, "ready-for-agent", "visitor");
+	project.label(21, "ready-for-agent", "owner");
+	project.label(22, "ready-for-agent", "owner");
+	project.label(22, "ready-for-agent", "owner", "unlabeled");
+	// The factory takes the label off when it starts to look at a ticket.
+	for (const number of [19, 20, 21])
+		project.label(number, "ready-for-agent", factory, "unlabeled");
+	const { text } = await world.walk(
+		...everything.slice(0, everything.indexOf(files)),
+		[
+			/May the factory work on them/,
+			() => {
+				project.close(21, "owner");
+				return "no";
+			},
+		],
+		[/Close them now/, ""],
+		files,
+		rule,
+		[/Should I start it/, "no"],
+	);
+	expect(text).toContain("approved or already under way: #21.");
+	expect(text).toContain("no agent starts on them: #19, #20, #22, #23.");
+	expect(text).toContain("counts for #19, #20, #22, #23, so no agent");
+	expect(text).toContain("runs no AI");
+});
+
+it("says which tickets the test goes on with", async () => {
+	world.github.addIssue(19, { labels: [{ name: "needs-rework" }] });
+	const { text } = await world.walk(
+		...everything.slice(0, everything.indexOf(files)),
+		[/May the factory work on them/, "yes"],
+		files,
+		rule,
+		[/Should I start it/, "no"],
+	);
+	expect(text).toContain(
+		"goes on with these tickets, and that costs money: #19.",
+	);
+	expect(text).not.toContain("runs no AI");
 });
 
 it("says where to look when the factory cannot sign in", async () => {
