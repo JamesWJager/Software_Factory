@@ -6,7 +6,7 @@ import {
 	trustedEnvironment,
 	workflowPath,
 } from "../../distribution/src/index.js";
-import { ticketStates } from "../../lifecycle/src/index.js";
+import { type TicketState, ticketStates } from "../../lifecycle/src/index.js";
 import { digest } from "./files.js";
 
 export const rulesetName = "Software Factory";
@@ -14,11 +14,40 @@ export const rulesetName = "Software Factory";
 export const turnRulesetOn =
 	"Turn on this ruleset once the factory works on a test ticket. From then on it also holds back pull requests by people";
 
+/**
+ * The color of a label says who has to act. Within a group the brightness tells
+ * the states apart. The green leans to blue, for people who can't tell it from
+ * red otherwise. The text stays readable in GitHub's light and dark theme.
+ */
+export const labelColors: Record<TicketState, string> = {
+	// Yellow to red: a person has to act, and the stronger the more urgent.
+	"needs-triage": "fef2c0",
+	"needs-info": "fbca04",
+	"needs-approval": "f9913d",
+	"ready-for-human": "c93c0a",
+	// Blue: agents write code, or are about to.
+	"ready-for-agent": "c2e0ff",
+	"in-progress": "4c9df5",
+	"needs-rework": "0a3d8f",
+	// Purple: the factory checks the work.
+	"in-review": "7345c4",
+	verifying: "d0b0ff",
+	// Green: it passed.
+	"ready-to-merge": "0a7d5c",
+	completed: "b0f0dd",
+	// Dark gray: it stands still until another ticket is done.
+	blocked: "3d444d",
+};
+/** What every label of the factory got before each state had its own color. */
+const formerColor = "c5def5";
+/** What GitHub gives a label that is created without a color. */
+const gitHubColor = "ededed";
+
 /** The project's current GitHub settings, as read by an adapter. */
 export type CurrentResources = {
 	repository: string;
 	defaultBranch: string;
-	labels: { name: string }[];
+	labels: { name: string; color: string; description: string | null }[];
 	/** The factory's environments. Nothing when GitHub did not let us read them. */
 	environments:
 		| {
@@ -48,7 +77,8 @@ type Subject = {
 	name: string;
 	/**
 	 * "factory" creates it. Whatever exists belongs to the project, also when an
-	 * earlier run created it, and the factory never changes it.
+	 * earlier run created it. The factory changes nothing about it, except the
+	 * color of a label for which nobody chose one.
 	 */
 	owner: "project" | "factory";
 	description: string;
@@ -74,9 +104,15 @@ export type NewResource = Subject &
 		  }
 		| { kind: "ruleset"; settings: ReturnType<typeof rulesetSettings> }
 	);
+/** A label that exists, under the name it has there, and its new color. */
+export type Recoloring = Subject & {
+	kind: "label";
+	settings: { color: string };
+};
 type Kind = NewResource["kind"] | "app" | "workflow" | "secret";
 export type ResourceChange =
 	| (NewResource & { action: "create"; step?: undefined })
+	| (Recoloring & { action: "update"; step?: undefined })
 	| (Subject & { kind: Kind; action: "unchanged"; step?: undefined })
 	/** GitHub was not consulted, or cannot tell. */
 	| (Subject & { kind: Kind; action: "unverified"; step?: string })
@@ -116,8 +152,9 @@ function rulesetSettings(
 }
 
 /**
- * Compares what the factory needs with what is there. It only ever adds what is
- * missing. A setting that exists but does not fit stays, and its owner is told.
+ * Compares what the factory needs with what is there. It adds what is missing,
+ * and colors labels for which nobody chose a color. Any other setting that
+ * exists but does not fit stays, and its owner is told.
  */
 export function planResources(
 	config: ProjectConfig,
@@ -127,8 +164,8 @@ export function planResources(
 	return [
 		planApp("engineering", engineering?.appId),
 		planApp("review", review?.appId),
-		...Object.entries(ticketStates).map(([name, description]) =>
-			planLabel(name, description, current),
+		...(Object.keys(ticketStates) as TicketState[]).map((state) =>
+			planLabel(state, current),
 		),
 		planEnvironment(
 			trustedEnvironment,
@@ -171,21 +208,37 @@ function planApp(
 }
 
 function planLabel(
-	name: string,
-	description: string,
+	name: TicketState,
 	current: CurrentResources | undefined,
 ): ResourceChange {
+	const description = ticketStates[name];
+	const color = labelColors[name];
 	const change = { kind: "label" as const, name, description };
 	if (!current) return { ...change, owner: "factory", action: "unverified" };
 	// GitHub treats names that differ only in case as the same label.
-	return current.labels.some((label) => label.name.toLowerCase() === name)
-		? { ...change, owner: "project", action: "unchanged" }
-		: {
+	const existing = current.labels.find(
+		(label) => label.name.toLowerCase() === name,
+	);
+	if (!existing)
+		return {
+			...change,
+			owner: "factory",
+			action: "create",
+			settings: { color, description },
+		};
+	const found = existing.color.toLowerCase();
+	// A label of somebody else may have the former color too, but not our words.
+	return found === gitHubColor ||
+		(found === formerColor && existing.description === description)
+		? {
 				...change,
-				owner: "factory",
-				action: "create",
-				settings: { color: "c5def5", description },
-			};
+				name: existing.name,
+				owner: "project",
+				action: "update",
+				description: `Its color changes from #${found}, which nobody chose, to #${color}`,
+				settings: { color },
+			}
+		: { ...change, owner: "project", action: "unchanged" };
 }
 
 function planEnvironment(
@@ -354,6 +407,12 @@ export function planProvisioning(
 	return { ...plan, digest: digest(JSON.stringify(plan)) };
 }
 export type ProvisioningPlan = ReturnType<typeof planProvisioning>;
+
+/** What an approval of the plan lets the factory do itself. */
+export const changesOf = ({ resources }: ProvisioningPlan) =>
+	resources.filter(
+		(resource) => resource.action === "create" || resource.action === "update",
+	);
 
 export const resourceRow = ({
 	action,

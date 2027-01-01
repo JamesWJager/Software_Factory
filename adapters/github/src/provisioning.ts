@@ -6,6 +6,7 @@ import {
 } from "../../../packages/distribution/src/index.js";
 import {
 	type CurrentResources,
+	changesOf,
 	type NewResource,
 	planProvisioning,
 	rulesetName,
@@ -18,6 +19,10 @@ const repositorySchema = z.object({
 	default_branch: z.string(),
 });
 const named = z.object({ name: z.string() });
+const labelSchema = named.extend({
+	color: z.string(),
+	description: z.string().nullable(),
+});
 const environmentSchema = z.object({
 	name: z.string(),
 	deployment_branch_policy: z
@@ -80,7 +85,7 @@ export async function readResources(
 	const { full_name, default_branch: defaultBranch } = repository;
 	const [labels, environments, ruleset, actions, workflows] = await Promise.all(
 		[
-			client.list("/labels", named),
+			client.list("/labels", labelSchema),
 			readEnvironments(client),
 			readRuleset(client, defaultBranch),
 			client.get("/actions/permissions", z.object({ enabled: z.boolean() })),
@@ -197,9 +202,9 @@ async function create(client: GitHubClient, resource: NewResource) {
 }
 
 /**
- * Creates what is missing, if `approval` names the plan as it is now. What
- * GitHub refuses is reported, and the rest goes on. Ends by reading everything
- * again, so the answer describes what is there rather than what was attempted.
+ * Carries the plan out, if `approval` names it as it is now. What GitHub refuses
+ * is reported, and the rest goes on. Ends by reading everything again, so the
+ * answer describes what is there rather than what was attempted.
  */
 export async function provision(input: {
 	client: GitHubClient;
@@ -211,10 +216,16 @@ export async function provision(input: {
 	if (approved.digest !== approval)
 		throw Error("The plan changed since it was approved. Preview it again");
 	const refused: { kind: string; name: string; reason: string }[] = [];
-	for (const resource of approved.resources) {
-		if (resource.action !== "create") continue;
+	for (const resource of changesOf(approved)) {
 		try {
-			await create(client, resource);
+			if (resource.action === "create") await create(client, resource);
+			else
+				await client.send(
+					"PATCH",
+					`/labels/${encodeURIComponent(resource.name)}`,
+					resource.settings,
+					z.unknown(),
+				);
 		} catch (error) {
 			if (!isRefusal(error)) throw error;
 			const { kind, name } = resource;

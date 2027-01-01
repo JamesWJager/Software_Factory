@@ -1,10 +1,15 @@
 import { expect, it } from "vitest";
 import { parseProjectConfig } from "../../../packages/config/src/index.js";
 import {
+	changesOf,
+	labelColors,
 	planProvisioning,
 	renderProvisioning,
 } from "../../../packages/installation/src/index.js";
-import { ticketStates } from "../../../packages/lifecycle/src/index.js";
+import {
+	type TicketState,
+	ticketStates,
+} from "../../../packages/lifecycle/src/index.js";
 import { FakeGitHub } from "../../../tests/support/fake-github.js";
 import { createClient } from "./client.js";
 import { provision, readResources } from "./provisioning.js";
@@ -80,7 +85,7 @@ it("applies the approved plan and then has nothing left to do", async () => {
 			],
 		},
 	]);
-	expect(plan.resources.filter((r) => r.action === "create")).toEqual([]);
+	expect(changesOf(plan)).toEqual([]);
 	const before = github.writes.length;
 	expect((await preview()).digest).toBe(plan.digest);
 	await run();
@@ -90,7 +95,7 @@ it("applies the approved plan and then has nothing left to do", async () => {
 it("changes nothing without approval of exactly this plan", async () => {
 	const { github, client, config, preview } = setup();
 	const { digest } = await preview();
-	github.labels.push({ name: "blocked", description: "Ours" });
+	github.labels.push({ name: "blocked", color: "d73a4a", description: "Ours" });
 	await expect(provision({ client, config, approval: digest })).rejects.toThrow(
 		"The plan changed since it was approved",
 	);
@@ -99,7 +104,7 @@ it("changes nothing without approval of exactly this plan", async () => {
 
 it("leaves settings that are already there alone", async () => {
 	const { github, preview, run, actions } = setup();
-	github.labels.push({ name: "Blocked", description: "Ours" });
+	github.labels.push({ name: "Blocked", color: "c5def5", description: "Ours" });
 	github.environments.set("factory-trusted", { branches: null, secrets: [] });
 	github.environments.set("factory-agents", {
 		branches: ["main", "release/*"],
@@ -128,14 +133,63 @@ it("leaves settings that are already there alone", async () => {
 		"Software Factory": expect.stringContaining("Factory / merge-eligibility"),
 	});
 	await run();
-	expect(github.labels.find((l) => l.name === "Blocked")?.description).toBe(
-		"Ours",
-	);
+	expect(github.labels.find((l) => l.name === "Blocked")).toEqual({
+		name: "Blocked",
+		color: "c5def5",
+		description: "Ours",
+	});
 	expect(github.environments.get("factory-trusted")?.branches).toBeNull();
 	expect(github.rulesets[0]).toEqual(theirs);
 	expect(actions(await preview())).toMatchObject({
 		"secret CLAUDE_KEY": "unchanged",
 		"secret FACTORY_REVIEW_KEY": "manual",
+	});
+});
+
+it("colors only the labels for which nobody chose a color", async () => {
+	const { github, preview, run } = setup();
+	await run();
+	const fresh = structuredClone(github.labels);
+	const label = (state: TicketState) => {
+		const found = github.labels.find(({ name }) => name === state);
+		if (!found) throw Error(`There is no label ${state}`);
+		return found;
+	};
+	// As an earlier version of the factory created it.
+	label("needs-info").color = "c5def5";
+	// As GitHub creates one that somebody adds to a ticket through the API.
+	Object.assign(label("in-review"), { color: "ededed", description: null });
+	// These belong to somebody who made them or chose their color.
+	label("blocked").color = "000000";
+	Object.assign(label("verifying"), { color: "c5def5", description: "Ours" });
+	const before = structuredClone(github.labels);
+	const writes = github.writes.length;
+
+	const plan = await preview();
+	expect(renderProvisioning(plan)).toContain(
+		"update     label needs-info (project): Its color changes from #c5def5, which nobody chose, to #fbca04",
+	);
+	const changed = changesOf(plan).map(({ name }) => name);
+	expect(changed).toEqual(["needs-info", "in-review"]);
+	await run();
+	expect(github.writes).toHaveLength(writes + 2);
+	for (const [index, found] of github.labels.entries())
+		expect(found).toEqual(
+			changed.includes(found.name)
+				? { ...before[index], color: fresh[index]?.color }
+				: before[index],
+		);
+	expect(changesOf(await preview())).toEqual([]);
+});
+
+it("colors a label under the name it has in the project", async () => {
+	const { github, run } = setup();
+	github.labels.push({ name: "Blocked", color: "EDEDED", description: null });
+	await run();
+	expect(github.labels[0]).toEqual({
+		name: "Blocked",
+		color: labelColors.blocked,
+		description: null,
 	});
 });
 

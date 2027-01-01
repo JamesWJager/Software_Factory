@@ -360,6 +360,30 @@ it("takes only a complete Claude key that Anthropic accepts", async () => {
 	expect(text).not.toContain("api03-short");
 });
 
+it("offers colors to a project whose labels are all the same", async () => {
+	await world.walk(...everything);
+	const { labels } = world.github;
+	const colored = structuredClone(labels);
+	for (const label of labels) label.color = "c5def5";
+
+	const setup: Answer = [/Type the number/, "1"];
+	const declined = await world.walk(setup, suggested, [/color them/, "no"]);
+	expect(declined.text).toContain("Nothing was changed on GitHub");
+	expect(labels[0]?.color).toBe("c5def5");
+
+	const { text } = await world.walk(
+		setup,
+		suggested,
+		[/color them/, "show"],
+		[/color them/, "yes"],
+	);
+	expect(text).toContain("which tickets wait for you");
+	expect(text).toContain("needs-triage, needs-info");
+	expect(text).toContain("from #c5def5, which nobody chose, to #fbca04");
+	expect(text).toContain("Nothing else that exists is changed");
+	expect(labels).toEqual(colored);
+});
+
 it("warns before the factory could go on with old tickets", async () => {
 	world.github.addIssue(19, { labels: [{ name: "ready-for-agent" }] });
 	world.github.addIssue(20, { labels: [{ name: "bug" }] });
