@@ -141,6 +141,15 @@ it("lets somebody stop, and goes on where the ticket is by then", async () => {
 	expect(text).toContain(`Ticket #${first} is done`);
 });
 
+it("asks for no merge that somebody did already", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(5, { labels: [{ name: "ready-to-merge" }] });
+	world.deliver(5, { merged: true });
+	const { text } = await world.walk(comeBack, pick(1));
+	expect(text).toContain("It is merged, but the factory has not noticed yet");
+	expect(text).not.toContain("merge it here");
+});
+
 it("finds a ticket again that needs the person", async () => {
 	await world.walk(...everything);
 	world.github.addIssue(5);

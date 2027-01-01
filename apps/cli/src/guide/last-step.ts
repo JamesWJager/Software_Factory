@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { authorizingLabel } from "../../../../adapters/github/src/issues.js";
 import { readResources } from "../../../../adapters/github/src/provisioning.js";
-import { ticketOfBranch } from "../../../../adapters/github/src/pulls.js";
 import {
 	type ProjectConfig,
 	parseProjectConfig,
@@ -24,6 +23,7 @@ import {
 	readOnGitHub,
 } from "./project.js";
 import {
+	factoryPulls,
 	isFactoryOff,
 	isMissing,
 	issueSchema,
@@ -63,25 +63,10 @@ async function hasReported(
  */
 async function findWorked(project: Project, reviewApp: number | undefined) {
 	// An older ticket is not found. A new one then shows the same.
-	const closed = await project.client.get(
-		"/pulls?state=closed&sort=updated&direction=desc&per_page=100",
-		z.array(
-			z.object({
-				merged_at: z.string().nullable(),
-				head: z.object({
-					ref: z.string(),
-					sha: z.string(),
-					repo: z.object({ full_name: z.string() }).nullish(),
-				}),
-			}),
-		),
-	);
-	for (const { merged_at, head } of closed) {
-		const ticket = ticketOfBranch(head.ref);
-		if (!merged_at || ticket === undefined) continue;
-		if (head.repo?.full_name !== project.repository) continue;
-		if (reviewApp && !(await hasReported(project, head.sha, reviewApp)))
-			continue;
+	for (const pull of await factoryPulls(project, "closed")) {
+		const { ticket, commit, isMerged } = pull;
+		if (!isMerged) continue;
+		if (reviewApp && !(await hasReported(project, commit, reviewApp))) continue;
 		const found = await project.client
 			.get(`/issues/${ticket}`, issueSchema)
 			.catch((error: unknown) => {

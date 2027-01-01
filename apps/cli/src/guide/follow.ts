@@ -1,11 +1,10 @@
-import { z } from "zod";
-import { ticketOfBranch } from "../../../../adapters/github/src/pulls.js";
 import {
 	type TicketState,
 	ticketStates,
 } from "../../../../packages/lifecycle/src/index.js";
 import type { Project } from "./project.js";
 import {
+	factoryPulls,
 	type Issue,
 	isMissing,
 	issueSchema,
@@ -66,27 +65,24 @@ const news: Record<Exclude<TicketState, "completed">, News> = {
 	},
 };
 
-/** The open pull request of the factory for a ticket, or else the ticket. */
-async function changePage(project: Project, ticket: number) {
-	const open = await project.client.list(
-		"/pulls?state=open",
-		z.object({
-			number: z.number(),
-			head: z.object({
-				ref: z.string(),
-				repo: z.object({ full_name: z.string() }).nullish(),
-			}),
-		}),
-	);
-	// Anybody can give a branch of a fork the same name.
-	const pull = open.find(
-		({ head }) =>
-			head.repo?.full_name === project.repository &&
-			ticketOfBranch(head.ref) === ticket,
-	);
-	return pull
-		? `https://github.com/${project.repository}/pull/${pull.number}`
-		: ticketPage(project, ticket);
+/** What to say when it is the person's turn on the pull request of a ticket. */
+async function askForPull(
+	project: Project,
+	ticket: number,
+	text: string,
+): Promise<{ text: string; address?: string }> {
+	const isOurs = (pull: { ticket: number }) => pull.ticket === ticket;
+	const open = (await factoryPulls(project, "open")).find(isOurs);
+	if (open)
+		return {
+			text,
+			address: `https://github.com/${project.repository}/pull/${open.number}`,
+		};
+	return (await factoryPulls(project, "closed")).find(isOurs)?.isMerged
+		? {
+				text: "It is merged, but the factory has not noticed yet. That can take up to an hour.",
+			}
+		: { text, address: ticketPage(project, ticket) };
 }
 
 const minute = 60_000;
@@ -119,10 +115,12 @@ export async function follow(
 		// Below level 3, nobody but the person looks at the change.
 		const { text, page: where } =
 			state === "in-review" && !isReviewed ? merge : news[state];
-		const address =
-			where === "pull request" ? await changePage(project, ticket) : page;
-		walk.say(text);
-		if (where) walk.show(address);
+		const said =
+			where === "pull request"
+				? await askForPull(project, ticket, text)
+				: { text, address: where && page };
+		walk.say(said.text);
+		if (said.address) walk.show(said.address);
 		return state;
 	}
 
