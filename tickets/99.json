@@ -13,33 +13,7 @@
 			"review:7f8ce1d214d70371:3"
 		]
 	},
-	"pending": [
-		{
-			"id": "9921d6ccd4e762fc-0",
-			"operation": {
-				"type": "set-state",
-				"state": "needs-approval"
-			},
-			"at": "2027-01-01T19:54:44.098Z"
-		},
-		{
-			"id": "9921d6ccd4e762fc-1",
-			"operation": {
-				"type": "request-approval",
-				"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0"
-			},
-			"at": "2027-01-01T19:54:44.098Z"
-		},
-		{
-			"id": "9921d6ccd4e762fc-2",
-			"operation": {
-				"type": "set-gate",
-				"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
-				"state": "needs-approval"
-			},
-			"at": "2027-01-01T19:54:44.098Z"
-		}
-	],
+	"pending": [],
 	"authorized": {
 		"grant": "41487184000",
 		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
