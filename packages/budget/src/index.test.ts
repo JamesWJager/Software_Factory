@@ -182,6 +182,7 @@ it.each([
 		{ infrastructureCost: 4 },
 		"monthly-infrastructure-cost",
 	],
+	["maxWeeklyAiCost: 10", { aiCost: 10 }, "weekly-ai-cost"],
 ])("denies new work once %s is used up", (budgets, used, reason) => {
 	const ledger = finished(budgets, [{ used }]);
 	expect(admitRun(config(budgets), ledger, request({ runId: "x" }))).toEqual({
@@ -205,6 +206,60 @@ it("applies ticket limits per ticket and monthly limits across tickets and month
 		reasons: ["ticket-cost", "monthly-ai-cost"],
 	});
 	expect(next({ ticket: 8, at: "2027-04-01T00:00:00Z" }).admitted).toBe(true);
+});
+
+it.each([
+	// March 10, 2027 is a Wednesday.
+	["", "2027-03-08T00:00:00Z", "2027-03-14T23:59:59.999Z"],
+	[
+		", weekStartsOn: wednesday",
+		"2027-03-10T00:00:00Z",
+		"2027-03-16T23:59:59.999Z",
+	],
+	[
+		", weekStartsOn: thursday",
+		"2027-03-04T00:00:00Z",
+		"2027-03-10T23:59:59.999Z",
+	],
+	[", weekStartsOn: sunday", "2027-03-07T00:00:00Z", "2027-03-13T23:59:59Z"],
+])("counts a week%s from %s to %s", (startsOn, first, last) => {
+	const budgets = `maxWeeklyAiCost: 8${startsOn}`;
+	const ledger = finished(budgets, [{ used: { aiCost: 8 } }]);
+	const isAdmitted = (at: number) =>
+		admitRun(
+			config(budgets),
+			ledger,
+			request({ runId: "x", ticket: 9, at: new Date(at).toISOString() }),
+		).admitted;
+	expect(isAdmitted(Date.parse(first))).toBe(false);
+	expect(isAdmitted(Date.parse(last))).toBe(false);
+	expect(isAdmitted(Date.parse(first) - 1)).toBe(true);
+	expect(isAdmitted(Date.parse(last) + 1000)).toBe(true);
+});
+
+it("counts a week that two months share as one", () => {
+	const budgets = "maxWeeklyAiCost: 8, maxMonthlyAiCost: 20";
+	const ledger = finished(budgets, [
+		{ over: { at: "2027-03-31T12:00:00Z" }, used: { aiCost: 8 } },
+	]);
+	const next = (at: string) =>
+		admitRun(config(budgets), ledger, request({ runId: "x", at }));
+	expect(next("2027-04-01T12:00:00Z")).toMatchObject({
+		reasons: ["weekly-ai-cost"],
+	});
+	expect(next("2027-04-05T00:00:00Z")).toMatchObject({
+		limits: { aiCost: 8 },
+	});
+});
+
+it.each([
+	["maxCostPerTicket: 2, maxWeeklyAiCost: 5, maxMonthlyAiCost: 9", 2],
+	["maxCostPerTicket: 7, maxWeeklyAiCost: 5, maxMonthlyAiCost: 9", 5],
+	["maxCostPerTicket: 7, maxWeeklyAiCost: 5, maxMonthlyAiCost: 3", 3],
+])("gives a run what the tightest limit of %s leaves", (budgets, aiCost) => {
+	expect(admitRun(config(budgets), emptyLedger, request())).toMatchObject({
+		limits: { aiCost },
+	});
 });
 
 it("limits a run to what its ticket and month have left", () => {
@@ -355,6 +410,19 @@ it("speaks of the whole project when a monthly limit is reached", () => {
 		explainLimit(config(budgets), ledger, request(), "monthly-ai-cost"),
 	).toBe(
 		"The project reached its limit of $25.00 for this month (`maxMonthlyAiCost`). Its runs reported $25.00.",
+	);
+});
+
+it("speaks of the week that the project chose when its limit is reached", () => {
+	const budgets = "maxWeeklyAiCost: 25, weekStartsOn: wednesday";
+	const ledger = finished(budgets, [
+		{ over: { at: "2027-03-09T12:00:00Z" }, used: { aiCost: 9 } },
+		{ over: { ticket: 8 }, used: { aiCost: 25 } },
+	]);
+	expect(
+		explainLimit(config(budgets), ledger, request(), "weekly-ai-cost"),
+	).toBe(
+		"The project reached its limit of $25.00 for this week (`maxWeeklyAiCost`). Its runs reported $25.00.",
 	);
 });
 

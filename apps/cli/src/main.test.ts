@@ -250,7 +250,7 @@ it.concurrent("sets a project up without prompts once its exact plan is approved
 
 it.concurrent("asks the same choices interactively and writes only after a yes", async () => {
 	const { project, run } = setupProject("setup-interactive");
-	const answers = "\n\n2\n\n\n\n\nCLAUDE_KEY\n\n\n\n\n";
+	const answers = "\n\n2\n\n\n\n\n\n\n\nCLAUDE_KEY\n\n\n\n\n";
 	const flags = ["--autonomy-level", "2", "--provider-secret", "CLAUDE_KEY"];
 	const supplied = digestOf((await run(["plan", ...flags])).stdout);
 	const refused = await run(["setup", "--interactive"], `${answers}no\n`);

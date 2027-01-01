@@ -24,6 +24,17 @@ const app = (privateKeySecret: string) =>
 		privateKeySecret: reference.default(privateKeySecret),
 	});
 
+/** In the order JavaScript numbers them. */
+export const weekdays = [
+	"sunday",
+	"monday",
+	"tuesday",
+	"wednesday",
+	"thursday",
+	"friday",
+	"saturday",
+] as const;
+
 export const defaultTeam = "fullstack-typescript";
 
 export const projectConfigSchema = z
@@ -54,6 +65,9 @@ export const projectConfigSchema = z
 				maxDisagreementRounds: positiveInteger.optional(),
 				maxGeneratedTickets: positiveInteger.optional(),
 				maxRequestsPerTicket: positiveInteger.optional(),
+				maxWeeklyAiCost: z.number().positive().optional(),
+				/** The day on which the weekly limit starts again. Monday if unset. */
+				weekStartsOn: z.enum(weekdays).optional(),
 				maxMonthlyAiCost: z.number().positive().optional(),
 				maxMonthlyInfrastructureCost: z.number().positive().optional(),
 			})

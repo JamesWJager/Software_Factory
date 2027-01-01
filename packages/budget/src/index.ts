@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ProjectConfig } from "../../config/src/index.js";
+import { type ProjectConfig, weekdays } from "../../config/src/index.js";
 import { parseInput } from "../../contracts/src/index.js";
 import type { Role } from "../../policy/src/index.js";
 
@@ -96,6 +96,7 @@ const caps = [
 	["maxTokensPerTicket", "tokens", "ticket", "ticket-tokens"],
 	["maxRequestsPerTicket", "requests", "ticket", "ticket-requests"],
 	["maxCostPerTicket", "aiCost", "ticket", "ticket-cost"],
+	["maxWeeklyAiCost", "aiCost", "week", "weekly-ai-cost"],
 	["maxMonthlyAiCost", "aiCost", "month", "monthly-ai-cost"],
 	[
 		"maxMonthlyInfrastructureCost",
@@ -106,7 +107,7 @@ const caps = [
 ] as const satisfies [
 	keyof ProjectConfig["budgets"],
 	Meter,
-	"ticket" | "month",
+	"ticket" | "week" | "month",
 	string,
 ][];
 const slots = {
@@ -120,7 +121,33 @@ const slots = {
 	},
 } as const;
 
-const month = (at: string) => new Date(at).toISOString().slice(0, 7);
+/** A week or month in UTC. A run counts toward the one it started in. */
+type Period = { name: "week" | "month"; start: Date; end: Date };
+function periodAt(
+	{ weekStartsOn = "monday" }: ProjectConfig["budgets"],
+	name: Period["name"],
+	at: string,
+): Period {
+	const date = new Date(at);
+	const year = date.getUTCFullYear();
+	const month = date.getUTCMonth();
+	const midnight = (month: number, day: number) =>
+		new Date(Date.UTC(year, month, day));
+	if (name === "month")
+		return { name, start: midnight(month, 1), end: midnight(month + 1, 1) };
+	const daysIn = (date.getUTCDay() - weekdays.indexOf(weekStartsOn) + 7) % 7;
+	const first = date.getUTCDate() - daysIn;
+	return {
+		name,
+		start: midnight(month, first),
+		end: midnight(month, first + 7),
+	};
+}
+const startedIn =
+	({ start, end }: Period) =>
+	({ at }: LedgerRun) =>
+		start <= new Date(at) && new Date(at) < end;
+
 // Costs are sums of decimal fractions, so drop binary noise below a micro-unit.
 const total = (values: number[]) =>
 	Math.round(values.reduce((sum, value) => sum + value, 0) * 1e6) / 1e6;
@@ -247,13 +274,12 @@ export function admitRun(
 	for (const [budget, meter, scope, reason] of caps) {
 		const cap = budgets[budget];
 		if (cap === undefined) continue;
-		const inMonth = ledger.runs.filter(
-			(run) => month(run.at) === month(request.at),
-		);
 		const { unspent, free } = remaining(
 			cap,
 			meter,
-			scope === "ticket" ? onTicket : inMonth,
+			scope === "ticket"
+				? onTicket
+				: ledger.runs.filter(startedIn(periodAt(budgets, scope, request.at))),
 		);
 		if (free <= 0) deny(reason, unspent > 0);
 		else limits[meter] = Math.min(free, limits[meter] ?? free);
@@ -278,6 +304,18 @@ export function admitRun(
 	};
 }
 
+/** The period whose end lifts a denial, if the limit behind it has one. */
+export function periodOfLimit(
+	{ budgets }: ProjectConfig,
+	reason: DenialReason,
+	at: string,
+): Period | undefined {
+	const scope = caps.find(([, , , name]) => name === reason)?.[2];
+	return scope === undefined || scope === "ticket"
+		? undefined
+		: periodAt(budgets, scope, at);
+}
+
 const amounts: Partial<Record<Meter, (value: number) => string>> = {
 	tokens: (value) => `${value.toLocaleString("en-US")} tokens`,
 	requests: (value) => `${value.toLocaleString("en-US")} requests`,
@@ -300,8 +338,10 @@ export function explainLimit(
 	if (!found) return `The project allows no more at the moment: ${reason}.`;
 	const [budget, meter, scope] = found;
 	const amount = amounts[meter] ?? dollars;
-	const counted = runs.filter((run) =>
-		scope === "ticket" ? run.ticket === ticket : month(run.at) === month(at),
+	const counted = runs.filter(
+		scope === "ticket"
+			? (run) => run.ticket === ticket
+			: startedIn(periodAt(budgets, scope, at)),
 	);
 	const silent = counted.filter(
 		(run) => run.settled?.usage === "unknown" && used(run, meter) > 0,
@@ -311,7 +351,7 @@ export function explainLimit(
 	return [
 		scope === "ticket"
 			? `This ticket reached its ${limit} (\`${budget}\`).`
-			: `The project reached its ${limit} for this month (\`${budget}\`).`,
+			: `The project reached its ${limit} for this ${scope} (\`${budget}\`).`,
 		`Its runs reported ${amount(total([sum(counted), -sum(silent)]))}.`,
 		...(silent.length
 			? [

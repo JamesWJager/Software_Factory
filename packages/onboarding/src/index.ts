@@ -65,6 +65,25 @@ export const settings = {
 		parse: Number,
 		optional: true,
 	},
+	"pause-at-daily-ai-cost": {
+		question:
+			"AI cost within 24 hours, in dollars, at which the factory pauses until you close the issue it opens",
+		path: ["breakers", "dailyAiCost"],
+		parse: Number,
+		optional: true,
+	},
+	"max-weekly-ai-cost": {
+		question: "Most to spend on AI in a week, in dollars",
+		path: ["budgets", "maxWeeklyAiCost"],
+		parse: Number,
+		optional: true,
+	},
+	"week-starts-on": {
+		question: "Day on which the weekly limit starts again, at 00:00 UTC",
+		path: ["budgets", "weekStartsOn"],
+		parse: (answer) => answer.toLowerCase(),
+		unset: "monday",
+	},
 	"max-monthly-ai-cost": {
 		question: "Most to spend on AI in a month, in dollars",
 		path: ["budgets", "maxMonthlyAiCost"],

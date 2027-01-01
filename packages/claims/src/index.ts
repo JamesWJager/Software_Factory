@@ -16,6 +16,7 @@ import {
 	forgiveRun,
 	type Ledger,
 	noteLateReport,
+	periodOfLimit,
 	type RunLimits,
 	rejectAttempt,
 	renewAttempts,
@@ -162,11 +163,6 @@ const usedUp: DenialReason[] = [
 	"ticket-requests",
 	"ticket-cost",
 ];
-/** Denials that only another month or another limit can lift. */
-const usedUpForNow: DenialReason[] = [
-	"monthly-ai-cost",
-	"monthly-infrastructure-cost",
-];
 
 /** What has to be running for a kind of work to start. */
 const operationOf: Partial<Record<ScheduledWork["task"], PausableOperation>> = {
@@ -307,22 +303,37 @@ function whatIsUsedUp(
 	].join(" ");
 }
 
+const dayOf = (date: Date) =>
+	date.toLocaleDateString("en-US", {
+		weekday: "long",
+		month: "long",
+		day: "numeric",
+		timeZone: "UTC",
+	});
+
 /** Says why work waits, if no other run can end the wait. */
 function whatIsUsedUpForNow(
 	config: ProjectConfig,
 	denial: Denial,
 	request: Request,
 ) {
-	const spent = denial.reasons.filter((reason) =>
-		usedUpForNow.includes(reason),
-	);
+	const spent = denial.reasons.flatMap((reason) => {
+		const period = periodOfLimit(config, reason, request.at);
+		return period ? [{ reason, period }] : [];
+	});
 	if (!spent.length || denial.waitForActiveRuns) return undefined;
-	const reasons = spent.map((reason) =>
-		explainLimit(config, denial.ledger, request, reason),
-	);
+	const { name, start, end } = spent
+		.map(({ period }) => period)
+		.reduce((last, other) => (other.end > last.end ? other : last));
+	const reasons = spent.map(({ reason }) => reason);
 	return {
-		id: `limit-${shortHash(JSON.stringify([request.at.slice(0, 7), spent, config.budgets]))}`,
-		text: `${reasons.join(" ")} Work goes on next month, or once you raise the limit in \`.factory/config.yml\`.`,
+		id: `limit-${shortHash(JSON.stringify([start, reasons, config.budgets]))}`,
+		text: [
+			...reasons.map((reason) =>
+				explainLimit(config, denial.ledger, request, reason),
+			),
+			`Work goes on next ${name} (${dayOf(end)} at 00:00 UTC), or once you raise ${reasons.length > 1 ? "these limits" : "the limit"} in \`.factory/config.yml\`.`,
+		].join(" "),
 	};
 }
 

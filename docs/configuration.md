@@ -36,15 +36,45 @@ identities:
 ```
 
 Other optional budget fields: `maxDisagreementRounds`, `maxGeneratedTickets`,
-`maxRequestsPerTicket`, `maxMonthlyAiCost`, and `maxMonthlyInfrastructureCost`.
+`maxRequestsPerTicket`, `maxWeeklyAiCost`, `weekStartsOn`, `maxMonthlyAiCost`, and
+`maxMonthlyInfrastructureCost`.
 Counts and durations are positive integers; costs are positive numbers.
 Omitted optional caps do not imply authorization or unlimited spending. No universal
-cost limits are imposed. See [how budgets are counted](security.md#budgets-and-circuit-breakers).
+cost limits are imposed. See [how to limit spending](#limit-spending) and
+[how budgets are counted](security.md#budgets-and-circuit-breakers).
 
 Use `node dist/apps/cli/src/main.js permissions [path]` to see the operations each
 role receives and the categories of change that need human approval. The
 [security policy](security.md) describes both. The command explains the file it is
 given; it does not verify that the file comes from a trusted revision.
+
+## Limit spending
+
+Each of these limits is optional, and you can combine them. [The guide](installation.md#set-up-with-the-guide) offers all of them in its first step.
+
+```yaml
+budgets:
+  maxCostPerTicket: 5
+  maxWeeklyAiCost: 25
+  weekStartsOn: wednesday
+  maxMonthlyAiCost: 80
+breakers:
+  dailyAiCost: 15
+```
+
+| Limit | Covers | When it is used up |
+| --- | --- | --- |
+| `maxCostPerTicket` | One ticket, for as long as it exists | A person takes over the ticket |
+| `dailyAiCost` | Runs that ended in the last 24 hours | The factory [pauses](security.md#pauses) and opens an issue. It goes on once you close that issue |
+| `maxWeeklyAiCost` | Seven days from 00:00 UTC on `weekStartsOn`, which is Monday unless you choose another day | Tickets wait, and go on by themselves in the next week |
+| `maxMonthlyAiCost` | A calendar month from 00:00 UTC on the 1st | Tickets wait, and go on by themselves in the next month |
+
+- **Together:** every limit applies. A run gets no more than what the tightest of the ticket, weekly and monthly limits has left. When work waits, a comment on the ticket names each limit that is used up, and the day on which work goes on.
+- **After a reset:** the factory looks for waiting tickets once an hour, so it can take a little longer than midnight.
+- **Claude subscriptions:** the amounts are what Claude Code estimates the work would cost through the API. Your plan does not bill them, and they do not say how much of your plan is used up. Treat them as a way to say how much the factory may do.
+- **Matching your plan's week:** Claude gives each account [a day and time of its own](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work) for its weekly reset, and shows it under **Settings > Usage**. Set `weekStartsOn` to that day. The factory does not read your plan's limits and always starts at 00:00 UTC, so the two can be about a day apart.
+
+Versions of the factory from before the weekly limit refuse a configuration that contains it. Update the factory in your project first.
 
 ## Connect the GitHub Apps
 

@@ -31,7 +31,7 @@ Verify who authorized a ticket before spending project resources. A public submi
 
 A label that an App adds for a person looks like that person's own, but nobody may have looked at the ticket. So it approves nothing by default. A project can [name Apps](configuration.md#let-an-app-approve-work-for-you) whose labels count. This gives away a check on purpose, and the reasons are in [a decision record](adr/0011-approvals-through-named-apps.md):
 
-- Every tool that can act for you through a named App can start work and spend your budget. Set `maxCostPerTicket` and `maxMonthlyAiCost` first.
+- Every tool that can act for you through a named App can start work and spend your budget. Set `maxCostPerTicket` and a [weekly or monthly limit](configuration.md#limit-spending) first.
 - A tool that reads tickets can be talked into approving one by the words of the ticket. In a public repository, anyone can write those words.
 - It covers the words of a ticket, at the start and when they change while work is under way. An App cannot hand back a ticket that waits for a human, or end a pause.
 - The setting has no effect on the approval of a protected change, in either direction. GitHub does not say whether a review was sent through an App. A tool that may write to pull requests for you could therefore approve one in your name, with or without this setting. Do not let it.
@@ -116,13 +116,13 @@ Owners choose permitted providers and models by task, complexity, and risk. Esca
 
 ## Budgets and circuit breakers
 
-Support subscriptions, metered APIs, and local execution. Let owners limit concurrent implementers and reviewers, task runtime, attempts, disagreement rounds, generated tickets, tokens, requests, per-ticket cost, and monthly AI and infrastructure spending. Distinguish enforceable caps from estimated costs. The design sets no universal dollar limits.
+Support subscriptions, metered APIs, and local execution. Let owners limit concurrent implementers and reviewers, task runtime, attempts, disagreement rounds, generated tickets, tokens, requests, per-ticket cost, weekly and monthly AI spending, and monthly infrastructure spending. Distinguish enforceable caps from estimated costs. The design sets no universal dollar limits.
 
 The runtime keeps a ledger with one entry per run. A repeated start or result changes nothing. Starting a run reserves everything its caps have left, unless the caller asks for less so that parallel runs can share it. Finishing it replaces the reservation with actual use.
 
-New work is denied when a concurrency slot, attempt, ticket limit or monthly limit has nothing left. The result names each limit and says whether waiting for active runs could free it. An active implementation counts as an attempt until it finishes. Outages count toward spending but never toward attempts. Reaching `maxGeneratedTickets` stops ticket creation by agents and lets other work on the ticket continue. The one ticket that tracks the repair of a failed merge does not count.
+New work is denied when a concurrency slot, attempt, ticket limit, weekly limit or monthly limit has nothing left. The result names each limit and says whether waiting for active runs could free it. An active implementation counts as an attempt until it finishes. Outages count toward spending but never toward attempts. Reaching `maxGeneratedTickets` stops ticket creation by agents and lets other work on the ticket continue. The one ticket that tracks the repair of a failed merge does not count.
 
-Runtime is a limit the runtime can enforce. Tokens, requests and costs depend on what the provider reports, so a run can exceed its share before it stops, and the next run sees the difference. Totals say when they include estimates. A run whose use is unknown is charged everything it was given. One that got no credential, or whose first request the provider refused, is charged nothing. Months are UTC, and a run counts toward the month it started in.
+Runtime is a limit the runtime can enforce. Tokens, requests and costs depend on what the provider reports, so a run can exceed its share before it stops, and the next run sees the difference. Totals say when they include estimates. A run whose use is unknown is charged everything it was given. One that got no credential, or whose first request the provider refused, is charged nothing. Weeks and months start at 00:00 UTC, a week on [the day the project chose](configuration.md#limit-spending). A run counts toward the week and the month it started in.
 
 `maxDisagreementRounds` limits how often an author can dispute what reviewers keep finding. A cap that is not configured is not enforced.
 
