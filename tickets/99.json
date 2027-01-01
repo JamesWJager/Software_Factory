@@ -28,6 +28,10 @@
 		"agent": "general"
 	},
 	"answers": [],
+	"waiting": {
+		"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
+		"since": "2027-01-01T19:49:33.776Z"
+	},
 	"scheduled": {
 		"operation": {
 			"type": "schedule",
