@@ -141,6 +141,29 @@ const repositorySchema = z.object({
 	permissions: z.object({ admin: z.boolean() }).optional(),
 });
 
+/** The guide runs from one copy, whose version stays fixed while the project changes. */
+function explainOwnFolder(walk: Walk, factoryRoot: string): never {
+	const { repository } = readCompatibility(factoryRoot);
+	const copy = "../software-factory-project";
+	walk.warn(
+		"This is the folder the factory itself runs from, so it can't be the project as well.",
+	);
+	walk.say(
+		"To set up a project of yours, start again with the path of its folder.",
+	);
+	walk.say(
+		"To let the factory work on its own repository, make a second copy of it and use that as the project. First read which limits belong there:",
+	);
+	walk.show(
+		`https://github.com/${repository}/blob/main/docs/installation.md#set-the-factory-up-on-its-own-repository`,
+	);
+	walk.say("Then run this here, in the factory's folder:");
+	walk.show(
+		`git clone https://github.com/${repository}.git ${copy}\npnpm guide ${copy}`,
+	);
+	throw Error("Nothing was changed. The project needs another folder.");
+}
+
 /** Finds the project here and on GitHub, and makes sure the guide may set it up. */
 export async function findProject(
 	walk: Walk,
@@ -154,10 +177,7 @@ export async function findProject(
 			`This needs Node ${needed} or newer, and you have ${machine.nodeVersion}. Get it from https://nodejs.org, then start again.`,
 		);
 	const root = await findFolder(walk, given);
-	if (root === realpathSync(factoryRoot))
-		throw Error(
-			"This is the factory's own folder. Start again with the folder of the project you want to set up.",
-		);
+	if (root === realpathSync(factoryRoot)) explainOwnFolder(walk, factoryRoot);
 	const git = gitIn(machine, root);
 	const connect = (repository: string, token: Secret) =>
 		createClient({

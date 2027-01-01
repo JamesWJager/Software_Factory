@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { registry, resolve } from "./index.js";
 
+const pinnedSkillsPath = "vendor/mattpocock/pinned-skills.json";
+
 it("loads the reference team and resolves planning dependencies", () => {
 	const team = registry(process.cwd());
 	expect(team.agents).toHaveLength(12);
@@ -35,11 +37,7 @@ it("rejects a cycle", () =>
 
 it("rejects duplicate pinned skills", () => {
 	const root = fixture();
-	const lock = JSON.parse(
-		readFileSync(join(root, ".factory/factory.lock"), "utf8"),
-	);
-	lock.skills.push(lock.skills[0]);
-	writeFileSync(join(root, ".factory/factory.lock"), JSON.stringify(lock));
+	editPinned(root, ({ skills }) => skills.push(skills[0] ?? ""));
 	expect(() => registry(root)).toThrow(/duplicate/i);
 });
 
@@ -47,17 +45,19 @@ const roots: string[] = [];
 function fixture() {
 	const root = mkdtempSync(join(tmpdir(), "factory-registry-"));
 	roots.push(root);
-	for (const dir of [
-		".factory",
-		".agents",
-		"agents",
-		"skills",
-		"teams",
-		"vendor",
-	]) {
+	for (const dir of [".agents", "agents", "skills", "teams", "vendor"]) {
 		cpSync(dir, join(root, dir), { recursive: true });
 	}
 	return root;
+}
+function editPinned(
+	root: string,
+	edit: (pinned: { revision: string; skills: string[] }) => unknown,
+) {
+	const path = join(root, pinnedSkillsPath);
+	const pinned = JSON.parse(readFileSync(path, "utf8"));
+	edit(pinned);
+	writeFileSync(path, JSON.stringify(pinned));
 }
 afterEach(() => {
 	for (const root of roots.splice(0))
@@ -68,13 +68,9 @@ it.each([
 	{ source: "untrusted/library" },
 	{ revision: "main" },
 	{ unexpected: true },
-])("rejects invalid lock metadata %j", (change) => {
+])("rejects an invalid list of pinned skills %j", (change) => {
 	const root = fixture();
-	const path = join(root, ".factory/factory.lock");
-	writeFileSync(
-		path,
-		JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), ...change }),
-	);
+	editPinned(root, (pinned) => Object.assign(pinned, change));
 	expect(() => registry(root)).toThrow();
 });
 
@@ -125,16 +121,11 @@ it("does not mistake a prototype property for a dependency", () => {
 	]);
 });
 
-it("rejects a lock claiming a different revision from the vendored snapshot", () => {
+it("rejects a list claiming a different revision from the vendored snapshot", () => {
 	const root = fixture();
-	const path = join(root, ".factory/factory.lock");
-	writeFileSync(
-		path,
-		JSON.stringify({
-			...JSON.parse(readFileSync(path, "utf8")),
-			revision: "0".repeat(40),
-		}),
-	);
+	editPinned(root, (pinned) => {
+		pinned.revision = "0".repeat(40);
+	});
 	expect(() => registry(root)).toThrow(/revision/i);
 });
 
@@ -143,6 +134,41 @@ it("rejects valid-looking but modified pinned skill content", () => {
 	const path = join(root, ".agents/skills/tdd/tests.md");
 	writeFileSync(path, "Unverified replacement instructions");
 	expect(() => registry(root)).toThrow(/integrity/i);
+});
+
+it.each<[string, (root: string) => void, RegExp]>([
+	[
+		"whose folder is missing",
+		(root) => rmSync(join(root, ".agents/skills/tdd"), { recursive: true }),
+		/no such file.*tdd/,
+	],
+	[
+		"with a file too many",
+		(root) => writeFileSync(join(root, ".agents/skills/tdd/more.md"), "More"),
+		/integrity mismatch: tdd/,
+	],
+	[
+		"missing from the list",
+		(root) => editPinned(root, ({ skills }) => skills.pop()),
+		/do not match/,
+	],
+	[
+		"on the list that is not in the snapshot",
+		(root) => editPinned(root, ({ skills }) => skills.push("another")),
+		/do not match/,
+	],
+	[
+		"in a folder of its own that is not on the list",
+		(root) =>
+			cpSync(join(root, ".agents/skills/tdd"), join(root, ".agents/skills/x"), {
+				recursive: true,
+			}),
+		/not on the list of pinned skills: x/,
+	],
+])("rejects a bundled skill %s", (_, change, message) => {
+	const root = fixture();
+	change(root);
+	expect(() => registry(root)).toThrow(message);
 });
 
 it("loads the same factory after Git changed the line endings, as on Windows", () => {
