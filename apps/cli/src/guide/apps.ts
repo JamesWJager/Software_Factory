@@ -229,10 +229,11 @@ export async function connectApp(
 		walk.say(
 			"GitHub shows nobody a saved key, so I can't look at it. If you stopped while you replaced it, please replace it again. The test at the end tries it.",
 		);
-		const answer = await walk.ask(
+		const isReplaced = await walk.orType(
 			"Press Enter to keep both, or type replace for another App or key:",
+			"replace",
 		);
-		if (!/^replace$/i.test(answer.trim())) return;
+		if (!isReplaced) return;
 	}
 
 	let appId = await askAppId(

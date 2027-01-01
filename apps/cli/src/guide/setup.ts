@@ -43,11 +43,11 @@ async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 		walk.say(
 			"GitHub shows nobody a saved key, so I can't look at it. If you are not sure that it works, replace it.",
 		);
-		const answer = await walk.ask(
+		const isReplaced = await walk.orType(
 			"Press Enter to keep it, or type replace for a new one:",
+			"replace",
 		);
-		if (!/^replace$/i.test(answer.trim()))
-			return choices.set({ "provider-secret": secretName() });
+		if (!isReplaced) return choices.set({ "provider-secret": secretName() });
 	}
 	const answer = await walk.choose("How do you want to pay for the AI?", [
 		"With an API key. Anthropic bills what the factory uses",

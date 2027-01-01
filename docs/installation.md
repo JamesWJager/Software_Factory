@@ -31,7 +31,7 @@ It first checks that both folders are clean and up to date. Then it goes through
 
 | Step | What happens |
 | --- | --- |
-| 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter, or change them one by one |
+| 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter to use all of it, or type the number of a choice to change that one |
 | 2. GitHub | It creates the labels and the two environments that will hold your keys |
 | 3. First App | It opens GitHub's form for the App that writes the changes, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
 | 4. Second App | The same for the App that publishes the reviews |
