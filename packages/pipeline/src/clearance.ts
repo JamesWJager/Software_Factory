@@ -42,10 +42,10 @@ export type Proposals = {
 	 */
 	headSince(pull: Proposal): Promise<Date | undefined>;
 	/**
-	 * Commits that a branch no longer has since some time, and the last ones of
-	 * labeled pull requests that somebody closed or merged.
+	 * Commits of people that lost their place in the last day: a branch has another
+	 * one now, or somebody closed or merged the pull request.
 	 */
-	leftSince(time: Date): Promise<string[]>;
+	recentlyLeft(): Promise<string[]>;
 	/** Whether the factory made a commit from the work of an agent. */
 	isByAgent(head: string): Promise<boolean>;
 	/**
@@ -106,8 +106,6 @@ const objections = {
 
 /** GitHub may take this long to say which commit got a label. */
 const patience = 3_600_000;
-/** How far the hourly look goes back, in case one or two of them failed. */
-const memory = 3 * 3_600_000;
 
 /**
  * Lets an admin clear a pull request that the factory did not open. The label
@@ -374,9 +372,7 @@ export function clearanceSteps({
 		// request was closed. In public repositories it never does.
 		if (everywhere)
 			await attempt("Earlier commits", async () => {
-				for (const head of await proposals.leftSince(
-					new Date(Date.now() - memory),
-				))
+				for (const head of await proposals.recentlyLeft())
 					await attempt(head, async () => {
 						const latest = (await shownOn(head)).at(-1);
 						if (!stands(latest)) return;

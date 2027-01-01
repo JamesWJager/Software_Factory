@@ -185,6 +185,8 @@ export class FakeGitHub {
 			user: User;
 		}[]
 	>();
+	/** When somebody closed a pull request. */
+	readonly closedAt = new Map<number, string>();
 	/** When each commit was pushed, as the check suites of GitHub show it. */
 	readonly pushedAt = new Map<string, string>();
 	/** Commits whose workflows wait until a person lets them run. */
@@ -722,7 +724,8 @@ export class FakeGitHub {
 						.filter((pull) => pull.state === "closed")
 						.map((pull) => ({
 							labels: [],
-							updated_at: this.now.toISOString(),
+							updated_at:
+								this.closedAt.get(pull.number) ?? "2000-01-01T00:00:00Z",
 							...inList(pull),
 						})),
 				};
@@ -743,7 +746,12 @@ export class FakeGitHub {
 		this.route("GET", "/activity", (_, { path }) => {
 			const query = new URLSearchParams(path.split("?")[1]);
 			return {
-				body: this.moves.filter(({ ref }) => (query.get("ref") ?? ref) === ref),
+				body: this.moves.filter(
+					({ ref, timestamp }) =>
+						(query.get("ref") ?? ref) === ref &&
+						(query.get("time_period") !== "day" ||
+							Date.parse(timestamp) > Date.now() - 86_400_000),
+				),
 			};
 		});
 		this.route("GET", "/pulls/:n/reviews", ([n]) => ({

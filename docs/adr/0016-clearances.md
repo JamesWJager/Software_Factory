@@ -10,7 +10,7 @@ The merge rule requires a check that the factory reports only on its own pull re
 
 **It covers one commit.** GitHub's history of a label does not name the commit. But GitHub also keeps a [log](https://docs.github.com/en/rest/repos/repos#list-repository-activities) of every move of a branch, with the time and the commit. The label covers a commit only if the branch already had it when the label was added, and has not moved since. Comparing the label with the time when the commit was pushed would not be enough. Somebody can push a commit to another branch early, and move the pull request to it after the label. The log shows that move. A pull request that was closed and opened again since needs the label again, because its page does not show what was pushed meanwhile.
 
-A fork has a log of its own, but its owner can give the fork's name to another repository while the factory reads. So for a fork, and wherever the App may not read the log, only the event that GitHub sends with the label counts. The factory takes the label off when it no longer covers the latest commit, because GitHub reports nothing when somebody adds a label that is already there.
+A fork has a log of its own, but its owner can give the fork's name to another repository while the factory reads. So for a fork, and wherever the log does not show the commit, only the event that GitHub sends with the label counts. The factory takes the label off when it no longer covers the latest commit, because GitHub reports nothing when somebody adds a label that is already there.
 
 **It has the same limits as the rest.** The project's own checks still count. Merges that are [paused](../security.md#pauses) stay paused, because a pause would otherwise miss every cleared commit. The factory's own pull requests are left out, and so is any other with a commit that an agent made or the factory decided on, because a check belongs to a commit. Somebody can still build on such a commit and have an admin clear the result. That is then a person's work, and the check says that the factory did not review it.
 
@@ -22,7 +22,7 @@ Some cases were open questions:
 | A draft | It works the same way, and GitHub does not merge drafts |
 | A change to the factory's files or workflow | It works the same way. Updates of the factory are such changes, and they are the reason for this decision |
 | Another base branch | It does not count, because the rule protects only the default branch |
-| The factory is switched off, or its workflow is disabled | The label does nothing, as with every other operation. The rule goes on holding pull requests back, and an admin can turn it off |
+| The factory is switched off, or its workflow is disabled | The label does nothing at that time, as with every other operation. Once the factory runs again, it counts if the pull request still has the same commit. The rule goes on holding pull requests back, and an admin can turn it off |
 
 ## Where GitHub blocks the event
 

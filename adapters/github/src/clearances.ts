@@ -31,7 +31,6 @@ const moveSchema = z.object({
 });
 const closedSchema = z.object({
 	head: z.object({ sha: z.string() }),
-	labels: z.array(z.object({ name: z.string() })),
 	updated_at: z.iso.datetime(),
 });
 const ruleSchema = z.object({
@@ -45,6 +44,8 @@ const ruleSchema = z.object({
 		})
 		.nullish(),
 });
+
+const day = 86_400_000;
 
 /** GitHub may not show its log of the branches. Then there is no such proof. */
 const orNothing = <T>(answer: Promise<T[]>) =>
@@ -127,7 +128,7 @@ export function proposals(
 				: undefined;
 		},
 
-		async leftSince(time) {
+		async recentlyLeft() {
 			const moves = await orNothing(
 				client.list("/activity?time_period=day", moveSchema),
 			);
@@ -135,19 +136,19 @@ export function proposals(
 				"/pulls?state=closed&sort=updated&direction=desc&per_page=100",
 				closedSchema.array(),
 			);
-			return [
-				...new Set([
-					...moves
-						.filter(({ timestamp }) => new Date(timestamp) >= time)
-						.map(({ before }) => before),
-					...closed
-						.filter(
-							({ labels, updated_at: updated }) =>
-								labels.some(isClearingLabel) && new Date(updated) >= time,
-						)
-						.map(({ head }) => head.sha),
-				]),
-			].filter((sha) => !/^0+$/.test(sha));
+			const yesterday = Date.now() - day;
+			const isForPeople = ({ ref }: z.infer<typeof moveSchema>) => {
+				const branch = ref.replace("refs/heads/", "");
+				return branch !== baseBranch && ticketOfBranch(branch) === undefined;
+			};
+			const left = [
+				...moves.filter(isForPeople).map(({ before }) => before),
+				...closed
+					.filter((pull) => Date.parse(pull.updated_at) > yesterday)
+					.map(({ head }) => head.sha),
+			];
+			// A new branch had nothing but zeros before.
+			return [...new Set(left)].filter((commit) => !/^0+$/.test(commit));
 		},
 
 		async removeLabel(pullRequest) {

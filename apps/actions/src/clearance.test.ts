@@ -331,10 +331,64 @@ it("takes it back from a replaced commit, whatever became of the label", async (
 });
 
 it("takes it back from a closed pull request that nobody reported", async () => {
+	for (const isLabelOff of [false, true]) {
+		const world = await unreported();
+		if (isLabelOff) world.labeling("owner", { action: "unlabeled" });
+		world.close();
+		await world.tell("schedule");
+		expect(passes(world)).toBe(false);
+	}
+});
+
+it("still takes it back when the hourly look was missing for hours", async () => {
 	const world = await unreported();
-	world.pull.state = "closed";
+	world.push();
+	await afterHours(world, 20);
+	expect(passes(world, world.first)).toBe(false);
+});
+
+it("sees a closed pull request or a lost label at once when somebody comments", async () => {
+	const comment = {
+		action: "created",
+		issue: { number: 50, title: "x", body: "x", pull_request: {} },
+	};
+	const off = await unreported();
+	off.labeling("owner", { action: "unlabeled" });
+	await off.tell("issue_comment", comment);
+	expect(passes(off)).toBe(false);
+
+	const closed = await unreported();
+	closed.close();
+	await closed.tell("issue_comment", comment);
+	expect(passes(closed)).toBe(false);
+});
+
+it("asks only about commits of people that lost their place in the last day", async () => {
+	const world = await proposed();
+	const old = world.head();
+	world.push();
+	const agents = world.push("factory/ticket-9", world.base);
+	world.push("factory/ticket-9");
+	const asked = () =>
+		world.github.requests
+			.filter(({ path }) => path.includes("filter=all"))
+			.map(({ path }) => path.split("/")[5]);
 	await world.tell("schedule");
-	expect(passes(world)).toBe(false);
+	expect(asked()).toContain(old);
+	expect(asked()).not.toContain(agents);
+	// A new branch had no commit before.
+	expect(asked()).not.toContain("0".repeat(40));
+	world.github.requests.length = 0;
+	await afterHours(world, 30);
+	expect(asked()).not.toContain(old);
+
+	const closed = await proposed();
+	closed.close();
+	await afterHours(closed, 30);
+	expect(closed.github.checkRuns).toEqual([]);
+	expect(
+		closed.github.requests.some(({ path }) => path.includes("filter=all")),
+	).toBe(false);
 });
 
 it("does not say that a commit is newer when it does not know", async () => {

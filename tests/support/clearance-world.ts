@@ -96,6 +96,10 @@ export async function proposed(
 		report: (action: string, about = pull) =>
 			world.run(event(action, "owner", about)),
 		open: (at: number, ref: string, user?: User) => open(github, at, ref, user),
+		close: (about = pull) => {
+			about.state = "closed";
+			github.closedAt.set(about.number, github.now.toISOString());
+		},
 		/** Somebody opens a pull request again. It then gets what its branch has. */
 		reopen: (about = pull) => {
 			later();

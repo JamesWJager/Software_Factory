@@ -172,7 +172,7 @@ This is a clearance. The check says who gave it, and that the factory did not re
 - **Forks:** in a public repository the label does not work for a pull request from a fork, because nothing shows safely which commit got it. The factory takes the label off and says so. Push the branch to this repository and open the pull request from there, or turn the rule off while you merge.
 - **When the label does not count:** the factory takes it off and says why in a comment. That happens when somebody other than an admin added it, when an App did, or when the factory itself opened the pull request.
 
-- **When nothing happens:** the factory has to be running. While its workflow is disabled, the label does nothing.
+- **When nothing happens:** the factory has to be running. While it is switched off or its workflow is disabled, the label does nothing.
 
 [Who counts](security.md#clearances), and [why it works this way](adr/0016-clearances.md).
 
