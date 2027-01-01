@@ -612,8 +612,8 @@ it.each([
 
 it("explains how to put the factory on its own repository", async () => {
 	world.given = process.cwd();
-	const { ending, text } = await world.walk();
-	expect(ending).toBe("stopped");
+	await expect(world.walk()).rejects.toThrow("Nothing was changed");
+	const text = world.shown.join("\n");
 	expect(text).toContain("This is the folder the factory itself runs from");
 	expect(text).toContain("make a second copy of it");
 	expect(text).toContain(

@@ -195,6 +195,13 @@ function loadPinnedSkills(root: string) {
 		if (!lstatSync(join(root, path)).isDirectory())
 			throw Error("Invalid pinned skill directory");
 	}
+	const unlisted = readdirSync(join(root, ".agents/skills"), {
+		withFileTypes: true,
+	}).find(
+		(entry) => entry.isDirectory() && !pinned.skills.includes(entry.name),
+	);
+	if (unlisted)
+		throw Error(`Skill is not on the list of pinned skills: ${unlisted.name}`);
 	for (const name of pinned.skills) {
 		if (!lstatSync(join(root, ".agents/skills", name)).isDirectory())
 			throw Error(`Invalid pinned skill directory: ${name}`);

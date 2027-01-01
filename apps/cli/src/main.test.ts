@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	cpSync,
 	existsSync,
@@ -352,12 +353,20 @@ it.concurrent("diagnoses and removes an installation through the built CLI", asy
 	expect(readdirSync(project)).toEqual(["package.json"]);
 });
 
+/** What the factory puts here once it works on this repository, edits included. */
+const installedHere = [
+	".factory/config.yml",
+	".factory/factory.lock",
+	".factory/installation.json",
+	".github/workflows/software-factory.yml",
+];
 /** A copy of this repository as Git knows it, without the factory installed. */
-async function copyOfThisRepository(name: string) {
+function copyOfThisRepository(name: string) {
 	const project = join(workspace, name);
 	const list = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
 	const paths = execFileSync("git", list, { encoding: "utf8" }).split("\0");
-	for (const path of paths.filter((path) => path && existsSync(path))) {
+	for (const path of paths) {
+		if (!path || !existsSync(path) || installedHere.includes(path)) continue;
 		mkdirSync(dirname(join(project, path)), { recursive: true });
 		cpSync(path, join(project, path), {
 			recursive: true,
@@ -365,24 +374,26 @@ async function copyOfThisRepository(name: string) {
 		});
 	}
 	execFileSync("git", ["init", "-q", project]);
-	const run = (args: string[]) => start(args, { cwd: project });
-	// The factory may already work on this repository.
-	const installed = digestOf((await run(["uninstall"])).stdout);
-	if (installed) await run(["uninstall", "--approve", installed]);
-	return { project, run };
+	return {
+		project,
+		run: (args: string[]) => start(args, { cwd: project }),
+	};
 }
-/** Every file of a folder with its content, apart from what Git keeps. */
+/** Every file of a folder with a digest of its content, apart from what Git keeps. */
 const contentOf = (folder: string) =>
 	Object.fromEntries(
 		readdirSync(folder, { recursive: true, withFileTypes: true })
 			.filter((entry) => entry.isFile())
 			.map((entry) => join(entry.parentPath, entry.name))
 			.filter((path) => !path.startsWith(join(folder, ".git/")))
-			.map((path) => [path, readFileSync(path, "latin1")]),
+			.map((path) => [
+				path,
+				createHash("sha256").update(readFileSync(path)).digest("hex"),
+			]),
 	);
 
 it.concurrent("sets the factory up on a copy of its own repository, and leaves no trace when it goes", async () => {
-	const { project, run } = await copyOfThisRepository("own-repository");
+	const { project, run } = copyOfThisRepository("own-repository");
 	const before = contentOf(project);
 	// The limits that docs/installation.md asks for here.
 	const limits = [

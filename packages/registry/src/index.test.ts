@@ -136,27 +136,39 @@ it("rejects valid-looking but modified pinned skill content", () => {
 	expect(() => registry(root)).toThrow(/integrity/i);
 });
 
-it.each<[string, (root: string) => void]>([
+it.each<[string, (root: string) => void, RegExp]>([
 	[
 		"whose folder is missing",
 		(root) => rmSync(join(root, ".agents/skills/tdd"), { recursive: true }),
+		/no such file.*tdd/,
 	],
 	[
 		"with a file too many",
 		(root) => writeFileSync(join(root, ".agents/skills/tdd/more.md"), "More"),
+		/integrity mismatch: tdd/,
 	],
 	[
 		"missing from the list",
 		(root) => editPinned(root, ({ skills }) => skills.pop()),
+		/do not match/,
 	],
 	[
 		"on the list that is not in the snapshot",
 		(root) => editPinned(root, ({ skills }) => skills.push("another")),
+		/do not match/,
 	],
-])("rejects a bundled skill %s", (_, change) => {
+	[
+		"in a folder of its own that is not on the list",
+		(root) =>
+			cpSync(join(root, ".agents/skills/tdd"), join(root, ".agents/skills/x"), {
+				recursive: true,
+			}),
+		/not on the list of pinned skills: x/,
+	],
+])("rejects a bundled skill %s", (_, change, message) => {
 	const root = fixture();
 	change(root);
-	expect(() => registry(root)).toThrow();
+	expect(() => registry(root)).toThrow(message);
 });
 
 it("loads the same factory after Git changed the line endings, as on Windows", () => {

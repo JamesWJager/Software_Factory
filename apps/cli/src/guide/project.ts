@@ -141,7 +141,7 @@ const repositorySchema = z.object({
 	permissions: z.object({ admin: z.boolean() }).optional(),
 });
 
-/** The copy that runs stays on its version while the project in the other changes. */
+/** The guide runs from one copy, whose version stays fixed while the project changes. */
 function explainOwnFolder(walk: Walk, factoryRoot: string): never {
 	const { repository } = readCompatibility(factoryRoot);
 	const copy = "../software-factory-project";
@@ -161,7 +161,7 @@ function explainOwnFolder(walk: Walk, factoryRoot: string): never {
 	walk.show(
 		`git clone https://github.com/${repository}.git ${copy}\npnpm guide ${copy}`,
 	);
-	return walk.stop("Nothing was changed.");
+	throw Error("Nothing was changed. The project needs another folder.");
 }
 
 /** Finds the project here and on GitHub, and makes sure the guide may set it up. */

@@ -69,7 +69,7 @@ pnpm guide ../software-factory-project
 | Every change needs your approval | In step 1, type the number of **Security** and answer `enterprise`. The suggested profile, `team`, asks for it only where it recognizes a protected file by its name. Here it would miss most of the code that decides what may be merged |
 | You merge, never the factory | Keep level 3, which step 1 suggests |
 | The merge rule stays off | Leave the rule from step 7 turned off, also after your first ticket has worked. It would block every pull request that the factory did not open |
-| The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and merge the new files |
+| The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and say yes to the new files |
 | Small tickets only | Add `ready-for-agent` to small tickets only. Leave out work on what the factory may start, publish or merge |
 
 Keep the spending limits of step 1, too. Read each change yourself before you merge it, because a review by the factory is only advice here. To stop everything, disable the workflow **Software Factory** under **Actions** on GitHub, or [remove the factory](#check-change-or-remove-it-later) again.
