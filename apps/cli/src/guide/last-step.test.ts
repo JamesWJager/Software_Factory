@@ -340,3 +340,12 @@ it("starts no ticket at level 1, and says where to change that", async () => {
 	expect(text).toContain("choose level 2 or 3");
 	expect(text).not.toContain("give a ticket the label");
 });
+
+it("starts nothing while the factory is turned off", async () => {
+	await world.walk(...everything);
+	world.github.variables.put("FACTORY_ENABLED", "false");
+	const { text, ending } = await world.walk(comeBack);
+	expect(ending).toBe("finished");
+	expect(text).toContain("The factory is turned off. No ticket starts");
+	expect(text).toContain("Set the variable FACTORY_ENABLED to true");
+});

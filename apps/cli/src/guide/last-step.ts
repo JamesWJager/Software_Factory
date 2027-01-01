@@ -9,6 +9,7 @@ import {
 import { mergeCheck } from "../../../../packages/contracts/src/index.js";
 import { readCompatibility } from "../../../../packages/distribution/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
+import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { chooseTicket } from "./first-ticket.js";
 import { follow } from "./follow.js";
 import { offerRule } from "./merge-rule.js";
@@ -16,9 +17,11 @@ import {
 	fetchBranch,
 	isPublic,
 	type Project,
+	pages,
 	readOnGitHub,
 } from "./project.js";
 import {
+	isFactoryOff,
 	issueSchema,
 	lastStepChoice,
 	numbers,
@@ -168,6 +171,14 @@ export async function takeLastStep(
 		);
 		return [
 			"If it should work on tickets, go through the setup again and choose level 2 or 3 in step 1.",
+		];
+	}
+	if (await isFactoryOff(project)) {
+		walk.say(
+			"The factory is turned off. No ticket starts until it is on again, and the merge rule would hold back every pull request.",
+		);
+		return [
+			`Set the variable ${masterSwitch} to true when the factory may work again: ${pages(project).variables}. Then ${again}.`,
 		];
 	}
 	const { repository: factory } = readCompatibility(factoryRoot);

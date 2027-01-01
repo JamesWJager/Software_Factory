@@ -14,6 +14,7 @@ import {
 	rulesetName,
 } from "../../../../packages/installation/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
+import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { connectApp } from "./apps.js";
 import { type Choices, openChoices, settleChoices } from "./choices.js";
 import { showWhatIsLeft, takeLastStep } from "./last-step.js";
@@ -32,7 +33,7 @@ import {
 	saveSecret,
 	turnRuleOff,
 } from "./settings.js";
-import { lastStep, numbers, ticketsAtStart } from "./tickets.js";
+import { isFactoryOff, lastStep, numbers, ticketsAtStart } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 export type Factory = { root: string; revision: string };
@@ -282,13 +283,41 @@ async function tryFactory(walk: Walk, project: Project) {
 				: actions,
 		);
 		walk.say(
-			"If it names a secret or an App, start this guide again and replace that one.",
+			'If it names a permission that an App needs, open that App with "Edit" on the page below. Add the permission under "Permissions & events" and save. Then press "Install App", then the gear, and accept it. If it names a secret or an App, start this guide again and replace that one.',
 		);
+		walk.show(pages(project).apps);
 		return false;
 	}
 	walk.warn("It has not ended after 15 minutes. You can follow it here:");
 	walk.show(actions);
 	return false;
+}
+
+/** A factory that is turned off ends its test at once, which shows nothing. */
+async function isTurnedOff(walk: Walk, project: Project) {
+	if (!(await isFactoryOff(project))) return false;
+	walk.warn(
+		`The factory is turned off, so I can't test it: the variable ${masterSwitch} is not true. Set it to true when the factory may work again, and start this guide once more:`,
+	);
+	walk.show(pages(project).variables);
+	return true;
+}
+
+/** Says what the test starts, and runs it after a yes. */
+async function askAboutTest(walk: Walk, project: Project, choices: Choices) {
+	const { goesOn, untouched } = await ticketsAtStart(project, choices.config);
+	walk.say(
+		goesOn.length
+			? `The test starts the factory once. It also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`
+			: `The test starts the factory once. ${
+					untouched.length
+						? `Nobody's approval counts for ${numbers(untouched)}, so no agent starts there.`
+						: "No ticket is waiting."
+				} It signs in with its Apps and runs no AI, so it costs nothing but a minute or two of GitHub Actions.`,
+	);
+	return (await walk.confirm("Should I start it?"))
+		? tryFactory(walk, project)
+		: undefined;
 }
 
 const stages = [
@@ -378,23 +407,13 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		walk.say(
 			`The rule "${rulesetName}" stays off for now, so you have nothing to do there yet. I offer to turn it on when your first ticket has worked, because it holds back every pull request until the factory has reported on it.`,
 		);
-	const { goesOn, untouched } = await ticketsAtStart(project, choices.config);
-	walk.say(
-		goesOn.length
-			? `The test starts the factory once. It also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`
-			: `The test starts the factory once. ${
-					untouched.length
-						? `Nobody's approval counts for ${numbers(untouched)}, so no agent starts there.`
-						: "No ticket is waiting."
-				} It signs in with its Apps and runs no AI, so it costs nothing but a minute or two of GitHub Actions.`,
-	);
-	const passed = (await walk.confirm("Should I start it?"))
-		? await tryFactory(walk, project)
-		: undefined;
+	const passed = (await isTurnedOff(walk, project))
+		? undefined
+		: await askAboutTest(walk, project, choices);
 
 	if (passed === undefined)
 		walk.warn(
-			"You skipped the test, so nobody knows yet whether the saved keys of the Apps work.",
+			"The test did not run, so nobody knows yet whether the saved keys of the Apps work.",
 		);
 	let left: string[] = [];
 	if (passed !== false) {

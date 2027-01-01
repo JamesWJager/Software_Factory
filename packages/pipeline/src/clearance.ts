@@ -1,6 +1,7 @@
 import type { ticketOrchestrator } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import { clearingLabel, mergeDecision } from "../../contracts/src/index.js";
+import { unlessHeldBack } from "../../switches/src/index.js";
 import { judgeChecks } from "./gate.js";
 import { messageOf } from "./handoff.js";
 import type { ReviewPublisher } from "./review.js";
@@ -304,6 +305,7 @@ export function clearanceSteps({
 			try {
 				await action();
 			} catch (error) {
+				unlessHeldBack(error);
 				problems.push(`#${number}: ${messageOf(error)}`);
 			}
 		};

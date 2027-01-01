@@ -81,6 +81,16 @@ type RefUpdates = {
 };
 type Handler = (match: string[], request: GitHubRequest) => unknown;
 
+/** Every change leaves its time, as on GitHub. */
+class Variables extends Map<
+	string,
+	{ name: string; value: string; updated_at: string }
+> {
+	put(name: string, value: string) {
+		this.set(name, { name, value, updated_at: new Date().toISOString() });
+	}
+}
+
 const notFound = { status: 404, body: { message: "Not Found" } };
 export const app: User = { login: "factory-engineering[bot]", type: "Bot" };
 export const reviewApp: User = { login: "factory-review[bot]", type: "Bot" };
@@ -137,6 +147,10 @@ export class FakeGitHub {
 	}[] = [];
 	readonly workflows: { path: string; state: string }[] = [];
 	actionsEnabled = true;
+	/** The variables on the repository's own page. */
+	readonly variables = new Variables();
+	/** What the organization shares with the repository. */
+	readonly organizationVariables = new Variables();
 	/** The clock on GitHub's side. */
 	now = new Date("2027-03-10T12:00:00Z");
 	readonly pulls = new Map<number, Pull>();
@@ -258,12 +272,15 @@ export class FakeGitHub {
 				body?: unknown;
 				/** Some lists come inside an object, under this name. */
 				list?: string;
+				/** The most items on a page, where GitHub gives fewer than usual. */
+				most?: number;
 			};
 			const status = result.status ?? 200;
 			const body = structuredClone(result.body);
 			if (!Array.isArray(body) || status >= 300)
 				return { status, headers: {}, body };
-			const page = this.#page(body, path, new URLSearchParams(query));
+			const asked = new URLSearchParams(query);
+			const page = this.#page(body, path, asked, result.most);
 			if (result.list)
 				page.body = { total_count: body.length, [result.list]: page.body };
 			return page;
@@ -271,8 +288,13 @@ export class FakeGitHub {
 		throw Error(`Unexpected request: ${request.method} ${request.path}`);
 	}
 
-	#page(items: unknown[], path: string, query: URLSearchParams) {
-		const size = Math.min(Number(query.get("per_page") ?? 30), this.pageSize);
+	#page(
+		items: unknown[],
+		path: string,
+		query: URLSearchParams,
+		most = this.pageSize,
+	) {
+		const size = Math.min(Number(query.get("per_page") ?? 30), most);
 		const page = Number(query.get("page") ?? 1);
 		const more = items.length > page * size;
 		query.set("page", String(page + 1));
@@ -997,6 +1019,19 @@ export class FakeGitHub {
 				body: Object.assign(ruleset, body, { updated_at: this.now }),
 			};
 		});
+		const listed = (variables: Variables) => ({
+			list: "variables",
+			most: 30,
+			body: [...variables.values()],
+		});
+		this.route("GET", "/actions/variables/:name", ([name = ""]) => {
+			const body = this.variables.get(name);
+			return body ? { body } : notFound;
+		});
+		this.route("GET", "/actions/variables", () => listed(this.variables));
+		this.route("GET", "/actions/organization-variables", () =>
+			listed(this.organizationVariables),
+		);
 		this.route("GET", "/actions/permissions", () => ({
 			body: { enabled: this.actionsEnabled },
 		}));

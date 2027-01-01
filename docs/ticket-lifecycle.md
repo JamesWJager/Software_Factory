@@ -78,7 +78,7 @@ Every decision is saved before its effects, together with the steps still to do.
 - ends runs that can no longer be alive: once the time limits of their jobs have passed, plus an hour of waiting. A stopped run uses up no attempt, but is charged everything it was given
 - adopts a pull request whose run stopped before reporting it
 - notices pushes, merges, approvals, objections, changed results of the project's checks, changed settings, closed tickets and pull requests, completed prerequisites, answers and new tickets that no event reported
-- restores the state label, and starts work again when nothing came of it within an hour
+- restores the state label, and starts work again when nothing came of it within an hour, or when [the switch](delivery.md#stop-the-factory-and-start-it-again) was changed since
 
 A run that lost its claim cannot change the state any more, but the pull request it opened is kept for the next run. A failed attempt, and an implementation that review rejects, each count once however often they are reported.
 
@@ -90,9 +90,9 @@ The workflow in a project has three jobs. It works for one ticket at a time.
 
 | Job | What it does | Credential |
 | --- | --- | --- |
-| `decide` | Records what happened, triages by rules, claims a ticket and writes the request for a run | Both Apps |
+| `decide` | Checks [the switch for the whole factory](delivery.md#stop-the-factory-and-start-it-again), records what happened, triages by rules, claims a ticket and writes the request for a run | Both Apps |
 | `agent` | Runs one agent on a copy of the commit in the request. Each review gets a job of its own | Provider |
-| `publish` | [Checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
+| `publish` | Checks the switch again, [checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
 
 It starts when an issue, a comment or a factory pull request changes, when a pull request gets or loses the label [`skip-factory-review`](#pull-requests-by-people), when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
 

@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
 import { authorizationReader } from "../../../../adapters/github/src/issues.js";
+import { readVariable } from "../../../../adapters/github/src/variables.js";
 import type { ProjectConfig } from "../../../../packages/config/src/index.js";
 import type { TicketState } from "../../../../packages/lifecycle/src/index.js";
+import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { type Project, pages } from "./project.js";
 
 export const lastStep = "Your first ticket and the merge rule";
@@ -43,6 +45,12 @@ export const approvalReader = (
 		isOwn: ({ type }) => type === "Bot",
 		viaApps: authorization?.viaApps,
 	});
+
+/** Whether somebody turned the whole factory off. A missing switch is on. */
+export async function isFactoryOff({ client }: Project) {
+	const found = await readVariable(client, masterSwitch);
+	return found !== undefined && found.value !== "true";
+}
 
 /** States in which the factory goes on with a ticket by itself. */
 const goingOn: TicketState[] = [
