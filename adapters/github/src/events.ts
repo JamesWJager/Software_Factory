@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { clearingLabel } from "../../../packages/contracts/src/index.js";
+import { isClearingLabel } from "../../../packages/contracts/src/index.js";
 import { workEvent } from "../../../packages/distribution/src/index.js";
 import type { ScheduledWork } from "../../../packages/lifecycle/src/index.js";
 import type { FactoryEvent } from "../../../packages/pipeline/src/index.js";
@@ -29,6 +29,7 @@ const pullRequestEvent = z.object({
 	}),
 });
 const clearanceEvent = z.object({
+	before: z.string().optional(),
 	sender: z.object({ login: z.string() }),
 	pull_request: z.object({
 		number,
@@ -36,8 +37,6 @@ const clearanceEvent = z.object({
 		head: z.object({ sha: z.string() }),
 	}),
 });
-const isClearing = ({ name }: z.infer<typeof label>) =>
-	name.toLowerCase() === clearingLabel;
 const workflowEvent = z.object({
 	workflow_run: z.object({ head_branch: z.string().nullable() }),
 	repository: z.object({ default_branch: z.string() }),
@@ -87,14 +86,24 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 				return { kind: "ticket", ticket };
 			if (
 				isLabeling
-					? !(changed && isClearing(changed))
-					: !pull.labels?.some(isClearing)
+					? !(changed && isClearingLabel(changed))
+					: !pull.labels?.some(isClearingLabel)
 			)
-				return { kind: "ignored", reason: "The factory did not open this" };
-			const { sender, pull_request: about } = clearanceEvent.parse(payload);
+				return {
+					kind: "ignored",
+					reason: isLabeling
+						? "No label of the factory"
+						: "The factory did not open this",
+				};
+			const {
+				before,
+				sender,
+				pull_request: about,
+			} = clearanceEvent.parse(payload);
 			return {
 				kind: "clearance",
 				pullRequest: about.number,
+				before,
 				...(action === "labeled" && {
 					given: {
 						head: about.head.sha,

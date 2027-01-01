@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
 import { digest } from "../../../../packages/installation/src/index.js";
@@ -185,6 +187,7 @@ it("leads past the rule with the label once the factory knows it", async () => {
 		[
 			/once it is merged/,
 			() => {
+				expect(world.shown.join("\n")).toContain("choose skip-factory-review");
 				world.propose(world.git("branch", "--show-current"));
 				return "";
 			},
@@ -209,6 +212,19 @@ it("leads past the rule with the label once the factory knows it", async () => {
 	);
 });
 
+it("asks how to go on when GitHub takes no branch for the pull request either", async () => {
+	await inUse();
+	writeFileSync(
+		join(world.origin, "hooks/update"),
+		'#!/bin/sh\necho "GH013: Repository rule violations found" >&2; exit 1\n',
+		{ mode: 0o755 },
+	);
+	const { ending, text } = await world.walk(...untilPushed, [/number/, "1"]);
+	expect(ending).toBe("stopped");
+	expect(text).toContain("GitHub refused that too");
+	expect(text).toContain("What should I do?");
+});
+
 it("has the rule turned off for a push that it would refuse, and on again", async () => {
 	const turn = await inUse();
 	fromBefore();
@@ -227,6 +243,7 @@ it("has the rule turned off for a push that it would refuse, and on again", asyn
 	expect(ending).toBe("finished");
 	expect(text).toContain("It refuses these files");
 	expect(text).not.toContain("Use a pull request instead");
+	expect(text).toContain("After this update, a label will be enough");
 	expect(text).toContain("is still off. Turn it on again");
 	expect(text).toContain("is on, so nobody can merge before");
 	expect(text).not.toContain("set it to Active and press");

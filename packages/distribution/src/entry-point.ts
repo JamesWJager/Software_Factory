@@ -112,6 +112,8 @@ function workflow(
 				steps: [checkout(), runtime],
 			}),
 		};
+	const isAnswered =
+		"contains(fromJSON('[\"repository_dispatch\", \"workflow_run\"]'), github.event_name) || github.event.sender.type != 'Bot'";
 	const handoff = Object.fromEntries(
 		["base", "history", "request"].map((output) => [
 			output,
@@ -148,7 +150,10 @@ function workflow(
 			...job("decide", 20, {
 				// The factory's own changes need no answer, nor does any other label of a
 				// pull request.
-				if: `(contains(fromJSON('["repository_dispatch", "workflow_run"]'), github.event_name) || github.event.sender.type != 'Bot') && (github.event_name != 'pull_request_target' || !github.event.label || github.event.label.name == '${clearingLabel}')`,
+				if: secrets.review
+					? // A bot may push to a pull request that an admin cleared.
+						`(${isAnswered} || contains(github.event.pull_request.labels.*.name, '${clearingLabel}')) && (github.event_name != 'pull_request_target' || !github.event.label || github.event.label.name == '${clearingLabel}')`
+					: isAnswered,
 				environment: trustedEnvironment,
 				permissions: contents,
 				outputs: Object.fromEntries(

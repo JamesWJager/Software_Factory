@@ -16,7 +16,9 @@ export {
 	checkName,
 	checkStates,
 	clearingLabel,
+	isClearingLabel,
 	mergeCheck,
+	mergeDecision,
 	type ProjectCheck,
 } from "./checks.js";
 export { loggable, printable } from "./printable.js";

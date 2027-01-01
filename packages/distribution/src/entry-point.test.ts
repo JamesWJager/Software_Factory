@@ -270,15 +270,18 @@ it("starts when a person changes the label for a clearance, and no other", () =>
 	expect(jobs.decide?.if).toContain(
 		"github.event.label.name == 'skip-factory-review'",
 	);
-	// A bot's label starts nothing, whatever it is called.
+	// A bot can push to a pull request that an admin cleared.
 	expect(jobs.decide?.if).toMatch(
-		/^\(.*github\.event\.sender\.type != 'Bot'\) && \(.*\)$/,
+		/^\(.*sender\.type != 'Bot' \|\| contains\(github\.event\.pull_request\.labels\.\*\.name, 'skip-factory-review'\)\) && \(.*\)$/,
 	);
 	// Without a review App, nothing can clear a pull request.
 	const { review: _, ...fewer } = secrets;
 	expect(workflow(fewer).on).toMatchObject({
 		pull_request_target: { types: ["synchronize", "closed"] },
 	});
+	expect(renderEntryPoint({ ...entryPoint, secrets: fewer })).not.toContain(
+		"skip-factory-review",
+	);
 });
 
 it("starts when a workflow ends that the project names", () => {

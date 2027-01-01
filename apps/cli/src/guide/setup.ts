@@ -453,7 +453,7 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		"Write a small first ticket with clear acceptance criteria. Give it the label ready-for-agent when it may start. From then on it costs money, up to your limits.",
 		...(reviews && !isRuleActive
 			? [
-					`When that ticket worked, open the rule "${rulesetName}", set it to Active and press "Save changes". Then nobody can merge before the factory is done. The rule holds back pull requests by people too, until an admin gives one the label ${clearingLabel}.`,
+					`When that ticket worked, open the rule "${rulesetName}", set it to Active and press "Save changes". Then nobody can merge before the factory is done. The rule holds back pull requests by people too. As an admin you can let each one through with the label ${clearingLabel}.`,
 				]
 			: []),
 	]);

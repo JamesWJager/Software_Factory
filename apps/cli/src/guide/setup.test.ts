@@ -36,6 +36,8 @@ it("sets a project up from nothing to a factory that signed in", async () => {
 	const { ending, text } = await world.walk(...everything);
 	expect(ending).toBe("finished");
 	expect(text).toContain("Your software factory is set up");
+	expect(text).toContain("12 labels that show where a ticket stands");
+	expect(text).toContain("Label skip-factory-review: with it, an admin");
 	expect(world.published).toEqual(expect.arrayContaining(installed));
 	expect(world.git("status", "--porcelain")).toBe("");
 	const config = world.read(".factory/config.yml");

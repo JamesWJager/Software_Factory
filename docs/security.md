@@ -47,10 +47,11 @@ A label that an App adds for a person looks like that person's own, but nobody m
 The merge rule also holds back pull requests by people. An admin can [let one through](ticket-lifecycle.md#pull-requests-by-people) with the label `skip-factory-review`, and the rule stays on. Anyone who may sort issues can add a label, so the label alone proves nothing. [A decision record](adr/0016-clearances.md) has the reasons.
 
 - Only an admin of the repository counts, who could turn the rule off anyway. Write access is not enough. If the rule comes from the organization, nobody in the repository can clear anything.
-- No App and no bot counts, whoever it acts for. `authorization.viaApps` has no effect here. GitHub cannot tell a person from a tool that uses their personal token or the `gh` command, so do not give an agent the token of an admin.
+- No App and no bot counts, whoever it acts for. `authorization.viaApps` has no effect here. GitHub does not say so when a tool uses a person's token, the `gh` command or an OAuth app, so do not give an agent such access as an admin.
 - It covers the commit that the pull request had when the label was added. If somebody pushed while you were looking at an older page, that is the new commit. Look at the latest changes before you merge.
-- It never works on the factory's own pull requests, or on another one with the same commit.
-- The project's own checks still have to pass. Their workflows run as the pull request defines them, so look at changes to them yourself.
+- It never works on the factory's own pull requests, or on another one with a commit that an agent made.
+- The project's own checks still count, and none may fail. If none ran, or a required one was skipped, the label lets the commit through all the same, and the check says so. Their workflows run as the pull request defines them, so look at changes to them yourself.
+- After a push or when the label comes off, it takes the factory a minute or two to take a clearance back. An earlier commit can pass until then.
 - A pause of merges holds back cleared pull requests too, also one that repairs the default branch. End the pause first to merge it.
 
 ### Permissions of a role
@@ -142,7 +143,7 @@ The factory counts problems across all tickets. When there are too many of one k
 A problem counts for a week. A pause takes effect with the result that caused it, in the same save. Runs that already started end normally.
 
 - **Implementation and reviews:** no new run gets a ticket. Triage and verification continue.
-- **Merges:** the `merge-eligibility` check of every commit that was ready or [cleared](#clearances) changes to "Merges are paused". The pull request that repairs the development branch is exempt. GitHub stops a merge only where a branch rule requires this check.
+- **Merges:** the `merge-eligibility` check of every commit that was ready or [cleared](#clearances) changes to "Merges are paused". The factory's own pull request that repairs the development branch is exempt. A cleared one is not. GitHub stops a merge only where a branch rule requires this check.
 - **Tickets:** a failed merge is still recorded and reported on its own ticket.
 
 The factory opens an issue that lists what happened. A person ends the pause by closing that issue. The factory checks on GitHub that they have write access. It opens the issue again when somebody else closed it, or a commit or a merged pull request did. Every pause needs such a decision, and counting starts again after it.

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
 	clearingLabel,
+	isClearingLabel,
 	mergeCheck,
 } from "../../../packages/contracts/src/index.js";
 import type { Proposals } from "../../../packages/pipeline/src/index.js";
@@ -8,11 +9,16 @@ import { adminAccess } from "./access.js";
 import type { GitHubClient } from "./client.js";
 import { GitHubError } from "./http.js";
 import { lastLabeling } from "./issues.js";
-import { ticketOfBranch } from "./pulls.js";
+import { isAgentsCommit, ticketOfBranch } from "./pulls.js";
 
 const pullSchema = z.object({
 	number: z.number(),
-	head: z.object({ sha: z.string(), ref: z.string() }),
+	head: z.object({
+		sha: z.string(),
+		ref: z.string(),
+		// Somebody can delete their fork.
+		repo: z.object({ full_name: z.string() }).nullish(),
+	}),
 	base: z.object({ ref: z.string() }),
 	user: z.object({ login: z.string() }).nullable(),
 	labels: z.array(z.object({ name: z.string() })),
@@ -38,13 +44,15 @@ export function proposals(
 	{ factory, baseBranch }: { factory: string[]; baseBranch: string },
 ): Proposals {
 	const isAdmin = adminAccess(client);
-	const isClearing = ({ name }: { name: string }) =>
-		name.toLowerCase() === clearingLabel;
+	const isHere = (repository: string | undefined) =>
+		repository?.toLowerCase() === client.repository.toLowerCase();
 	return {
 		async open() {
 			const pulls = await client.list("/pulls?state=open", pullSchema);
 			const isFromFactory = ({ head, user }: z.infer<typeof pullSchema>) =>
-				ticketOfBranch(head.ref) !== undefined ||
+				// Anybody can give a branch of their fork such a name.
+				(isHere(head.repo?.full_name) &&
+					ticketOfBranch(head.ref) !== undefined) ||
 				factory.includes(user?.login ?? "");
 			const own = new Set(
 				pulls.filter(isFromFactory).map(({ head }) => head.sha),
@@ -52,7 +60,7 @@ export function proposals(
 			return pulls.map((pull) => ({
 				number: pull.number,
 				head: pull.head.sha,
-				isLabeled: pull.labels.some(isClearing),
+				isLabeled: pull.labels.some(isClearingLabel),
 				// A check belongs to a commit, so it would clear both.
 				isFromFactory: own.has(pull.head.sha),
 				isIntoDefault: pull.base.ref === baseBranch,
@@ -91,6 +99,8 @@ export function proposals(
 						throw error;
 				});
 		},
+
+		isByAgent: (head) => isAgentsCommit(client, head),
 
 		async isRuleFromAbove() {
 			const rules = await client.list(

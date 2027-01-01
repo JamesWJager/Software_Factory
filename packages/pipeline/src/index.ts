@@ -393,9 +393,13 @@ export function ticketPipeline(options: {
 	async function recover(runId: string) {
 		const { failures } = await factory.recover();
 		const verified = await verifyAll(runId);
+		const cleared = await clearances.refresh({ everywhere: true }).then(
+			(note) => ({ notes: note === undefined ? [] : [note], failures: [] }),
+			(error) => ({ notes: [], failures: [{ message: messageOf(error) }] }),
+		);
 		return summary("All tickets are up to date", {
-			notes: verified.notes,
-			failures: [...failures, ...verified.failures],
+			notes: [...verified.notes, ...cleared.notes],
+			failures: [...failures, ...verified.failures, ...cleared.failures],
 		});
 	}
 
@@ -407,11 +411,11 @@ export function ticketPipeline(options: {
 		if (event.kind === "ignored") return react(event, runId);
 		const answer = await react(event, runId).catch(async (error) => {
 			// Trouble with one ticket must not keep the others behind.
-			throw Error(await withRest(messageOf(error), runId, event), {
+			throw Error(await withFollowUps(messageOf(error), runId, event), {
 				cause: error,
 			});
 		});
-		return { ...answer, note: await withRest(answer.note, runId, event) };
+		return { ...answer, note: await withFollowUps(answer.note, runId, event) };
 	}
 
 	/**
@@ -419,16 +423,18 @@ export function ticketPipeline(options: {
 	 * matter for one that an admin cleared. If this fails, what was done before
 	 * still counts, and a later start tries again.
 	 */
-	async function withRest(note: string, runId: string, event?: FactoryEvent) {
+	async function withFollowUps(
+		note: string,
+		runId: string,
+		event?: FactoryEvent,
+	) {
 		const update = await updateNext(runId).catch(
 			(error) => `No pull request was brought up to date: ${messageOf(error)}`,
 		);
 		const cleared =
-			event?.kind === "clearance"
+			event?.kind === "clearance" || event?.kind === "recover"
 				? undefined
-				: await clearances
-						.refresh({ everywhere: event?.kind === "recover" })
-						.catch(messageOf);
+				: await clearances.refresh().catch(messageOf);
 		return [note, update, cleared]
 			.filter((part) => part !== undefined)
 			.join("\n");
@@ -454,7 +460,7 @@ export function ticketPipeline(options: {
 			case "pull-request": {
 				const ticket = await pulls.ticketOf(event.pullRequest);
 				if (ticket === undefined)
-					return react({ ...event, kind: "clearance" }, runId);
+					return { note: "The factory did not open this" };
 				await factory.sync(ticket);
 				return { note: `#${ticket} is up to date` };
 			}
@@ -500,7 +506,7 @@ export function ticketPipeline(options: {
 		const [verdict] = verdicts;
 		if (!run || !verdict || verdicts.length !== handoff.runs.length)
 			throw Error("Every run needs a verdict");
-		return withRest(
+		return withFollowUps(
 			await (run.request.task === "review"
 				? review.end(handoff, verdicts)
 				: publishChange(run, verdict)),

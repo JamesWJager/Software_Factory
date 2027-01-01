@@ -28,7 +28,11 @@ type Pull = {
 	state: "open" | "closed";
 	merged: boolean;
 	merge_commit_sha: string | null;
-	head: { ref: string; sha: string | undefined };
+	head: {
+		ref: string;
+		sha: string | undefined;
+		repo?: { full_name: string };
+	};
 	base: { ref: string };
 	user: User;
 	labels?: { name: string }[];
@@ -148,6 +152,8 @@ export class FakeGitHub {
 	readonly pushedAt = new Map<string, string>();
 	/** Commits whose workflows wait until a person lets them run. */
 	readonly heldBack = new Set<string>();
+	/** Further check suites, on every commit. */
+	readonly suites: { conclusion: string; app: { id: number } }[] = [];
 	/** Messages that would start a workflow, in order. */
 	readonly dispatches: { event_type: string; client_payload: object }[] = [];
 	pageSize = 100;
@@ -655,7 +661,11 @@ export class FakeGitHub {
 					body: [...this.pulls.values()]
 						.filter((pull) => pull.state === "open")
 						.reverse()
-						.map((pull) => ({ labels: [], ...inList(pull) })),
+						.map((pull) => ({ labels: [], ...inList(pull) }))
+						.map((pull) => ({
+							...pull,
+							head: { repo: { full_name: this.repository }, ...pull.head },
+						})),
 				};
 			const [owner, branch] = (query.get("head") ?? "").split(":");
 			if (owner !== "acme" || query.get("state") !== "all")
@@ -824,6 +834,7 @@ export class FakeGitHub {
 							// An App can add its own long after the push.
 							{ created_at: "2099-01-01T00:00:00Z" },
 							{ created_at: null },
+							...this.suites,
 							{
 								created_at: pushed,
 								conclusion: this.heldBack.has(sha) ? "action_required" : null,

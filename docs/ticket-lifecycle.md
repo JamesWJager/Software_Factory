@@ -164,12 +164,14 @@ The factory reviews only what its agents wrote. When the merge rule is on, it th
 
 This is a clearance. The check says who gave it, and that the factory did not review the commit.
 
-- **Your own checks count:** the factory waits until the project's checks have passed. It looks again when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, when somebody comments on the pull request, and every hour. If no checks ran, the result says so.
+- **Your own checks count:** the factory waits until the project's checks have passed. It looks again when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, when somebody comments on the pull request, and every hour. If no checks ran, or a [required one](configuration.md#name-the-projects-checks) was skipped, the label still works and the result says so.
 - **A new commit needs the label again:** the factory takes the label off, and a comment tells you. The same happens when the branch is updated from the default branch.
 - **Taking it back:** take the label off, or close the pull request.
 - **When the label does not count:** the factory takes it off and says why in a comment. That happens when somebody other than an admin added it, when an App did, or when the factory itself opened the pull request.
 
-[Who counts, and why](security.md#clearances).
+- **When nothing happens:** the factory has to be running. While its workflow is disabled, the label does nothing.
+
+[Who counts](security.md#clearances), and [why it works this way](adr/0016-clearances.md).
 
 ### Keeping pull requests up to date
 

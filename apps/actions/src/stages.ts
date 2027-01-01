@@ -26,6 +26,7 @@ import {
 	loadProjectConfig,
 	type ProjectConfig,
 } from "../../../packages/config/src/index.js";
+import { mergeDecision } from "../../../packages/contracts/src/index.js";
 import {
 	defaultTimeouts,
 	entryPointOf,
@@ -182,7 +183,7 @@ async function reviewsBy(connect: Connect, config: ProjectConfig) {
 		show: ({ head, evidence, decidedAt, ...decision }) =>
 			check({
 				head,
-				name: "merge-eligibility",
+				name: mergeDecision,
 				evidence,
 				decidedAt,
 				...gateCheck(

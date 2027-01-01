@@ -64,9 +64,15 @@ export async function turnRuleBackOn(walk: Walk, project: Project) {
  * Whether the factory in use lets an admin clear a pull request with a label. One
  * from before that is still at work until its update is merged.
  */
-export async function takesLabel({ git, branch }: Project) {
+async function takesLabel({ git, branch }: Project) {
 	const { stdout } = await git.run("show", `origin/${branch}:${workflowPath}`);
 	return stdout.includes(clearingLabel);
+}
+
+/** How the rule treats a pull request of this project that a person opens. */
+export async function ruleForPeople(project: Project) {
+	if (!(await isRuleOn(project))) return "off";
+	return (await takesLabel(project)) ? "takes-label" : "blocks";
 }
 
 /** Shows how to get past the rule with the label, which leaves the rule on. */
@@ -84,7 +90,7 @@ export function explainLabel(walk: Walk) {
 /** Shows how to merge a pull request that the rule holds back. */
 export const explainHeldBack = (walk: Walk, project: Project) =>
 	walk.explain({
-		text: `The rule "${rulesetName}" is on, so GitHub does not let you merge this one. The rule waits for a check that the factory reports only on its own pull requests.`,
+		text: `The rule "${rulesetName}" is on, so GitHub does not let you merge this one. The rule waits for a check that your version of the factory reports only on its own pull requests. After this update, a label will be enough.`,
 		steps: [
 			...ruleSteps("Disabled"),
 			"Merge the pull request. I remind you to turn the rule on again.",
@@ -147,13 +153,20 @@ export async function prepareGitHub(
 			walk.done(`${repository} has every setting the factory needs`);
 			return;
 		}
-		const labels = missing.filter(({ kind }) => kind === "label");
+		const labels = missing.filter(
+			({ kind, name }) => kind === "label" && name !== clearingLabel,
+		);
 		if (missing.length) {
 			walk.say("This is missing on GitHub, and I can create it:");
 			walk.list([
 				...(labels.length
 					? [
 							`${labels.length} labels that show where a ticket stands: ${namesOf(labels)}`,
+						]
+					: []),
+				...(missing.some(({ name }) => name === clearingLabel)
+					? [
+							`Label ${clearingLabel}: with it, an admin lets a pull request in without a factory review`,
 						]
 					: []),
 				...missing

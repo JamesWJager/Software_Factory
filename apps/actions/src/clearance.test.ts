@@ -90,7 +90,7 @@ it("never works on a pull request of the factory", async () => {
 	expect(passes(world, factory.head())).toBe(false);
 	expect(world.labels(factory.pull)).toEqual([]);
 	expect(world.comments(factory.pull.number)).toEqual([
-		expect.stringContaining("the factory opened"),
+		expect.stringContaining("this is the factory's work"),
 	]);
 	await factory.settle("needs-rework");
 	expect(world.gate(factory.head())?.conclusion).toBe("failure");
@@ -123,7 +123,8 @@ it("covers one commit, so a new one needs the label again", async () => {
 	await world.pushed();
 	expect(world.gate()).toBeUndefined();
 	expectRefusal(world, "add the label again");
-	expect(passes(world, first)).toBe(true);
+	// Another pull request could start from the old one.
+	expect(passes(world, first)).toBe(false);
 	await world.label("owner");
 	expect(passes(world)).toBe(true);
 });
@@ -165,6 +166,8 @@ it("does not take the event of one person for the label of another", async () =>
 	const world = await proposed();
 	world.github.permissions.set("triager", "triage");
 	const old = world.labeling("triager");
+	// In the same second, as far as GitHub says.
+	world.github.now = new Date(world.github.now.getTime() - 60_000);
 	world.github.label(world.pull.number, "skip-factory-review", "owner");
 	await world.run(old);
 	expect(passes(world)).toBe(false);
@@ -350,10 +353,8 @@ it("does not leave a clearance behind for another pull request", async () => {
 	expect(passes(world)).toBe(false);
 });
 
-it("holds the pull request back while merges are paused", async () => {
-	const world = await proposed();
-	await world.label("owner");
-	expect(passes(world)).toBe(true);
+/** The merge of a ticket turned out to be broken. */
+function pause(world: World) {
 	const at = new Date().toISOString();
 	const problem = {
 		breaker: "failedVerifications",
@@ -374,6 +375,12 @@ it("holds the pull request back while merges are paused", async () => {
 			},
 		],
 	});
+}
+it("holds the pull request back while merges are paused", async () => {
+	const world = await proposed();
+	await world.label("owner");
+	expect(passes(world)).toBe(true);
+	pause(world);
 	await world.tell("schedule");
 	expect(world.gate()).toMatchObject({
 		conclusion: "action_required",
@@ -436,4 +443,188 @@ it("looks again when somebody comments on the pull request", async () => {
 		issue: { number: 50, title: "x", body: "x", pull_request: {} },
 	});
 	expect(passes(world)).toBe(true);
+});
+
+it("does not cover an older commit that came before the run for the label", async () => {
+	const world = await proposed();
+	const hidden = world.push("elsewhere", world.head());
+	const event = world.labeling("owner");
+	world.github.refs.set("refs/heads/feature", hidden);
+	await world.run(event);
+	expect(world.gate(hidden)).toBeUndefined();
+});
+
+it("takes nothing from an earlier label when the old commit comes back", async () => {
+	const world = await proposed();
+	const first = world.head();
+	await world.label("owner");
+	// Nobody reported the push, or that somebody took the label off.
+	const second = world.push();
+	world.labeling("owner", { action: "unlabeled" });
+	await world.label("owner");
+	expect(passes(world, second)).toBe(true);
+	world.github.refs.set("refs/heads/feature", first);
+	await world.tell("schedule");
+	expect(passes(world, first)).toBe(false);
+});
+
+it("takes it back when somebody pushes while the factory clears the commit", async () => {
+	const world = await proposed();
+	const first = world.head();
+	world.github.beforeNext("POST", "/check-runs", async () => {
+		await world.pushed();
+	});
+	await world.label("owner");
+	expect(passes(world, first)).toBe(false);
+	expect(passes(world)).toBe(false);
+});
+
+it("keeps what a merged commit shows", async () => {
+	const world = await proposed();
+	await world.label("owner");
+	const head = world.head();
+	world.merge(world.pull);
+	await world.report("closed");
+	await world.tell("schedule");
+	expect(passes(world, head)).toBe(true);
+});
+
+it.each([
+	["reviewed", "ready-to-merge"],
+	["only opened", "in-review"],
+])("does not clear what the factory %s, after its pull request was closed", async (_what, state) => {
+	const factory = await published([reviewed(finding), reviewed()]);
+	if (state !== "in-review") await factory.settle("needs-rework");
+	factory.pull.state = "closed";
+	const world = await proposed(reviewing, factory);
+	world.github.refs.set("refs/heads/feature", factory.head());
+	await world.label("owner");
+	expectRefusal(world, "this is the factory's work");
+});
+
+it("knows the factory's pull requests by their author and by their branch", async () => {
+	const world = await proposed();
+	world.pull.user = { login: "factory-review[bot]", type: "Bot" };
+	await world.label("owner");
+	expectRefusal(world, "this is the factory's work");
+
+	const branch = await proposed();
+	const named = branch.open(51, "factory/ticket-9");
+	branch.push("factory/ticket-9", branch.base);
+	await branch.label("owner", { about: named });
+	expect(passes(branch, branch.github.branch("factory/ticket-9"))).toBe(false);
+	expect(branch.comments(51)).toEqual([
+		expect.stringContaining("this is the factory's work"),
+	]);
+});
+
+it("is not impressed by the name of a branch in a fork", async () => {
+	const world = await proposed();
+	await world.label("owner");
+	// A stranger opens one with the same commit.
+	world.github.refs.set("refs/heads/factory/ticket-99", world.head());
+	const fork = world.open(51, "factory/ticket-99");
+	Object.assign(fork.head, { repo: { full_name: "stranger/shop" } });
+	await world.tell("schedule");
+	expect(passes(world)).toBe(true);
+	expect(world.labels()).toEqual(["skip-factory-review"]);
+	// It can be cleared like any other.
+	await world.label("owner", { action: "unlabeled" });
+	await world.label("owner", { about: fork });
+	expect(passes(world)).toBe(true);
+});
+
+it("leaves the clearance of one alone when another label does not count", async () => {
+	const world = await proposed();
+	world.github.permissions.set("writer", "write");
+	await world.label("owner");
+	world.github.refs.set("refs/heads/other", world.head());
+	const other = world.open(51, "other");
+	await world.label("writer", { about: other });
+	expect(world.labels(other)).toEqual([]);
+	expect(passes(world)).toBe(true);
+});
+
+it("clears a commit that another pull request had before", async () => {
+	const world = await proposed();
+	await world.label("owner");
+	world.pull.state = "closed";
+	world.github.refs.set("refs/heads/other", world.head());
+	const other = world.open(51, "other");
+	// The run takes time before it takes the old one back.
+	world.github.beforeNext(
+		"GET",
+		"/issues/51/timeline?per_page=100",
+		() => new Promise((resolve) => setTimeout(resolve, 20)),
+	);
+	await world.label("owner", { about: other });
+	expect(passes(world)).toBe(true);
+});
+
+it("fails loudly when it cannot take a clearance back, and still does the rest", async () => {
+	const world = await proposed();
+	await world.label("owner");
+	world.push("other", world.base);
+	const other = world.open(51, "other");
+	await world.label("owner", { about: other });
+	world.labeling("owner", { action: "unlabeled" });
+	world.labeling("owner", { about: other, action: "unlabeled" });
+	let isRefused = false;
+	const refuseOnce: (typeof world.github.failures)[number] = (request) => {
+		if (isRefused || !request.path.endsWith("/check-runs")) return undefined;
+		isRefused = true;
+		return { status: 403, headers: {}, body: { message: "No" } };
+	};
+	world.github.failures.push(...Array(100).fill(refuseOnce));
+	await expect(world.tell("schedule")).rejects.toThrow("Not every clearance");
+	const left = [world.head(), world.github.branch("other")].filter((sha) =>
+		passes(world, sha),
+	);
+	expect(left).toHaveLength(1);
+	await world.tell("schedule");
+	expect(passes(world)).toBe(false);
+	expect(passes(world, world.github.branch("other"))).toBe(false);
+});
+
+it("does not wait for its own checks", async () => {
+	const world = await proposed();
+	// The review App said "action required" on this commit.
+	world.github.suites.push({ conclusion: "action_required", app: { id: 22 } });
+	await world.label("owner");
+	expect(passes(world)).toBe(true);
+});
+
+it("gives the checks of a new commit time to appear", async () => {
+	const world = await proposed();
+	let times = 0;
+	world.github.checksOf = () =>
+		times++ ? [{ name: "ci", status: "in_progress" }] : [];
+	await world.label("owner");
+	expect(world.github.checkRuns).toMatchObject([
+		{ conclusion: "action_required" },
+	]);
+});
+
+it("does not clear a commit that the factory decided on, whoever made it", async () => {
+	const world = await proposed();
+	world.github.checkRuns.push({
+		id: 1,
+		name: "Factory / merge-eligibility",
+		head_sha: world.head(),
+		external_id: "gate-review-1",
+		status: "completed",
+		conclusion: "failure",
+		completed_at: world.github.now.toISOString(),
+		output: {},
+		app: { id: 22 },
+	});
+	await world.label("owner");
+	expectRefusal(world, "this is the factory's work");
+});
+
+it("notices a pause that starts while it clears a commit", async () => {
+	const world = await proposed();
+	world.github.beforeNext("POST", "/check-runs", async () => pause(world));
+	await world.label("owner");
+	expect(world.gate()?.output).toMatchObject({ title: "Merges are paused" });
 });

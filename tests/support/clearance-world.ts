@@ -1,7 +1,7 @@
 import { reviewing, setup } from "./factory-world.js";
-import { app, type FakeGitHub } from "./fake-github.js";
+import type { FakeGitHub } from "./fake-github.js";
 
-export const clearing = "skip-factory-review";
+const clearing = "skip-factory-review";
 type User = { login: string; type: "User" | "Bot" };
 const person = (by: string | User): User =>
 	typeof by === "string" ? { login: by, type: "User" } : by;
@@ -41,9 +41,15 @@ export async function proposed(
 		head: { ref: about.head.ref, sha: github.branch(about.head.ref) },
 		updated_at: github.now.toISOString(),
 	});
-	const event = (action: string, by: string | User, about = pull) =>
+	const event = (
+		action: string,
+		by: string | User,
+		about = pull,
+		before?: string,
+	) =>
 		world.workflow("pull_request_target", {
 			action,
+			before,
 			label: { name: clearing },
 			sender: person(by),
 			pull_request: described(about),
@@ -77,8 +83,9 @@ export async function proposed(
 			world.run(labeling(...input)),
 		/** Pushes a commit, and GitHub reports it. */
 		pushed: async () => {
+			const before = head();
 			const sha = push();
-			await world.run(event("synchronize", "owner"));
+			await world.run(event("synchronize", "owner", pull, before));
 			return sha;
 		},
 		report: (action: string, about = pull) =>
@@ -116,4 +123,3 @@ function open(
 	github.pulls.set(number, pull);
 	return pull;
 }
-export const factoryApp = app;

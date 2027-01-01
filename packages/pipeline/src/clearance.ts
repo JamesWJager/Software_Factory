@@ -1,6 +1,6 @@
 import type { ticketOrchestrator } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
-import { clearingLabel } from "../../contracts/src/index.js";
+import { clearingLabel, mergeDecision } from "../../contracts/src/index.js";
 import { judgeChecks } from "./gate.js";
 import { messageOf } from "./handoff.js";
 import type { ReviewPublisher } from "./review.js";
@@ -30,6 +30,8 @@ export type Proposals = {
 	open(): Promise<Proposal[]>;
 	labeling(pullRequest: number): Promise<Labeling | undefined>;
 	removeLabel(pullRequest: number): Promise<void>;
+	/** Whether the factory made a commit from the work of an agent. */
+	isByAgent(head: string): Promise<boolean>;
 	/**
 	 * Whether somebody above the repository requires the merge check, such as its
 	 * organization. An admin of the repository cannot switch such a rule off.
@@ -42,12 +44,14 @@ export type Given = { head: string; by: string; at: Date };
 export type Occasion = {
 	pullRequest?: number | undefined;
 	given?: Given | undefined;
+	/** The commit that a push to it has just replaced. */
+	before?: string | undefined;
 	/** Whether to look for what no event reported. */
 	everywhere?: boolean;
 };
 
-const checkName = "merge-eligibility";
-type State = "passed" | "failed" | "waiting" | "paused" | "withdrawn";
+const states = ["passed", "failed", "waiting", "paused", "withdrawn"] as const;
+type State = (typeof states)[number];
 /** A clearance, as the evidence of a check keeps it. */
 type Clearance = { pullRequest: number; labeling: string; state: State };
 type Words = Pick<
@@ -62,22 +66,25 @@ const evidenceOf = (
 function readEvidence(evidence = ""): Clearance | undefined {
 	const [, pullRequest, labeling = "", state] =
 		/^clearance-(\d+)-(\d+)-([a-z]+)-\d+$/.exec(evidence) ?? [];
-	return pullRequest === undefined
-		? undefined
-		: { pullRequest: Number(pullRequest), labeling, state: state as State };
+	const known = states.find((one) => one === state);
+	return known && { pullRequest: Number(pullRequest), labeling, state: known };
 }
 
+const isFor =
+	(pullRequest: number, { id }: Labeling) =>
+	(clearance: Clearance | undefined) =>
+		clearance?.pullRequest === pullRequest && clearance.labeling === id;
 const stands = (clearance: Clearance | undefined): clearance is Clearance =>
 	clearance !== undefined && clearance.state !== "withdrawn";
 
 const label = `The label \`${clearingLabel}\``;
 /** Why a label does not count. People read it on the pull request. */
 const objections = {
-	isFromFactory: `${label} does nothing here, because the factory opened this pull request, or another one with the same commit. Changes by agents always need the factory's reviews.`,
+	isFromFactory: `${label} does nothing here, because this is the factory's work: it opened this pull request or another one with the same commit. Changes by agents always need the factory's reviews.`,
 	isElsewhere: `${label} only works on pull requests into the default branch. The factory's merge rule holds back no others.`,
-	isByOther: `Only an admin of this repository can let a pull request through with the label \`${clearingLabel}\`, and they have to add it themselves. It does not count when an App or a bot does it, also not for an admin.`,
+	isByOther: `Only an admin of this repository can let a pull request through with the label \`${clearingLabel}\`, and they have to add it themselves. A label added by an App or a bot does not count, even when it acts for an admin.`,
 	isFromAbove: `${label} does not help here. The rule that holds this pull request back comes from outside this repository, for example from its organization, and an admin of this repository cannot change it.`,
-	isOutdated: `${label} came off, because it covers only the commit that it was added to. Either there is a newer commit now, or the factory did not learn in time which one it was. Look at the latest changes. If they can go in without a factory review, an admin can add the label again.`,
+	isOutdated: `${label} came off, because it covers only the commit that it was added to. Either there is a newer commit now, or the factory could not tell which commit it was added to. Look at the latest changes. If they can go in without a factory review, an admin can add the label again.`,
 };
 
 /** The project may take this long to start the run for a label. */
@@ -111,7 +118,7 @@ export function clearanceSteps({
 
 	/** What was shown on a commit, oldest first, with gaps for other decisions. */
 	const shownOn = async (head: string) =>
-		(await reviews.evidence(head, checkName)).map(readEvidence);
+		(await reviews.evidence(head, mergeDecision)).map(readEvidence);
 	const show = (
 		head: string,
 		clearance: Clearance,
@@ -120,7 +127,7 @@ export function clearanceSteps({
 	) =>
 		reviews.check({
 			head,
-			name: checkName,
+			name: mergeDecision,
 			evidence: evidenceOf(clearance, decidedAt),
 			decidedAt: decidedAt.toISOString(),
 			...words,
@@ -129,20 +136,29 @@ export function clearanceSteps({
 		show(head, { ...clearance, state: "withdrawn" }, new Date(), {
 			conclusion: "failure",
 			title: "No longer let through",
-			summary: `${label} was taken off, or it no longer counts. An admin of this repository can add it again.`,
+			summary: `${label} was taken off, or it no longer counts for this commit. If the factory took it off, a comment on the pull request says why.`,
 		});
 
 	/** What keeps a label from counting. `early` means that it may still count. */
 	const objectionTo = async (
-		{ head, isFromFactory, isIntoDefault }: Proposal,
-		{ by, at, isByAdmin }: Labeling,
-		known: Clearance | undefined,
+		{ number, head, isFromFactory, isIntoDefault }: Proposal,
+		labeling: Labeling,
+		shown: (Clearance | undefined)[],
 		given: Given | undefined,
 	): Promise<keyof typeof objections | "early" | undefined> => {
-		if (isFromFactory) return "isFromFactory";
+		const { by, at, isByAdmin } = labeling;
+		// It may have decided on this commit, or made it, for a pull request that is
+		// closed now and can be opened again.
+		if (
+			isFromFactory ||
+			shown.includes(undefined) ||
+			(await proposals.isByAgent(head))
+		)
+			return "isFromFactory";
 		if (!isIntoDefault) return "isElsewhere";
 		if (!isByAdmin) return "isByOther";
 		if (await proposals.isRuleFromAbove()) return "isFromAbove";
+		const known = shown.findLast(isFor(number, labeling));
 		if (known) return stands(known) ? undefined : "isOutdated";
 		// GitHub does not record which commit got a label. Only its report at that
 		// moment says so, and the commit may already be a newer one by then.
@@ -193,51 +209,65 @@ export function clearanceSteps({
 		};
 	};
 
+	type IsLabeled = (pullRequest: number, head: string) => boolean;
+	/**
+	 * Takes back what a commit still shows for a pull request that has moved on,
+	 * was closed or lost its label.
+	 */
+	async function release(head: string, isLabeled: IsLabeled) {
+		const latest = (await shownOn(head)).at(-1);
+		if (stands(latest) && !isLabeled(latest.pullRequest, head))
+			await withdraw(head, latest);
+	}
+
 	/** Brings one open pull request up to date. */
 	async function look(
 		pull: Proposal,
-		isHeld: (clearance: Clearance) => boolean,
+		isLabeled: IsLabeled,
 		given: Given | undefined,
-	): Promise<string | undefined> {
+	): Promise<{ note?: string; isChanged?: boolean }> {
 		const { number, head } = pull;
-		const decidedAt = new Date();
+		const started = new Date();
 		const shown = await shownOn(head);
 		const latest = shown.at(-1);
-		const isLost = stands(latest) && (pull.isFromFactory || !isHeld(latest));
-		if (isLost) await withdraw(head, latest);
 		const labeling = pull.isLabeled
 			? await proposals.labeling(number)
 			: undefined;
-		if (!labeling)
-			return isLost ? `#${number} is no longer let through` : undefined;
+		const objection =
+			labeling && (await objectionTo(pull, labeling, shown, given));
+		const isLost =
+			stands(latest) &&
+			(latest.pullRequest === number
+				? latest.labeling !== labeling?.id || objection !== undefined
+				: pull.isFromFactory || !isLabeled(latest.pullRequest, head));
+		if (isLost) await withdraw(head, latest);
 
-		const known = shown.findLast(
-			(clearance) =>
-				clearance?.pullRequest === number && clearance.labeling === labeling.id,
-		);
-		const objection = await objectionTo(pull, labeling, known, given);
+		if (!labeling)
+			return isLost ? { note: `#${number} is no longer let through` } : {};
 		if (objection === "early")
-			return `The run for the label on #${number} is still to come`;
+			return { note: `The run for the label on #${number} is still to come` };
 		if (objection) {
-			if (!isLost && stands(latest) && latest.pullRequest === number)
-				await withdraw(head, latest);
 			await pulls.commentOnce(
 				number,
 				`clearance-${labeling.id}`,
 				objections[objection],
 			);
 			await proposals.removeLabel(number);
-			return `The label on #${number} does not count: ${objection}`;
+			return { note: `The label on #${number} does not count: ${objection}` };
 		}
 
-		const { state, ...words } = await judge(head, labeling.by, !known);
-		if (known && !isLost && latest?.state === state) return undefined;
-		const clearance = { pullRequest: number, labeling: labeling.id, state };
-		await show(head, clearance, decidedAt, words);
-		// Somebody may have taken it off meanwhile, when there was nothing to see.
-		const now = await proposals.labeling(number);
-		if (now?.id !== labeling.id) await withdraw(head, clearance);
-		return `#${number}: ${words.title}`;
+		const { id, by } = labeling;
+		const isKnown = shown.some(isFor(number, labeling));
+		const { state, ...words } = await judge(head, by, !isKnown);
+		if (isKnown && !isLost && latest?.state === state) return {};
+		await show(
+			head,
+			{ pullRequest: number, labeling: id, state },
+			// Nothing is older than what it replaces.
+			isLost ? new Date() : started,
+			words,
+		);
+		return { note: `#${number}: ${words.title}`, isChanged: true };
 	}
 
 	/**
@@ -247,34 +277,60 @@ export function clearanceSteps({
 	async function refresh({
 		pullRequest,
 		given,
+		before,
 		everywhere = false,
 	}: Occasion = {}): Promise<string | undefined> {
-		const open = await proposals.open();
-		const isHeld = (clearance: Clearance) =>
-			open.some(
-				({ number, isLabeled }) =>
-					isLabeled && number === clearance.pullRequest,
-			);
 		const notes: string[] = [];
 		const problems: string[] = [];
+		const attempt = async (number: number, action: () => Promise<void>) => {
+			try {
+				await action();
+			} catch (error) {
+				problems.push(`#${number}: ${messageOf(error)}`);
+			}
+		};
+		const among =
+			(open: Proposal[]): IsLabeled =>
+			(number, head) =>
+				open.some(
+					(pull) =>
+						pull.number === number && pull.head === head && pull.isLabeled,
+				);
+
+		const open = await proposals.open();
+		const changed: Proposal[] = [];
 		for (const pull of open) {
 			const isMeant = pull.number === pullRequest;
-			if (!everywhere && !isMeant && !pull.isLabeled && !pull.isFromFactory)
-				continue;
-			try {
-				const note = await look(pull, isHeld, isMeant ? given : undefined);
+			if (!everywhere && !isMeant && !pull.isLabeled) continue;
+			await attempt(pull.number, async () => {
+				const { note, isChanged } = await look(
+					pull,
+					among(open),
+					isMeant ? given : undefined,
+				);
 				if (note !== undefined) notes.push(note);
-			} catch (error) {
-				problems.push(`#${pull.number}: ${messageOf(error)}`);
-			}
+				if (isChanged) changed.push(pull);
+			});
 		}
-		if (
-			pullRequest !== undefined &&
-			!open.some(({ number }) => number === pullRequest)
-		) {
-			const { head, mergeCommit } = await pulls.read(pullRequest);
-			const latest = mergeCommit ? undefined : (await shownOn(head)).at(-1);
-			if (stands(latest) && !isHeld(latest)) await withdraw(head, latest);
+		if (pullRequest !== undefined)
+			await attempt(pullRequest, async () => {
+				if (before !== undefined) await release(before, among(open));
+				if (open.some(({ number }) => number === pullRequest)) return;
+				const { head, mergeCommit } = await pulls.read(pullRequest);
+				if (!mergeCommit) await release(head, among(open));
+			});
+
+		// While this ran, somebody may have pushed, taken the label off or closed
+		// it, or merges were paused. Their own runs saw nothing to take back yet.
+		if (changed.length) {
+			const now = await proposals.open();
+			for (const { number, head } of changed)
+				await attempt(number, async () => {
+					const pull = now.find((other) => other.number === number);
+					if (pull?.head === head) await look(pull, among(now), undefined);
+					else if (pull || !(await pulls.read(number)).mergeCommit)
+						await release(head, among(now));
+				});
 		}
 		if (problems.length)
 			throw Error(`Not every clearance is up to date: ${problems.join("; ")}`);

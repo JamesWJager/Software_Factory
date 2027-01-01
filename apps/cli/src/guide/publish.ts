@@ -16,8 +16,7 @@ import {
 import {
 	explainHeldBack,
 	explainLabel,
-	isRuleOn,
-	takesLabel,
+	ruleForPeople,
 	turnRuleBackOn,
 	turnRuleOff,
 } from "./settings.js";
@@ -60,12 +59,11 @@ async function waitForMerge(
 		if (state === "merged") break;
 		walk.warn(waiting[state]);
 		walk.show(pages(project).compare(branch, proposed));
-		if (state === "open" && (await isRuleOn(project))) {
-			if (await takesLabel(project)) explainLabel(walk);
-			else {
-				isRulePaused = true;
-				await explainHeldBack(walk, project);
-			}
+		const rule = state === "open" ? await ruleForPeople(project) : "off";
+		if (rule === "takes-label") explainLabel(walk);
+		if (rule === "blocks") {
+			isRulePaused = true;
+			await explainHeldBack(walk, project);
 		}
 		const answer = await walk.choose("How do you want to go on?", [
 			"I merged it. Look again",
@@ -134,7 +132,7 @@ async function proposePullRequest(
 		`refs/remotes/origin/${branch}`,
 		commit,
 	);
-	const needsLabel = (await isRuleOn(project)) && (await takesLabel(project));
+	const needsLabel = (await ruleForPeople(project)) === "takes-label";
 	walk.say(
 		`The files are on the branch ${proposed}. On the page, press "Create pull request"${needsLabel ? "" : ", and then merge it"}.`,
 	);
@@ -237,8 +235,7 @@ export async function publish(
 	const { git, branch } = project;
 	let usePullRequest = false;
 	let isRulePaused = false;
-	/** Whether the rule lets these files in once an admin labels them. */
-	let takesPullRequest = false;
+	let hasTriedLabel = false;
 	for (;;) {
 		await checkFolder(walk, project);
 		await approveTheRest(walk, project, approval);
@@ -278,21 +275,22 @@ export async function publish(
 		walk.warn(
 			`The files are in a commit on your computer, but GitHub did not take it. It said: ${reason}`,
 		);
-		if (/GH013|repository rule/i.test(reason) && (await isRuleOn(project))) {
-			const isNews = !takesPullRequest;
-			takesPullRequest = await takesLabel(project);
-			if (!takesPullRequest) {
-				// No label can clear a pull request yet.
-				await turnRuleOff(
-					walk,
-					project,
-					"It refuses these files, because it waits for a check that your version of the factory reports only on its own pull requests. Turn it off for a moment, one last time. I push then, and remind you to turn it on again.",
-				);
-				isRulePaused = true;
-				continue;
-			}
-			usePullRequest = isNews;
-			if (usePullRequest) continue;
+		const rule = /GH013|repository rule/i.test(reason)
+			? await ruleForPeople(project)
+			: "off";
+		if (rule === "blocks") {
+			await turnRuleOff(
+				walk,
+				project,
+				"It refuses these files, because it waits for a check that your version of the factory reports only on its own pull requests. Turn it off for a moment. After this update, a label will be enough. I push then, and remind you to turn it on again.",
+			);
+			isRulePaused = true;
+			continue;
+		}
+		if (rule === "takes-label" && !hasTriedLabel) {
+			hasTriedLabel = true;
+			usePullRequest = true;
+			continue;
 		}
 		if (/workflow.{0,3} scope/i.test(reason)) {
 			walk.say(
