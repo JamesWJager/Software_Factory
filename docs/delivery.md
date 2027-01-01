@@ -70,7 +70,7 @@ Recheck applicable controls immediately before consequential operations. Turning
 
 1. Open your repository on GitHub, then **Settings**, **Secrets and variables**, **Actions** and the tab **Variables**.
 2. Under **Repository variables**, add `FACTORY_ENABLED` with the value `false`. If it exists, edit it.
-3. To stop an agent that is already running, also cancel its run in the **Actions** tab.
+3. To stop an agent that is already running, also cancel its run in the **Actions** tab. Nobody knows what a cancelled run used, so the factory counts everything it was given. That can use up the ticket's limit, and then a person has to hand it back.
 
 To start the factory again, set the value to `true`, rather than deleting the variable, because the factory goes by the time of that change. Then open **Actions**, choose **Software Factory** and press **Run workflow**. It catches up at once. Without that, it does so at its next hourly start.
 
