@@ -269,10 +269,10 @@ it("offers the Apps that another project of the same owner uses", async () => {
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/its number.*Enter to make a new one/, "1"],
+		[/Type 1 to use it.*Enter to make a new one/, "1"],
 		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
-		[/its number.*Enter to make a new one/, "1"],
+		[/Type 1 to use it.*Enter to make a new one/, "1"],
 		[/\.pem file/, () => world.saveKey("review", reviewKey)],
 		[/delete/, "no"],
 	);
@@ -287,49 +287,80 @@ it("offers the Apps that another project of the same owner uses", async () => {
 	expect(world.opened).toEqual([]);
 });
 
-it("offers each App only for the part it has in every project", async () => {
+/** The lines that offer an App, in this part of the walk. */
+const offers = (text = "") =>
+	[...text.matchAll(/^.*App \d+, used by .*$/gm)].map(([line]) => line);
+
+it("offers an App only for the part it has in every project", async () => {
 	world.addNeighbor("blog", { engineering: 4711, review: 4712 });
-	// Without a name too, when GitHub refuses to say what was active there.
-	world.addNeighbor("silent", { engineering: 4718 }, { isSilent: true });
 	world.addNeighbor("wiki", { engineering: 4711, review: 4714 });
 	world.addNeighbor("mixed", { engineering: 4714, review: 4715 });
-	world.addNeighbor(
-		"later",
-		{},
-		{
-			config: "newSetting: 1\nidentities: {engineering: {appId: 4716}}\n",
-		},
-	);
-	world.addNeighbor("broken", {}, { config: "identities: [" });
-	world.addNeighbor("odd", {}, { config: "identities: {engineering: 7}" });
-	world.addNeighbor("empty", {}, { config: "" });
 	world.addNeighbor("copy", { engineering: 4717 }, { isFork: true });
-	world.addApp(4716, "engineering");
+	world.addApp(4711, "engineering");
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/its number/, "4"],
-		[/its number/, "3"],
+		[/Type 1 to use it/, "2"],
+		[/Type 1 to use it/, "1"],
 		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
-		[/its number/, "4716"],
-		[/its number/, "4713"],
 	);
-	const [engineeringPart = "", reviewPart = ""] = text.split("Step 4 of 7");
-	const offered = (part: string) =>
-		[...part.matchAll(/^.*App (\d+), used by .*$/gm)].map(([line]) => line);
-	expect(offered(engineeringPart)).toEqual([
-		"App 4711, used by blog and wiki",
-		"App 4718, used by silent",
-		"App 4716, used by later",
-	]);
-	expect(engineeringPart).toContain("! There is no number 4 in this list");
-	expect(offered(reviewPart)).toEqual([
+	const [engineeringPart, reviewPart] = text.split("Step 4 of 7");
+	expect(offers(engineeringPart)).toEqual(["App 4711, used by blog and wiki"]);
+	expect(engineeringPart).toContain("! There is no number 2 in this list");
+	expect(offers(reviewPart)).toEqual([
 		"App 4712, used by blog",
 		"App 4715, used by mixed",
 	]);
-	expect(reviewPart).toContain("App 4716 is already your engineering App");
-	expect(world.read(".git/software-factory-draft.yml")).toContain("4713");
+});
+
+it("never offers the App that this project already uses for the other part", async () => {
+	world.addNeighbor("blog", { review: 4712 });
+	world.addApp(4712, "engineering");
+	const { text } = await world.walk(
+		suggested,
+		github,
+		[/already have an engineering App/, "4712"],
+		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		[/delete/, "no"],
+		[/already have a review App/, "4712"],
+	);
+	expect(offers(text)).toEqual([]);
+	expect(text).toContain("App 4712 is already your engineering App");
+});
+
+it("reads the Apps of a project whatever else its configuration says", async () => {
+	const config = (text: string) => ({ config: text });
+	world.addNeighbor(
+		"later",
+		{},
+		config(
+			"newSetting: 1\nidentities: {deployment: {appId: 1}, review: none, engineering: {appId: 4716, more: 1}}\n",
+		),
+	);
+	world.addNeighbor("broken", {}, config("identities: ["));
+	world.addNeighbor("odd", {}, config("identities: {engineering: 7}"));
+	world.addNeighbor("empty", {}, config(""));
+	world.addNeighbor(
+		"huge",
+		{},
+		config(`identities: {engineering: {appId: 4719}}\n${"#".repeat(70_000)}`),
+	);
+	const { text } = await world.walk(suggested, github);
+	expect(offers(text)).toEqual(["App 4716, used by later"]);
+});
+
+it("finds an App's name in any project that shows it", async () => {
+	const ids = { engineering: 4711 };
+	world.addNeighbor("fresh", ids);
+	world.addNeighbor("silent", ids, { isSilent: true });
+	world.addNeighbor("blog", ids, {
+		comments: [{ id: 4711, slug: "acme-engineering" }],
+	});
+	const { text } = await world.walk(suggested, github);
+	expect(offers(text)).toEqual([
+		"acme-engineering, App 4711, used by fresh, silent and 1 more",
+	]);
 });
 
 it("looks through many repositories and does not fill the screen", async () => {
@@ -337,13 +368,63 @@ it("looks through many repositories and does not fill the screen", async () => {
 		world.neighbors.set(`other-${number}`, {});
 	for (let number = 1; number <= 12; number++)
 		world.addNeighbor(`shop-${number}`, { engineering: 5000 + number });
-	for (const name of ["a", "b", "c"])
-		world.addNeighbor(name, { engineering: 5001 });
+	const { text } = await world.walk(suggested, github, [
+		/Type 1 to 9 to use one of them/,
+		"10",
+	]);
+	expect(offers(text)).toHaveLength(9);
+	expect(text).toContain("There are 3 more");
+	expect(text).toContain("There is no number 10 in this list");
+});
+
+it("says when it did not look at every repository", async () => {
+	for (let number = 1; number <= 500; number++)
+		world.neighbors.set(`other-${number}`, {});
+	world.addNeighbor("old", { engineering: 4711 });
 	const { text } = await world.walk(suggested, github);
-	expect(text).toContain("App 5001, used by shop-1, a and 2 more");
-	expect(text).toContain("App 5009, used by shop-9");
-	expect(text).not.toContain("App 5010");
-	expect(world.searches).toHaveLength(2);
+	expect(text).toContain("none in the 500 repositories that changed last");
+});
+
+it("leads somebody on who picked an App that is gone", async () => {
+	world.addNeighbor("blog", { engineering: 4711 });
+	const { text } = await world.walk(
+		suggested,
+		github,
+		[/Type 1 to use it/, "1"],
+		[/\.pem file/, () => world.saveKey("old", engineeringKey)],
+		[/go on with App 4711.*or new to make one/, "new"],
+		...engineering.slice(1),
+	);
+	expect(text).toContain("! GitHub knows no App 4711");
+	expect(text).toContain("Signed in as acme-engineering");
+	expect(world.read(".git/software-factory-draft.yml")).toContain("appId: 11");
+	expect(world.opened).toHaveLength(1);
+});
+
+it("tries again when GitHub fails once", async () => {
+	world.addNeighbor("blog", { engineering: 4711 });
+	let failures = 1;
+	world.searchAnswer = () =>
+		failures-- > 0 ? { status: 502, headers: {}, body: undefined } : undefined;
+	const { text } = await world.walk(suggested, github);
+	expect(offers(text)).toHaveLength(1);
+});
+
+it("goes on without the list when GitHub does not answer", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		world.searchAnswer = async () => {
+			await vi.advanceTimersByTimeAsync(20_000);
+			return new Promise(() => {});
+		};
+		const { text } = await world.walk(suggested, github, [
+			/already have an engineering App/,
+			"",
+		]);
+		expect(text).toContain("GitHub took too long");
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 it.each([
@@ -361,7 +442,7 @@ it.each([
 				body: { message: "Resource protected by organization SAML" },
 			});
 		},
-		"! I could not look",
+		"! That did not work, but you can go on",
 	],
 	[
 		"is refused inside an answer",
@@ -383,7 +464,7 @@ it.each([
 				body: { data: { repositoryOwner: null } },
 			});
 		},
-		"! I could not look",
+		"! That did not work, but you can go on",
 	],
 ])("asks as before when it %s", async (_name, arrange, said) => {
 	arrange();
@@ -391,7 +472,7 @@ it.each([
 	expect(ending).toBe("finished");
 	expect(text).toContain(said);
 	expect(text).toContain("If you already have an engineering App");
-	expect(text).not.toContain("its number to use");
+	expect(text).not.toContain("to use it as");
 });
 
 it("says for which agents each App is wherever it asks for one", async () => {

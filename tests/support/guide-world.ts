@@ -67,8 +67,6 @@ export class GuideWorld {
 	readonly apps = new Map<number, App>();
 	/** The owner's other repositories, by name. The latest change comes first. */
 	readonly neighbors = new Map<string, Neighbor>();
-	/** What the guide asked GitHub about all repositories of an owner. */
-	readonly searches: unknown[] = [];
 	readonly shown: string[] = [];
 	readonly opened: string[] = [];
 	/** What the GitHub CLI was given to save, by environment and name. */
@@ -85,7 +83,9 @@ export class GuideWorld {
 	repository = { admin: true, owner: { login: "acme", type: "User" } };
 	comparison: GitHubResponse["body"] = { status: "identical", behind_by: 0 };
 	/** What GitHub says instead when it does not list the owner's repositories. */
-	searchAnswer: (() => GitHubResponse) | undefined;
+	searchAnswer:
+		| (() => GitHubResponse | undefined | Promise<GitHubResponse | undefined>)
+		| undefined;
 	hasGh = true;
 	isSignedIn = true;
 	factoryChanges = "";
@@ -230,7 +230,6 @@ export class GuideWorld {
 			query: string;
 			variables: { owner: string; path: string; after?: string };
 		};
-		this.searches.push(variables);
 		const all = [...this.neighbors].filter(
 			([, { isFork }]) => !(isFork && query.includes("isFork: false")),
 		);
@@ -261,7 +260,8 @@ export class GuideWorld {
 		const [, name = "", rest] =
 			/^\/repos\/acme\/([\w.-]+)\/([^?]+)/.exec(path) ?? [];
 		const neighbor = this.neighbors.get(name);
-		const { checkSuites = [], comments = [], isSilent } = neighbor ?? {};
+		if (!neighbor) return undefined;
+		const { checkSuites = [], comments = [], isSilent } = neighbor;
 		const refusal = { message: "Resource not accessible" };
 		if (isSilent) return { status: 403, headers: {}, body: refusal };
 		const answer = (body: unknown) => ({ status: 200, headers: {}, body });
@@ -272,7 +272,10 @@ export class GuideWorld {
 		return undefined;
 	}
 
-	#installation(token: Secret | undefined): GitHubResponse {
+	#installation(
+		token: Secret | undefined,
+		isAboutApp: boolean,
+	): GitHubResponse {
 		const [header = "", body = "", signature = ""] =
 			token?.reveal().split(".") ?? [];
 		const answer = (status: number, body: object) => ({
@@ -284,16 +287,16 @@ export class GuideWorld {
 			JSON.parse(Buffer.from(body, "base64url").toString()).iss,
 		);
 		const app = this.apps.get(id);
-		const isSigned =
-			app &&
-			verify(
-				"RSA-SHA256",
-				Buffer.from(`${header}.${body}`),
-				createPublicKey(app.publicKey),
-				Buffer.from(signature, "base64url"),
-			);
+		if (!app) return answer(404, { message: "Integration not found" });
+		const isSigned = verify(
+			"RSA-SHA256",
+			Buffer.from(`${header}.${body}`),
+			createPublicKey(app.publicKey),
+			Buffer.from(signature, "base64url"),
+		);
 		if (!isSigned)
 			return answer(401, { message: "A JSON web token could not be decoded" });
+		if (isAboutApp) return answer(200, { id, slug: app.slug });
 		return app.selection
 			? answer(200, {
 					id: 99,
@@ -319,12 +322,12 @@ export class GuideWorld {
 			return this.comparison === undefined
 				? answer({ message: "Not Found" }, 404)
 				: answer(this.comparison);
-		if (path === "/repos/acme/shop/installation")
-			return this.#installation(request.token);
+		if (path === "/repos/acme/shop/installation" || path === "/app")
+			return this.#installation(request.token, path === "/app");
 		if (path === "/graphql") {
 			const { query } = request.body as { query: string };
 			if (query.includes("repositoryOwner"))
-				return this.searchAnswer?.() ?? answer(this.#search(request));
+				return (await this.searchAnswer?.()) ?? answer(this.#search(request));
 		}
 		const neighbor = this.#neighborAnswer(path);
 		if (neighbor) return neighbor;

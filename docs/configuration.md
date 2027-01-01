@@ -74,9 +74,11 @@ private App can only be installed on the account that owns it, so projects under
 another owner need a pair of their own.
 
 Install the Apps with **Only select repositories** and add each project's repository
-there. [The guide](installation.md#use-the-apps-you-already-have) finds them and offers them for the next project. In every project, use the same two App IDs in the configuration and store both
+there. In every project, use the same two App IDs in the configuration and store both
 keys in the environment `factory-trusted`. The factory asks GitHub for a token limited
 to the project's repository and refuses one that reaches further.
+[The guide](installation.md#use-the-apps-you-already-have) finds the pair in your other
+projects and offers it for the next one.
 
 Every project then holds the same keys. Someone who gets hold of one can act as that
 App on every repository where it is installed. Create a separate pair for a project

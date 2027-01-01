@@ -3,8 +3,6 @@ import type { GitHubClient } from "./client.js";
 
 const pageSize = 100;
 const maxPages = 5;
-/** How many repositories of an owner are looked at, the latest changes first. */
-export const searchedRepositories = pageSize * maxPages;
 
 // A fork brings the files of somebody else, so it says nothing about the owner.
 const filesQuery = `query ($owner: String!, $path: String!, $size: Int!, $after: String) {
@@ -35,12 +33,12 @@ const filesSchema = z.object({
 });
 
 /**
- * Reads one file from the default branch of every repository that the owner of
- * the client's repository has and its token can see. One request reads a
- * hundred repositories.
+ * Reads one file from the default branches of the repositories that the owner of
+ * the client's repository has and its token can see. Forks are left out. It
+ * stops after the 500 that changed last, and then `isComplete` is false.
  */
 export async function filesOfOwner(client: GitHubClient, path: string) {
-	const found: { repository: string; text: string }[] = [];
+	const files: { repository: string; text: string }[] = [];
 	let after: string | undefined;
 	for (let page = 0; page < maxPages; page++) {
 		const answer: z.infer<typeof filesSchema> = await client.query(
@@ -51,11 +49,12 @@ export async function filesOfOwner(client: GitHubClient, path: string) {
 		const { nodes, pageInfo } = answer.repositoryOwner.repositories;
 		for (const node of nodes)
 			if (node?.object?.text)
-				found.push({ repository: node.nameWithOwner, text: node.object.text });
-		if (!pageInfo.hasNextPage || !pageInfo.endCursor) break;
+				files.push({ repository: node.nameWithOwner, text: node.object.text });
+		if (!pageInfo.hasNextPage || !pageInfo.endCursor)
+			return { files, isComplete: true };
 		after = pageInfo.endCursor;
 	}
-	return found;
+	return { files, isComplete: false };
 }
 
 const appSchema = z.object({ id: z.number(), slug: z.string() }).nullish();
@@ -68,8 +67,8 @@ const commentsSchema = z.array(
 
 /**
  * The names of the Apps that were active in the client's repository lately, by
- * ID. GitHub has no way to look up a private App's name, but shows it beside
- * what the App did. A name only helps people, so a failure leaves it out.
+ * ID. GitHub documents no way to look up an App's name by its ID, but shows it
+ * beside what the App did. A name only helps people, so a failure leaves it out.
  */
 export async function activeApps(client: GitHubClient) {
 	const [suites, comments] = await Promise.all([

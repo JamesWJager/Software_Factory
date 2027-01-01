@@ -173,15 +173,24 @@ function parseYaml(source: string): unknown {
 	}
 }
 
+const appIdOf = z
+	.object({ appId: positiveInteger })
+	.transform((app) => app.appId);
+const otherProjectSchema = z.object({
+	identities: z.object({
+		engineering: appIdOf.optional().catch(undefined),
+		review: appIdOf.optional().catch(undefined),
+	}),
+});
 /**
- * The Apps another project uses. Its factory can have another version, so the
- * rest of its configuration does not have to fit this one. An unreadable one
- * names none.
+ * The IDs of the Apps another project uses. Its factory can have another
+ * version, so nothing else has to fit this one. What is unreadable names none.
  */
-export function parseIdentities(source: string): ProjectConfig["identities"] {
-	const { identities } = projectConfigSchema.shape;
+export function parseAppIds(
+	source: string,
+): z.infer<typeof otherProjectSchema>["identities"] {
 	try {
-		return z.object({ identities }).parse(parseYaml(source)).identities;
+		return otherProjectSchema.parse(parseYaml(source)).identities;
 	} catch {
 		return {};
 	}

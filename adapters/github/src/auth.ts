@@ -132,7 +132,7 @@ export const missingPermissions = (
 	);
 
 export type AppCheck =
-	| { status: "wrong-key" | "not-installed" | "suspended" }
+	| { status: "wrong-key" | "unknown-app" | "not-installed" | "suspended" }
 	| {
 			status: "installed";
 			slug: string;
@@ -169,6 +169,23 @@ export async function checkApp(input: {
 		if (error.kind === "not-found") return "not-installed" as const;
 		throw error;
 	});
+	if (found === "not-installed") {
+		// GitHub answers the same for an App that somebody deleted.
+		const exists = await exchange(
+			transport,
+			{ method: "GET", path: "/app", token },
+			z.object({ id: z.literal(appId) }),
+			now(),
+		).catch((error) => {
+			if (
+				error instanceof GitHubError &&
+				(error.kind === "unauthorized" || error.kind === "not-found")
+			)
+				return undefined;
+			throw error;
+		});
+		return { status: exists ? "not-installed" : "unknown-app" };
+	}
 	if (typeof found === "string") return { status: found };
 	const { data } = found;
 	if (data.app_id !== appId)
