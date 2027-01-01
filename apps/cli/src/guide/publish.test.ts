@@ -656,11 +656,14 @@ it("goes by the review App, and by its answer to this label", async () => {
 	await world.walk(...untilPushed);
 	// The label is there. Another App says that all is well.
 	world.answerLabel = (number) => {
-		world.decide(number, "failure", "No longer let through", "withdrawn");
 		world.decide(number, "success", "Mine");
 		Object.assign(world.github.checkRuns.at(-1) ?? {}, { app: { id: 5 } });
 		world.meanwhile.push(
-			() => expect(world.pull.merged).toBe(false),
+			() => {
+				expect(world.pull.merged).toBe(false);
+				// The factory takes back what the earlier label gave.
+				world.decide(number, "failure", "Not any more", "withdrawn");
+			},
 			() => world.decide(number, "success"),
 		);
 	};
@@ -681,15 +684,17 @@ it("offers to finish only what it made itself", async () => {
 	world.answerLabel = () => {};
 	await world.walk(...untilPushed);
 	const branch = world.git("branch", "--show-current");
-	// The person adds a commit, also on GitHub.
-	world.write("feature.txt", "mine");
-	world.commit("Feature", "feature.txt");
+	// The person adds a commit to the same files, also on GitHub.
+	world.write(config, `${world.read(config)}# Mine\n`);
+	world.commit("Mine", config);
 	world.git("push", "-q", "origin", branch);
 	const { text } = await world.walk();
 	expect(text).toContain("How do you want to go on?");
 	expect(text).not.toContain("Finish it for me");
 
 	// Or gives a branch with other work such a name.
+	world.write("feature.txt", "mine");
+	world.commit("Feature", "feature.txt");
 	const name = `software-factory-files-${world.git("rev-parse", "HEAD").slice(0, 12)}`;
 	world.git("switch", "-qc", name);
 	world.git("push", "-q", "origin", name);
@@ -701,14 +706,25 @@ it("offers to finish only what it made itself", async () => {
 it("asks about a commit that came while it asked about another one", async () => {
 	await inUse();
 	world.commit("My limit", config);
-	const { text } = await world.walk(...untilPushed.slice(0, -1), [
-		/together with what I do/,
-		() => {
-			world.write("feature.txt", "mine");
-			world.commit("Feature", "feature.txt");
-			return "yes";
-		},
-	]);
+	const { text } = await world.walk(
+		...untilPushed.slice(0, -1),
+		[
+			/together with what I do/,
+			() => {
+				world.write(config, `${world.read(config)}# Mine\n`);
+				world.commit("My note", config);
+				return "yes";
+			},
+		],
+		[
+			/together with what I do/,
+			() => {
+				world.write("feature.txt", "mine");
+				world.commit("Feature", "feature.txt");
+				return "yes";
+			},
+		],
+	);
 	expect(text).toContain("commits of yours that are not on GitHub yet");
 	expect(elsewhere()).toEqual([]);
 	expect(sent()).toEqual([]);
