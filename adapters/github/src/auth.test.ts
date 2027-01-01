@@ -334,14 +334,22 @@ it("names every permission an App needs, for all its purposes", () => {
 });
 
 it.each([
-	[401, "wrong-key"],
-	[404, "not-installed"],
-])("takes the answer %i to an App's signature as %s", async (status, answer) => {
+	[401, 200, "wrong-key", ["/repos/acme/shop/installation"]],
+	[404, 200, "not-installed", ["/repos/acme/shop/installation", "/app"]],
+	[404, 404, "unknown-app", ["/repos/acme/shop/installation", "/app"]],
+	[404, 401, "unknown-app", ["/repos/acme/shop/installation", "/app"]],
+])("takes the answers %i and %i to an App's signature as %s", async (installation, app, answer, paths) => {
 	const requests: GitHubRequest[] = [];
 	const found = await checkApp({
 		transport: async (request) => {
 			requests.push(request);
-			return { status, headers: {}, body: { message: "No" } };
+			return request.path === "/app" && app === 200
+				? { status: app, headers: {}, body: { id: 11 } }
+				: {
+						status: request.path === "/app" ? app : installation,
+						headers: {},
+						body: { message: "No" },
+					};
 		},
 		appId: 11,
 		privateKey: new Secret(privateKey),
@@ -350,8 +358,9 @@ it.each([
 	});
 	expect(found).toEqual({ status: answer });
 	// It only looks, and the key itself never leaves.
-	expect(requests.map(({ method, path }) => [method, path])).toEqual([
-		["GET", "/repos/acme/shop/installation"],
-	]);
-	expect(requests[0]?.token?.reveal()).not.toContain("PRIVATE KEY");
+	expect(requests.map(({ method, path }) => [method, path])).toEqual(
+		paths.map((path) => ["GET", path]),
+	);
+	for (const { token } of requests)
+		expect(token?.reveal()).not.toContain("PRIVATE KEY");
 });

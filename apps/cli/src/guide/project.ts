@@ -52,7 +52,11 @@ export type Project = {
 	owner: { login: string; isOrganization: boolean };
 	/** The default branch. */
 	branch: string;
+	/** Anybody can read it. GitHub then reports less to its workflows. */
+	isPublic: boolean;
 	client: GitHubClient;
+	/** Reads another repository with the same sign-in. */
+	connect: (repository: string) => GitHubClient;
 	git: Git;
 };
 
@@ -139,6 +143,7 @@ const repositorySchema = z.object({
 	full_name: z.string(),
 	default_branch: z.string().min(1),
 	owner: z.object({ login: z.string(), type: z.string() }),
+	visibility: z.string().optional(),
 	permissions: z.object({ admin: z.boolean() }).optional(),
 });
 
@@ -241,7 +246,9 @@ export async function findProject(
 						isOrganization: found.owner.type === "Organization",
 					},
 					branch: found.default_branch,
+					isPublic: found.visibility === "public",
 					client: connect(found.full_name, token),
+					connect: (repository) => connect(repository, token),
 				},
 			};
 			return undefined;
