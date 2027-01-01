@@ -100,6 +100,53 @@ it("leads from the setup to a ticket that worked and an active rule", async () =
 	expect(text).toContain("Nothing is left to do");
 });
 
+it("never takes one yes for another: the files, the ticket, its merge and the rule", async () => {
+	// The project takes only pull requests, so the guide merges its own files.
+	world.github.branchRules = [
+		{ type: "pull_request", ruleset_source_type: "Repository" },
+	];
+	world.protectMain();
+	const merges = () =>
+		world.github.requests
+			.filter(({ method, path }) => method === "PUT" && /merge$/.test(path))
+			.map(({ path }) => path);
+	const setUp = [
+		...everything.slice(0, -4),
+		[/Should I do that, including the merge\?/, "yes"],
+		...everything.slice(-3, -1),
+	] as Answer[];
+	const { ending } = await world.walk(
+		...setUp,
+		pick(1),
+		[/create this ticket/, "no"],
+		later,
+	);
+	expect(ending).toBe("finished");
+	const own = [expect.stringMatching(/\/pulls\/\d+\/merge$/)];
+	expect(merges()).toEqual(own);
+	expect(tickets()).toEqual([]);
+	expect(world.github.rulesets[0]?.enforcement).toBe("disabled");
+
+	world.meanwhile.push(
+		() => {
+			world.deliver(made());
+			world.move(made(), "ready-to-merge");
+		},
+		// The guide only shows that one. A person merges it.
+		() => {
+			expect(merges()).toEqual(own);
+			world.complete(made());
+		},
+	);
+	const second = await world.walk(comeBack, pick(1), create, [
+		/turn the rule .* on now/,
+		"no",
+	]);
+	expect(second.ending).toBe("finished");
+	expect(merges()).toEqual(own);
+	expect(world.github.rulesets[0]?.enforcement).toBe("disabled");
+});
+
 it("creates nothing without a yes", async () => {
 	const { ending, text } = await world.walk(
 		...beforeLastStep,
