@@ -857,6 +857,9 @@ export class FakeGitHub {
 				};
 			const created = { ...run, id: this.id(), app: { id: 22 } };
 			this.checkRuns.push(created);
+			// The first check of an App on a commit starts a suite for it.
+			if (!this.pushedAt.has(run.head_sha))
+				this.pushedAt.set(run.head_sha, this.now.toISOString());
 			return { status: 201, body: created };
 		});
 	}

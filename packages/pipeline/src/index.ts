@@ -391,15 +391,28 @@ export function ticketPipeline(options: {
 	}
 
 	async function recover(runId: string) {
-		const { failures } = await factory.recover();
-		const verified = await verifyAll(runId);
-		const cleared = await clearances.refresh({ everywhere: true }).then(
-			(note) => ({ notes: note === undefined ? [] : [note], failures: [] }),
-			(error) => ({ notes: [], failures: [{ message: messageOf(error) }] }),
-		);
+		// Each step is for something else, so trouble with one stops no other.
+		const failed = (error: unknown) => ({
+			notes: [],
+			failures: [{ message: messageOf(error) }],
+		});
+		const steps = [
+			await factory
+				.recover()
+				.then(({ failures }) => ({ notes: [], failures }))
+				.catch(failed),
+			await verifyAll(runId).catch(failed),
+			await clearances
+				.refresh({ everywhere: true })
+				.then((note) => ({
+					notes: note === undefined ? [] : [note],
+					failures: [],
+				}))
+				.catch(failed),
+		];
 		return summary("All tickets are up to date", {
-			notes: [...verified.notes, ...cleared.notes],
-			failures: [...failures, ...verified.failures, ...cleared.failures],
+			notes: steps.flatMap(({ notes }) => notes),
+			failures: steps.flatMap(({ failures }) => failures),
 		});
 	}
 

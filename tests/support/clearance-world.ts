@@ -38,7 +38,11 @@ export async function proposed(
 	/** What GitHub says about the pull request at this moment. */
 	const described = (about = pull) => ({
 		...structuredClone(about),
-		head: { ref: about.head.ref, sha: github.branch(about.head.ref) },
+		head: {
+			repo: { full_name: github.repository },
+			...about.head,
+			sha: github.branch(about.head.ref),
+		},
 		updated_at: github.now.toISOString(),
 	});
 	const event = (
@@ -50,6 +54,7 @@ export async function proposed(
 		world.workflow("pull_request_target", {
 			action,
 			before,
+			repository: { full_name: github.repository },
 			label: { name: clearing },
 			sender: person(by),
 			pull_request: described(about),

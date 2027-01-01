@@ -44,7 +44,7 @@ export type Given = { head: string; by: string; at: Date };
 export type Occasion = {
 	pullRequest?: number | undefined;
 	given?: Given | undefined;
-	/** The commit that a push to it has just replaced. */
+	/** A commit that it just had when a push or a lost label ended that. */
 	before?: string | undefined;
 	/** Whether to look for what no event reported. */
 	everywhere?: boolean;
@@ -209,37 +209,44 @@ export function clearanceSteps({
 		};
 	};
 
-	type IsLabeled = (pullRequest: number, head: string) => boolean;
+	/**
+	 * Whether a pull request still has this commit and the label. It asks again,
+	 * because a list from the start of a run can be older than a clearance.
+	 */
+	const isLabeled = async (pullRequest: number, head: string) =>
+		(await proposals.open()).some(
+			(pull) =>
+				pull.number === pullRequest && pull.head === head && pull.isLabeled,
+		);
 	/**
 	 * Takes back what a commit still shows for a pull request that has moved on,
 	 * was closed or lost its label.
 	 */
-	async function release(head: string, isLabeled: IsLabeled) {
+	async function release(head: string) {
 		const latest = (await shownOn(head)).at(-1);
-		if (stands(latest) && !isLabeled(latest.pullRequest, head))
+		if (stands(latest) && !(await isLabeled(latest.pullRequest, head)))
 			await withdraw(head, latest);
 	}
 
 	/** Brings one open pull request up to date. */
-	async function look(
+	const look = async (
 		pull: Proposal,
-		isLabeled: IsLabeled,
 		given: Given | undefined,
-	): Promise<{ note?: string; isChanged?: boolean }> {
+	): Promise<{ note?: string; isChanged?: boolean }> => {
 		const { number, head } = pull;
 		const started = new Date();
 		const shown = await shownOn(head);
 		const latest = shown.at(-1);
-		const labeling = pull.isLabeled
-			? await proposals.labeling(number)
-			: undefined;
+		const isOwn = stands(latest) && latest.pullRequest === number;
+		const labeling =
+			pull.isLabeled || isOwn ? await proposals.labeling(number) : undefined;
 		const objection =
 			labeling && (await objectionTo(pull, labeling, shown, given));
 		const isLost =
 			stands(latest) &&
-			(latest.pullRequest === number
+			(isOwn
 				? latest.labeling !== labeling?.id || objection !== undefined
-				: pull.isFromFactory || !isLabeled(latest.pullRequest, head));
+				: pull.isFromFactory || !(await isLabeled(latest.pullRequest, head)));
 		if (isLost) await withdraw(head, latest);
 
 		if (!labeling)
@@ -252,6 +259,17 @@ export function clearanceSteps({
 				`clearance-${labeling.id}`,
 				objections[objection],
 			);
+			// Without any check, GitHub may not know when this commit came. Then the
+			// next label would not count either.
+			if (
+				objection === "isOutdated" &&
+				(await reviews.pushedAt(head)) === Number.POSITIVE_INFINITY
+			)
+				await withdraw(head, {
+					pullRequest: number,
+					labeling: labeling.id,
+					state: "waiting",
+				});
 			await proposals.removeLabel(number);
 			return { note: `The label on #${number} does not count: ${objection}` };
 		}
@@ -268,7 +286,7 @@ export function clearanceSteps({
 			words,
 		);
 		return { note: `#${number}: ${words.title}`, isChanged: true };
-	}
+	};
 
 	/**
 	 * Brings clearances up to date. A problem with one does not stop the rest.
@@ -289,14 +307,10 @@ export function clearanceSteps({
 				problems.push(`#${number}: ${messageOf(error)}`);
 			}
 		};
-		const among =
-			(open: Proposal[]): IsLabeled =>
-			(number, head) =>
-				open.some(
-					(pull) =>
-						pull.number === number && pull.head === head && pull.isLabeled,
-				);
 
+		// First of all, because nobody looks at a commit again that was replaced.
+		if (pullRequest !== undefined && before !== undefined)
+			await attempt(pullRequest, () => release(before));
 		const open = await proposals.open();
 		const changed: Proposal[] = [];
 		for (const pull of open) {
@@ -305,20 +319,21 @@ export function clearanceSteps({
 			await attempt(pull.number, async () => {
 				const { note, isChanged } = await look(
 					pull,
-					among(open),
 					isMeant ? given : undefined,
 				);
 				if (note !== undefined) notes.push(note);
 				if (isChanged) changed.push(pull);
 			});
 		}
-		if (pullRequest !== undefined)
-			await attempt(pullRequest, async () => {
-				if (before !== undefined) await release(before, among(open));
-				if (open.some(({ number }) => number === pullRequest)) return;
-				const { head, mergeCommit } = await pulls.read(pullRequest);
-				if (!mergeCommit) await release(head, among(open));
-			});
+		const releaseUnmerged = async (number: number) => {
+			const { head, mergeCommit } = await pulls.read(number);
+			if (!mergeCommit) await release(head);
+		};
+		if (
+			pullRequest !== undefined &&
+			!open.some(({ number }) => number === pullRequest)
+		)
+			await attempt(pullRequest, () => releaseUnmerged(pullRequest));
 
 		// While this ran, somebody may have pushed, taken the label off or closed
 		// it, or merges were paused. Their own runs saw nothing to take back yet.
@@ -327,13 +342,16 @@ export function clearanceSteps({
 			for (const { number, head } of changed)
 				await attempt(number, async () => {
 					const pull = now.find((other) => other.number === number);
-					if (pull?.head === head) await look(pull, among(now), undefined);
-					else if (pull || !(await pulls.read(number)).mergeCommit)
-						await release(head, among(now));
+					if (pull?.head === head)
+						await look(pull, number === pullRequest ? given : undefined);
+					else if (pull) await release(head);
+					else await releaseUnmerged(number);
 				});
 		}
 		if (problems.length)
-			throw Error(`Not every clearance is up to date: ${problems.join("; ")}`);
+			throw Error(
+				`Not every clearance is up to date. Run this job again: ${problems.join("; ")}`,
+			);
 		return notes.join("\n") || undefined;
 	}
 	return { refresh };

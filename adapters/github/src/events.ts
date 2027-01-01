@@ -20,11 +20,13 @@ const issueEvent = z.object({
 	label: z.object({ name: z.string() }).nullish(),
 });
 const label = z.object({ name: z.string() });
+const repository = z.object({ full_name: z.string() });
 const pullRequestEvent = z.object({
+	repository: repository.optional(),
 	action: z.string().optional(),
 	label: label.nullish(),
 	pull_request: z.object({
-		head: z.object({ ref: z.string() }),
+		head: z.object({ ref: z.string(), repo: repository.nullish() }),
 		labels: z.array(label).optional(),
 	}),
 });
@@ -79,9 +81,13 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 				action,
 				label: changed,
 				pull_request: pull,
+				repository: here,
 			} = pullRequestEvent.parse(payload);
 			const isLabeling = action === "labeled" || action === "unlabeled";
-			const ticket = ticketOfBranch(pull.head.ref);
+			// Anybody can give a branch of their fork such a name.
+			const isFork =
+				here !== undefined && pull.head.repo?.full_name !== here.full_name;
+			const ticket = isFork ? undefined : ticketOfBranch(pull.head.ref);
 			if (!isLabeling && ticket !== undefined)
 				return { kind: "ticket", ticket };
 			if (
@@ -103,7 +109,7 @@ export function readEvent(name: string, payload: unknown): FactoryEvent {
 			return {
 				kind: "clearance",
 				pullRequest: about.number,
-				before,
+				before: action === "unlabeled" ? about.head.sha : before,
 				...(action === "labeled" && {
 					given: {
 						head: about.head.sha,

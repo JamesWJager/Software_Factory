@@ -628,3 +628,85 @@ it("notices a pause that starts while it clears a commit", async () => {
 	await world.label("owner");
 	expect(world.gate()?.output).toMatchObject({ title: "Merges are paused" });
 });
+
+it("takes it back from a commit that was replaced before the run began", async () => {
+	const world = await proposed();
+	const first = world.head();
+	await world.label("owner");
+	const event = world.labeling("owner", { action: "unlabeled" });
+	world.push();
+	await world.run(event);
+	expect(passes(world, first)).toBe(false);
+});
+
+it("keeps a label that counts when another clearance of the commit ends meanwhile", async () => {
+	const world = await proposed();
+	await world.label("owner");
+	world.github.refs.set("refs/heads/other", world.head());
+	const other = world.open(51, "other");
+	const event = world.labeling("owner", { about: other });
+	// The first one is closed after this run has looked at it.
+	const head = world.head();
+	world.github.beforeNext(
+		"GET",
+		`/commits/${head}/check-runs?filter=latest&per_page=100`,
+		async () => {
+			world.pull.state = "closed";
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			await world.report("closed");
+		},
+	);
+	await world.run(event);
+	expect(world.gate()).toMatchObject({
+		conclusion: "success",
+		external_id: expect.stringContaining("clearance-51-"),
+	});
+	expect(world.labels(other)).toEqual(["skip-factory-review"]);
+});
+
+it("does not take back a clearance that is newer than its own list", async () => {
+	const world = await proposed();
+	const head = world.head();
+	// The hourly run has listed the pull request without the label.
+	const evidence = `/commits/${head}/check-runs?check_name=Factory%20%2F%20merge-eligibility&filter=all&per_page=100`;
+	world.github.beforeNext("GET", evidence, () => world.label("owner"));
+	await world.tell("schedule");
+	expect(passes(world)).toBe(true);
+	await world.tell("schedule");
+	expect(passes(world)).toBe(true);
+	expect(world.labels()).toEqual(["skip-factory-review"]);
+});
+
+it("follows a fork whose branch is named like one of the factory", async () => {
+	const world = await proposed();
+	const branch = "factory/ticket-99";
+	world.push(branch, world.base);
+	const fork = world.open(51, branch);
+	Object.assign(fork.head, { repo: { full_name: "stranger/shop" } });
+	await world.label("owner", { about: fork });
+	const head = world.github.branch(branch);
+	expect(passes(world, head)).toBe(true);
+	fork.state = "closed";
+	await world.report("closed", fork);
+	expect(passes(world, head)).toBe(false);
+});
+
+it("takes clearances back even when its records cannot be read", async () => {
+	const world = await proposed();
+	await world.label("owner");
+	world.labeling("owner", { action: "unlabeled" });
+	world.github.record("operations.json", { version: 1, pauses: "?" });
+	await expect(world.tell("schedule")).rejects.toThrow();
+	expect(passes(world)).toBe(false);
+});
+
+it("counts the second label where GitHub does not know when a commit came", async () => {
+	const world = await proposed();
+	// A fork, in a project whose workflows never run for it.
+	world.github.pushedAt.delete(world.head());
+	await world.label("owner");
+	expectRefusal(world, "add the label again");
+	world.later();
+	await world.label("owner");
+	expect(passes(world)).toBe(true);
+});
