@@ -182,6 +182,15 @@ const rows: Row[] = [
 		value: ({ team }) => printable(team),
 		example: "Type the name of a team, such as fullstack-typescript.",
 	},
+	{
+		setting: "show-costs",
+		label: "Show costs",
+		value: ({ showCosts }) =>
+			showCosts
+				? "On each ticket and its pull request"
+				: "Only in the factory's own records",
+		example: "Type yes or no.",
+	},
 ];
 const monthly = rows.findIndex((row) => row.setting === "max-monthly-ai-cost");
 
@@ -201,7 +210,7 @@ async function pickRow(walk: Walk): Promise<Row | undefined> {
 		);
 		const typed = answer.trim();
 		if (!typed) return undefined;
-		const row = /^\d$/.test(typed) ? rows[Number(typed) - 1] : undefined;
+		const row = /^\d+$/.test(typed) ? rows[Number(typed) - 1] : undefined;
 		if (row) return row;
 		walk.warn(
 			`Please type only a number from 1 to ${rows.length}. I ask for the new value after that. To change the monthly limit, for example, type ${monthly + 1}.`,

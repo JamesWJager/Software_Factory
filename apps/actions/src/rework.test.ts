@@ -64,7 +64,7 @@ it("returns blocking findings to the author on the same pull request", async () 
 	const second = world.head();
 	expect(github.commits.get(second)?.parents).toEqual([first]);
 	expect(world.labels()).toEqual(["in-review"]);
-	expect(github.comments.get(world.pull.number)?.[0]?.body).toContain(
+	expect(github.said(world.pull.number)[0]).toContain(
 		"**The TypeScript Engineer agent corrected this change:** Correct a",
 	);
 	const review = world.nextWork();
@@ -118,7 +118,7 @@ it("lets the author dispute a finding, and the reviewer look again", async () =>
 	await world.settle("needs-rework");
 	await world.settle("in-review");
 	expect(world.head()).toBe(head);
-	const comment = github.comments.get(pull.number)?.at(-1)?.body;
+	const comment = github.said(pull.number).at(-1);
 	expect(comment).toContain(
 		"**The TypeScript Engineer agent disagrees with 1 finding.**",
 	);
@@ -154,9 +154,7 @@ it("takes a dispute that nobody can settle to a human", async () => {
 	);
 	await world.settle();
 	expect(world.labels()).toEqual(["ready-for-human"]);
-	expect(world.github.comments.get(7)?.at(-1)?.body).toContain(
-		"still disagree after 1 round",
-	);
+	expect(world.github.said(7).at(-1)).toContain("still disagree after 1 round");
 	expect(world.github.recorded("operations.json").pauses).toMatchObject([
 		{ breaker: "unresolvedDisputes", operations: ["implementation"] },
 	]);
@@ -316,9 +314,7 @@ it("gives up on a change after the attempts a ticket has", async () => {
 	);
 	await world.settle();
 	expect(world.labels()).toEqual(["ready-for-human"]);
-	expect(world.github.comments.get(7)?.at(-1)?.body).toContain(
-		"used all its attempts",
-	);
+	expect(world.github.said(7).at(-1)).toContain("used all its attempts");
 });
 
 it("does not accept silence about a blocking finding", async () => {
@@ -331,11 +327,11 @@ it("does not accept silence about a blocking finding", async () => {
 	await world.settle("needs-rework");
 	await world.run(world.nextWork());
 	expect(world.labels()).toEqual(["needs-rework"]);
-	expect(world.github.comments.get(world.pull.number) ?? []).toEqual([]);
+	expect(world.github.said(world.pull.number)).toEqual([]);
 	await world.run(world.nextWork());
 	expect(world.labels()).toEqual(["in-review"]);
 	// The number that means nothing is not repeated anywhere.
-	expect(world.github.comments.get(world.pull.number)?.[0]?.body).not.toContain(
+	expect(world.github.said(world.pull.number)[0]).not.toContain(
 		"There is none.",
 	);
 });

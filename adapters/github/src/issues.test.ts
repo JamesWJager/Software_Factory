@@ -360,6 +360,36 @@ it("does not take someone else's comment for its own", async () => {
 	expect(github.comments.get(7)).toHaveLength(2);
 });
 
+it("keeps one comment up to date instead of writing another", async () => {
+	const { github, tracker } = setup();
+	github.addIssue(7);
+	const writes = () => github.requests.filter(({ method }) => method !== "GET");
+	await tracker.commentInPlace(7, "cost", "It cost $1.");
+	await tracker.commentOnce(7, "cost-of-waiting", "Something else");
+	await tracker.commentInPlace(7, "cost", "It cost $2, says @owner.");
+	expect(github.comments.get(7)?.map(({ body }) => body)).toEqual([
+		"<!-- factory:cost -->\nIt cost $2, says @\u200bowner.",
+		"<!-- factory:cost-of-waiting -->\nSomething else",
+	]);
+	expect(writes()).toHaveLength(3);
+	// Nothing new to say, so GitHub does not show it as edited.
+	await tracker.commentInPlace(7, "cost", "It cost $2, says @owner.");
+	expect(writes()).toHaveLength(3);
+});
+
+it("does not change a comment that somebody else wrote", async () => {
+	const { github, tracker } = setup();
+	github.addIssue(7);
+	await tracker.commentInPlace(7, "cost", "It cost $1.");
+	const [own] = github.comments.get(7) ?? [];
+	if (!own) throw Error("Expected a comment");
+	const copy = { ...own, user: { login: "reporter", type: "User" } };
+	github.comments.set(7, [copy]);
+	await tracker.commentInPlace(7, "cost", "It cost $2.");
+	expect(github.comments.get(7)).toHaveLength(2);
+	expect(copy.body).toContain("$1");
+});
+
 it("closes a ticket as completed, once", async () => {
 	const { github, tracker } = setup();
 	github.addIssue(7);

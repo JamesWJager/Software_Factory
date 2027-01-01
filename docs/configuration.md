@@ -148,6 +148,23 @@ When it is on, the factory [updates finished pull requests by itself](ticket-lif
 
 The ruleset on GitHub has to say the same. [Provisioning](installation.md#provision-github) creates it to match, and tells you what to change when it exists already.
 
+## Show what tickets cost
+
+The factory says on each ticket and on its pull request what the work has cost so far, next to `maxCostPerTicket`. This is on by default:
+
+```yaml
+showCosts: true
+```
+
+Set it to `false`, or change **Show costs** in step 1 of [the guide](installation.md#set-up-with-the-guide), and the factory stops writing and changing these comments. It still counts everything, and your limits work the same. A comment about a limit that a ticket or the project reached still names the amounts. Cost comments from before stay as they are, and you can delete them.
+
+- **One comment on each:** it changes each time a run of an agent ends that cost something. GitHub notifies people about the first version only. A change starts no work, and no review or approval becomes invalid. A new limit shows after the next run.
+- **What counts:** every run on the ticket that has ended, for writing and for reviewing. When a ticket needs a second pull request after a merge, that one shows the total of both, and the first keeps the amount from before. A ticket that the factory opens for a repair has a cost of its own.
+- **How sure it is:** Claude Code estimates costs, so your bill can differ, and with a subscription there is no bill for them. What is only set aside for a run that did not say in time what it used is named separately.
+- **Who sees it:** everybody who can read the ticket. In a public repository that is everybody. In such a repository the factory's [own records](security.md#audit-records) are public too, and they hold the same numbers whatever this setting says.
+
+An installed project shows costs after its next update, unless you turn that off. Tickets that are already finished get no comment. Going back is limited. A factory from before this setting refuses a configuration that has it, and cannot read the records of a ticket whose cost still has to be shown. Set it to `false`, start the workflow once by hand, and then remove the line.
+
 ## Set the circuit breakers
 
 `breakers` sets how many problems of a kind [pause the factory's work](security.md#pauses) until a person resumes it. These are the defaults:

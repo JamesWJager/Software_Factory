@@ -58,6 +58,8 @@ export const projectConfigSchema = z
 				maxMonthlyInfrastructureCost: z.number().positive().optional(),
 			})
 			.prefault({}),
+		/** Whether tickets and pull requests say what the work has cost so far. */
+		showCosts: z.boolean().default(true),
 		/** How many problems of a kind pause the operation that causes them. */
 		breakers: z
 			.strictObject({

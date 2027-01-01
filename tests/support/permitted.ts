@@ -18,12 +18,14 @@ function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 		.split(/[/?]/);
 	if (path === "/graphql" && JSON.stringify(body).includes("updateRefs("))
 		return ["contents", "write"];
-	if (area === "issues")
+	if (area === "issues") {
 		// A pull request is an issue as well, but not for permissions.
-		return [
-			github.pulls.has(Number(subject)) ? "pull_requests" : "issues",
-			level,
-		];
+		const number =
+			subject === "comments"
+				? github.comment(Number(detail))?.on
+				: Number(subject);
+		return [github.pulls.has(number ?? 0) ? "pull_requests" : "issues", level];
+	}
 	if (area === "pulls") return ["pull_requests", level];
 	if ([area, detail].some((part) => /^check-(runs|suites)$/.test(part ?? "")))
 		return ["checks", level];

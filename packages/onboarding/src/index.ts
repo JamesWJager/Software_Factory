@@ -71,6 +71,12 @@ export const settings = {
 		parse: Number,
 		optional: true,
 	},
+	"show-costs": {
+		question:
+			"Say on each ticket and its pull request what the work has cost so far? Everybody who can see them can read it (yes or no)",
+		path: ["showCosts"],
+		parse: yesOrNo,
+	},
 	"provider-secret": {
 		question:
 			"Name of the GitHub Actions secret that holds the provider credential (never the credential itself)",

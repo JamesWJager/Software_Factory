@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import { createClient } from "../../adapters/github/src/client.js";
+import { commenter } from "../../adapters/github/src/comments.js";
 import { issueTracker } from "../../adapters/github/src/issues.js";
 import { stateStore } from "../../adapters/github/src/state.js";
 import { ticketOrchestrator } from "../../packages/claims/src/index.js";
@@ -58,6 +59,7 @@ export function setup(settings = "autonomyLevel: 3") {
 					if (!pull) throw Error(`No pull request ${number}`);
 					return pull;
 				},
+				...commenter(client(), app.login),
 				completePublication: async (_, runId) => published.get(runId),
 			},
 			mayWork: async () => undefined,

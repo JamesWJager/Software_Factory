@@ -101,6 +101,7 @@ it("gives the same configuration for the same answers, asked or supplied", async
 		"disabled-agents": "css, react",
 		"max-attempts": "2",
 		"max-cost-per-ticket": "4.5",
+		"show-costs": "No",
 		"provider-secret": "CLAUDE_KEY",
 		"engineering-app-id": "11",
 		"review-app-id": "22",
@@ -115,6 +116,7 @@ it("gives the same configuration for the same answers, asked or supplied", async
 		"2",
 		"4.5",
 		"",
+		"no",
 		"CLAUDE_KEY",
 		"11",
 		"22",
@@ -124,7 +126,7 @@ it("gives the same configuration for the same answers, asked or supplied", async
 	expect(await askChoices(base, ask, tell)).toEqual(supplied);
 	expect(supplied).toEqual(
 		parseProjectConfig(
-			"{securityProfile: enterprise, autonomyLevel: 3, disabledAgents: [css, react], budgets: {maxAttempts: 2, maxCostPerTicket: 4.5}, credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}, pullRequests: {requireUpToDate: true}, checks: {workflows: [CI, Lint]}}",
+			"{showCosts: false, securityProfile: enterprise, autonomyLevel: 3, disabledAgents: [css, react], budgets: {maxAttempts: 2, maxCostPerTicket: 4.5}, credentials: {providerSecret: CLAUDE_KEY}, identities: {engineering: {appId: 11}, review: {appId: 22}}, pullRequests: {requireUpToDate: true}, checks: {workflows: [CI, Lint]}}",
 		),
 	);
 });
@@ -133,7 +135,7 @@ it("keeps every current choice when each question is left blank", async () => {
 	const base = parseProjectConfig(
 		"{autonomyLevel: 2, disabledAgents: [css], execution: {model: some-model}, budgets: {maxTokensPerTicket: 9, maxMonthlyAiCost: 20}, identities: {review: {appId: 22, privateKeySecret: KEY}}}",
 	);
-	const { ask, tell, shown } = person(...Array(12).fill(""));
+	const { ask, tell, shown } = person(...Array(13).fill(""));
 	expect(await askChoices(base, ask, tell)).toEqual(base);
 	expect(shown.join("\n")).toContain("[css]");
 	expect(shown.join("\n")).toContain("[none]");
@@ -155,7 +157,7 @@ it("clears an optional choice when told none", () => {
 
 it("asks again after an answer it cannot accept, without repeating it", async () => {
 	const { ask, tell, shown } = person(
-		...["", "", "9", "2", "", "", "", ""],
+		...["", "", "9", "2", "", "", "", "", ""],
 		...["sk-ant-synthetic", "CLAUDE_KEY", "", "", "perhaps", "no", ""],
 	);
 	expect(await askChoices(parseProjectConfig("{}"), ask, tell)).toMatchObject({
@@ -172,7 +174,7 @@ it("asks again after an answer it cannot accept, without repeating it", async ()
 it("asks again when a choice does not fit the team", async () => {
 	const base = parseProjectConfig("{}");
 	const { ask, tell, shown } = person(
-		...["", "", "", "raect", "react", "", "", "", "", "", "", "", ""],
+		...["", "", "", "raect", "react", "", "", "", "", "", "", "", "", ""],
 	);
 	const check = (config: ProjectConfig) =>
 		void resolveProjectTeam(process.cwd(), project(), config);

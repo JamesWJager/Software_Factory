@@ -283,6 +283,14 @@ const amounts: Partial<Record<Meter, (value: number) => string>> = {
 	requests: (value) => `${value.toLocaleString("en-US")} requests`,
 };
 const dollars = (value: number) => `$${value.toFixed(2)}`;
+/** It is charged with all it was given, and nobody knows what it used. */
+const isSilent = ({ settled }: LedgerRun) => settled?.usage === "unknown";
+const withoutReport = ({ length }: LedgerRun[]) =>
+	length === 1
+		? "1 run did not say in time what it used"
+		: `${length} runs did not say in time what they used`;
+const setAside = (amount: string, silent: LedgerRun[]) =>
+	`${amount} is set aside, because ${withoutReport(silent)}. The real use can be lower.`;
 
 /**
  * Says to a person which limit stands in the way. What runs reported is kept
@@ -303,9 +311,7 @@ export function explainLimit(
 	const counted = runs.filter((run) =>
 		scope === "ticket" ? run.ticket === ticket : month(run.at) === month(at),
 	);
-	const silent = counted.filter(
-		(run) => run.settled?.usage === "unknown" && used(run, meter) > 0,
-	);
+	const silent = counted.filter((run) => isSilent(run) && used(run, meter) > 0);
 	const sum = (some: LedgerRun[]) => total(some.map((run) => used(run, meter)));
 	const limit = `limit of ${amount(budgets[budget] ?? 0)}`;
 	return [
@@ -314,11 +320,52 @@ export function explainLimit(
 			: `The project reached its ${limit} for this month (\`${budget}\`).`,
 		`Its runs reported ${amount(total([sum(counted), -sum(silent)]))}.`,
 		...(silent.length
-			? [
-					`Another ${amount(sum(silent))} is set aside, because ${silent.length} ${silent.length === 1 ? "run" : "runs"} ended without saying what ${silent.length === 1 ? "it" : "they"} used. The real use can be lower.`,
-				]
+			? [`Another ${setAside(amount(sum(silent)), silent)}`]
 			: []),
 	].join(" ");
+}
+
+/**
+ * Says to people what a ticket has cost, if anything. It reads the same on the
+ * ticket and on its pull request.
+ */
+export function costOfTicket(
+	{ budgets }: ProjectConfig,
+	{ runs }: Ledger,
+	ticket: number,
+): string | undefined {
+	const ended = runs.filter((run) => run.ticket === ticket && run.settled);
+	const silent = ended.filter(isSilent);
+	const reported = ended.filter((run) => !isSilent(run));
+	const sum = (some: LedgerRun[]) =>
+		total(some.map((run) => used(run, "aiCost")));
+	const cost = sum(reported);
+	if (!cost && !silent.length) return undefined;
+	const isEstimated = reported.some((run) => run.settled?.estimated);
+	const { maxCostPerTicket: limit } = budgets;
+	const work = `AI work on ticket ${ticket}`;
+	const amount =
+		cost < 0.01
+			? `less than ${dollars(0.01)}`
+			: `${isEstimated ? "about " : ""}${dollars(cost)}`;
+	const headline = cost
+		? `**${work} has cost ${amount} so far.**`
+		: `**The factory does not know what ${work} has cost.**`;
+	const besideIt =
+		limit === undefined
+			? "The project sets no limit for one ticket."
+			: `The limit is ${dollars(limit)}.`;
+	const held = sum(silent);
+	const unknown = held
+		? `${cost ? "Another " : ""}${setAside(dollars(held), silent)}`
+		: `${withoutReport(silent)}, so the real cost can be higher.`;
+	const estimate =
+		" The costs are estimates, so your bill can differ. With a subscription, there is no bill for them.";
+	return [
+		`${headline} ${besideIt}`,
+		...(silent.length ? [unknown] : []),
+		`This covers every run of an agent that has ended, for writing and for reviewing.${isEstimated ? estimate : ""}`,
+	].join("\n\n");
 }
 
 const replaceRun = (ledger: Ledger, next: LedgerRun): Ledger => ({
