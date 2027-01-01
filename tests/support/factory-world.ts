@@ -42,16 +42,18 @@ export function temporary() {
 	roots.push(root);
 	return root;
 }
-/** Git tidies up in the background, which a copy of the folder can run into. */
-const settings = [
-	...["-c", "user.name=x", "-c", "user.email=x@localhost"],
-	...["-c", "maintenance.auto=false"],
-];
 export const git = (cwd: string, ...args: string[]) =>
-	execFileSync("git", [...settings, ...args], {
-		cwd,
-		encoding: "utf8",
-	}).trim();
+	execFileSync(
+		"git",
+		[
+			...["-c", "user.name=x", "-c", "user.email=x@localhost"],
+			// Git would go on tidying up in the background after a commit, and its
+			// short-lived files break a copy of the folder.
+			...["-c", "maintenance.auto=false"],
+			...args,
+		],
+		{ cwd, encoding: "utf8" },
+	).trim();
 export function write(root: string, path: string, content: string) {
 	mkdirSync(dirname(join(root, path)), { recursive: true });
 	writeFileSync(join(root, path), content);
