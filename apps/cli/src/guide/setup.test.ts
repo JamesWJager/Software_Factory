@@ -838,6 +838,7 @@ it("explains how to put the factory on its own repository", async () => {
 	const text = world.shown.join("\n");
 	expect(text).toContain("This is the folder the factory itself runs from");
 	expect(text).toContain("make a second copy of it");
+	expect(text).toContain("You need no second repository on GitHub");
 	expect(text).toContain(
 		"git clone https://github.com/JamesWJager/Software_Factory.git ../software-factory-project\npnpm guide ../software-factory-project",
 	);

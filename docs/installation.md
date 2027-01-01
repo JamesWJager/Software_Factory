@@ -72,7 +72,7 @@ The removal makes sure that the merge rule is off first, because it would block 
 
 The factory can build small tickets for itself. Until v1.0.0 [a few limits apply](adr/0013-trusted-predecessor.md#until-v100), because no accepted release can judge a change to the factory yet. Nothing in the factory knows that this repository is special, so you set the limits yourself.
 
-You need two copies of this repository. The guide runs from the first, and that copy decides which version will work for you. The second is the project. Run this in the first one:
+You need two copies of this repository on your computer. They are only two folders that belong to the same repository on GitHub, so you create no second one there. The guide runs from the first folder, and that one decides which version will work for you. The second is the project. You can delete it after the setup, and make it again when you want to change something. Run this in the first one:
 
 ```sh
 git clone https://github.com/JamesWJager/Software_Factory.git ../software-factory-project

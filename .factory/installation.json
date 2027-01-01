@@ -2,7 +2,7 @@
   "version": 2,
   "files": {
     ".factory/config.yml": {
-      "digest": "8a169291c268325cf0fed20bad178cc79680a81ec354a63e9d908e6fe1adc6c9",
+      "digest": "761c0e5dbdc75dcb6147b016f65851ad0c3e8df1294c0105d23963fa6f9b49e3",
       "previous": null
     },
     ".factory/factory.lock": {
