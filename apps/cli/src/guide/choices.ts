@@ -226,6 +226,15 @@ const rows: Row[] = [
 		value: ({ team }) => printable(team),
 		example: "Type the name of a team, such as fullstack-typescript.",
 	},
+	{
+		setting: "show-costs",
+		label: "Show costs",
+		value: ({ showCosts }) =>
+			showCosts
+				? "On each ticket and its pull request"
+				: "Only in the factory's own records",
+		example: "Type yes or no.",
+	},
 ];
 const monthly = rows.findIndex((row) => row.setting === "max-monthly-ai-cost");
 

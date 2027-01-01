@@ -37,6 +37,7 @@ it("loads minimal YAML with conservative documented defaults", () => {
 		autonomyLevel: 1,
 		execution: { provider: "claude-code" },
 		budgets: { maxAttempts: 3 },
+		showCosts: true,
 		breakers: defaultBreakers,
 		complexity: defaultComplexity,
 		identities: {},
@@ -81,6 +82,7 @@ identities:
 			maxTokensPerTicket: 10000,
 			maxCostPerTicket: 5.5,
 		},
+		showCosts: true,
 		breakers: defaultBreakers,
 		complexity: defaultComplexity,
 		credentials: {

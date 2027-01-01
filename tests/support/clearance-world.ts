@@ -122,8 +122,7 @@ export async function proposed(
 					name === "Factory / merge-eligibility" && head_sha === sha,
 			),
 		labels: (about = pull) => about.labels?.map(({ name }) => name),
-		comments: (about = pull.number) =>
-			github.comments.get(about)?.map(({ body }) => body) ?? [],
+		comments: (about = pull.number) => github.said(about),
 	};
 }
 

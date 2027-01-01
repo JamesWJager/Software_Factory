@@ -336,7 +336,7 @@ export function issueTracker(
 			return authorized(number);
 		},
 
-		commentOnce: commenter(client, self),
+		...commenter(client, self),
 
 		/**
 		 * Whether the reporter, or someone with write access, wrote after the

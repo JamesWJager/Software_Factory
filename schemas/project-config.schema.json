@@ -138,6 +138,10 @@
       },
       "additionalProperties": false
     },
+    "showCosts": {
+      "default": true,
+      "type": "boolean"
+    },
     "breakers": {
       "default": {},
       "type": "object",

@@ -506,3 +506,48 @@ it("records a hold once, also when two jobs find it at the same moment", async (
 	await Promise.all(jobs.map((job) => job.decide()));
 	expect(held(world)).toHaveLength(1);
 });
+
+it("keeps a switch, a limit for the week and the shown cost apart", async () => {
+	const world = await published([], {
+		autonomyLevel: 3,
+		budgets: { maxWeeklyAiCost: 0.1 },
+	});
+	const { github, pull } = world;
+	const costs = (number: number) =>
+		(github.comments.get(number) ?? []).filter(({ body }) =>
+			body?.startsWith("<!-- factory:cost -->"),
+		);
+	turn(world, reviewing, "false");
+	await world.settle();
+	await world.tell("schedule");
+	// The switch is what holds it now, whatever the limit would say.
+	expect(github.said(7)).toEqual([expect.stringContaining(reviewing)]);
+	expect(costs(7)).toMatchObject([
+		{ body: expect.stringContaining("has cost") },
+	]);
+	expect(costs(pull.number)).toHaveLength(1);
+
+	turn(world, reviewing, "true");
+	await catchUp(world);
+	expect(github.said(7)).toEqual([
+		expect.stringContaining(reviewing),
+		expect.stringContaining("limit of $0.10 for this week"),
+	]);
+	expect(world.labels()).toEqual(["in-review"]);
+	expect(world.given).toHaveLength(1);
+});
+
+it("shows a cost while the ticket for a repair has to wait", async () => {
+	const world = await broken();
+	const { github } = world;
+	await world.merge();
+	// An earlier job could not show it, and the next one verifies the merge.
+	github.comments.delete(7);
+	const at = new Date().toISOString();
+	const step = { id: "cost-x", operation: { type: "show-cost" }, at };
+	github.record("tickets/7.json", { ...world.records(7), pending: [step] });
+	hide(world, tickets);
+	await expect(world.settle()).rejects.toThrow("cannot read the switch");
+	const all = (github.comments.get(7) ?? []).map(({ body }) => body).join();
+	expect(all).toContain("factory:cost");
+});

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { parseProjectConfig } from "../../config/src/index.js";
 import {
 	admitRun,
+	costOfTicket,
 	type DenialReason,
 	emptyLedger,
 	explainLimit,
@@ -396,7 +397,7 @@ it("says which limit was reached and how sure the numbers are", () => {
 		},
 	);
 	expect(explain(crashed, "ticket-cost")).toBe(
-		"This ticket reached its limit of $5.00 (`maxCostPerTicket`). Its runs reported $0.42. Another $4.58 is set aside, because 1 run ended without saying what it used. The real use can be lower.",
+		"This ticket reached its limit of $5.00 (`maxCostPerTicket`). Its runs reported $0.42. Another $4.58 is set aside, because 1 run did not say in time what it used. The real use can be lower.",
 	);
 });
 
@@ -424,6 +425,77 @@ it("speaks of the week that the project chose when its limit is reached", () => 
 	).toBe(
 		"The project reached its limit of $25.00 for this week (`maxWeeklyAiCost`). Its runs reported $25.00.",
 	);
+});
+
+/** A run of ticket 7 that ended, as Claude Code reports them. */
+const ended = (
+	ledger: Ledger,
+	budgets: string,
+	runId: string,
+	cost: number | "unknown",
+	isEstimated = true,
+) =>
+	settleRun(start(ledger, budgets, { runId, role: "reviewer" }), {
+		runId,
+		outcome: "succeeded",
+		usage: cost === "unknown" ? cost : usage({ aiCost: cost }),
+		...(isEstimated && { estimated: true }),
+	});
+
+it("says what a ticket has cost so far, next to its limit", () => {
+	const limit = "maxCostPerTicket: 5";
+	const estimate =
+		"The costs are estimates, so your bill can differ. With a subscription, there is no bill for them.";
+	const say = (ledger: Ledger, budgets = limit) =>
+		costOfTicket(config(budgets), ledger, 7);
+	const two = ended(ended(emptyLedger, limit, "a", 0.64), limit, "b", 0.85);
+	expect(say(two)).toBe(
+		`**AI work on ticket 7 has cost about $1.49 so far.** The limit is $5.00.\n\nThis covers every run of an agent that has ended, for writing and for reviewing. ${estimate}`,
+	);
+	// Another ticket, and a run that is still going on, do not count.
+	const other = start(two, limit, { runId: "c", ticket: 8 });
+	expect(say(start(other, limit, { runId: "d" }))).toBe(say(two));
+
+	expect(say(two, "")).toContain(
+		"about $1.49 so far.** The project sets no limit for one ticket.",
+	);
+	expect(say(ended(emptyLedger, limit, "a", 0.004))).toContain(
+		"has cost less than $0.01 so far.**",
+	);
+	const billed = ended(emptyLedger, limit, "a", 2, false);
+	expect(say(billed)).toContain("has cost $2.00 so far.**");
+	expect(say(billed)).not.toContain("estimates");
+});
+
+it("tells what runs reported from what nobody knows", () => {
+	const limit = "maxCostPerTicket: 5";
+	const say = (ledger: Ledger) => costOfTicket(config(limit), ledger, 7);
+	const once = ended(emptyLedger, limit, "a", 0.42);
+	expect(say(ended(once, limit, "b", "unknown"))).toContain(
+		"about $0.42 so far.** The limit is $5.00.\n\nAnother $4.58 is set aside, because 1 run did not say in time what it used. The real use can be lower.",
+	);
+	const silent = say(ended(emptyLedger, limit, "a", "unknown"));
+	expect(silent).toContain(
+		"**The factory does not know what AI work on ticket 7 has cost.** The limit is $5.00.\n\n$5.00 is set aside,",
+	);
+	// Without any limit, there is nothing to set aside.
+	const unlimited = ended(
+		ended(ended(emptyLedger, "", "a", 1), "", "b", "unknown"),
+		"",
+		"c",
+		"unknown",
+	);
+	expect(costOfTicket(config(), unlimited, 7)).toContain(
+		"about $1.00 so far.** The project sets no limit for one ticket.\n\n2 runs did not say in time what they used, so the real cost can be higher.",
+	);
+});
+
+it("says nothing about a ticket that has cost nothing", () => {
+	expect(costOfTicket(config(), emptyLedger, 7)).toBeUndefined();
+	const free = ended(emptyLedger, "", "a", 0);
+	expect(costOfTicket(config(), free, 7)).toBeUndefined();
+	const running = start(emptyLedger, "");
+	expect(costOfTicket(config(), running, 7)).toBeUndefined();
 });
 
 it("marks totals that include estimated costs", () => {

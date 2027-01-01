@@ -339,7 +339,7 @@ export function pullRequests(
 			};
 		},
 
-		commentOnce: commenter(client, self),
+		...commenter(client, self),
 
 		/** The ticket of a pull request, if the factory opened it. */
 		async ticketOf(pullRequest: number) {

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
 	count,
 	forget,
@@ -10,6 +11,7 @@ import {
 	type Admission,
 	admitRun,
 	aiCostSince,
+	costOfTicket,
 	type DenialReason,
 	explainLimit,
 	forgiveRun,
@@ -159,6 +161,8 @@ const outcomeOf = (result: RunResult): Settlement["outcome"] =>
 
 /** A step has to be tried again later. The other steps need not wait for it. */
 class Postponed extends Error {}
+
+const isCost = ({ operation }: Pending) => operation.type === "show-cost";
 
 /** Runs in a row that may end without a result before a person has to look. */
 const patienceWithFailures = 3;
@@ -637,7 +641,82 @@ export function ticketOrchestrator(options: {
 					);
 				return tracker.close(ticket);
 			}
+			case "show-cost":
+				// Nothing waits for it, so it comes after all the others.
+				return;
 		}
+	}
+
+	/** Why the cost of a ticket could not be shown, for recovery to report. */
+	const unshownCosts = new Map<number, unknown>();
+
+	/** Says under a name of its own that the cost of a ticket has to be shown. */
+	const costStep = (id: string): Pending => ({
+		id: `cost-${id}`,
+		operation: { type: "show-cost" },
+		at: now().toISOString(),
+	});
+	/** Puts that on the list of things to do, if a run cost something. */
+	const withCost = (
+		document: TicketDocument,
+		runId: string,
+		usage: Settlement["usage"],
+	): TicketDocument =>
+		config.showCosts && (usage === "unknown" || usage.aiCost > 0)
+			? {
+					...document,
+					pending: [...document.pending, costStep(shortHash(runId))],
+				}
+			: document;
+
+	/**
+	 * Shows what a ticket has cost, until what it showed is still true: two of
+	 * its runs can end at the same time. Nothing else waits for this, so a
+	 * problem only leaves it on the list for the next time.
+	 */
+	async function showCost(ticket: number) {
+		let problem: unknown;
+		/** Steps that what is shown covers. Another run can add one meanwhile. */
+		let covered = new Set<string>();
+		try {
+			let shown: string | undefined;
+			for (;;) {
+				const state = await load(await store.snapshot(), ticket);
+				const { record, pending } = known(state, ticket);
+				const { pullRequest } = record;
+				covered = new Set(pending.filter(isCost).map(({ id }) => id));
+				const text = config.showCosts
+					? costOfTicket(config, state.ledger, ticket)
+					: undefined;
+				const latest = JSON.stringify([text, pullRequest]);
+				if (text === undefined || latest === shown) break;
+				shown = latest;
+				await tracker.commentInPlace(ticket, "cost", text);
+				if (pullRequest !== undefined)
+					await pulls.commentInPlace(pullRequest, "cost", text);
+			}
+		} catch (error) {
+			problem = error;
+		}
+		try {
+			await saveAnyway(ticket, (state) => {
+				const current = known(state, ticket);
+				const left = current.pending.filter(({ id }) => !covered.has(id));
+				// An older amount may have arrived last. Another process that shows
+				// the cost at this moment does not know this new step, so it stays.
+				if (problem) left.push(costStep(randomUUID()));
+				return {
+					result: undefined,
+					message: `Show the cost of #${ticket}`,
+					document: { ...current, pending: left },
+				};
+			});
+		} catch (error) {
+			problem ??= error;
+		}
+		if (problem) unshownCosts.set(ticket, problem);
+		else unshownCosts.delete(ticket);
+		unlessHeldBack(problem);
 	}
 
 	/** Does what is still to do, in order, and then takes it off the list. */
@@ -647,13 +726,15 @@ export function ticketOrchestrator(options: {
 				await store.snapshot(),
 				ticket,
 			);
-			const showPauses = async () => {
+			/** What nothing else waits for. */
+			const showTheRest = async () => {
+				if (document?.pending.some(isCost)) await showCost(ticket);
 				// The pause holds already. Recovery reports what could not be shown.
 				if (unshownPauses(operations).length)
 					await pauses.show().catch(() => {});
 			};
-			if (!document?.pending.length) return showPauses();
-			const { pending } = document;
+			if (!document || document.pending.every(isCost)) return showTheRest();
+			const pending = document.pending.filter((step) => !isCost(step));
 			const done = new Set<string>();
 			let postponed: Postponed | undefined;
 			for (const step of pending)
@@ -687,7 +768,7 @@ export function ticketOrchestrator(options: {
 				};
 			});
 			if (postponed) {
-				await showPauses();
+				await showTheRest();
 				throw postponed;
 			}
 		}
@@ -1103,7 +1184,7 @@ export function ticketOrchestrator(options: {
 			);
 		return {
 			ledger,
-			document: logged(document, {
+			document: logged(withCost(document, runId, settlement.usage), {
 				type: "run-ended",
 				at,
 				...settlement,
@@ -1154,7 +1235,8 @@ export function ticketOrchestrator(options: {
 			ledger &&
 			document && {
 				ledger,
-				document: logged(document, {
+				// It can bring a pull request that does not show the cost yet.
+				document: logged(withCost(document, `${run.runId}-late`, run.usage), {
 					type: "run-ended",
 					at: now().toISOString(),
 					...run,
@@ -2090,6 +2172,7 @@ export function ticketOrchestrator(options: {
 					const work = await recoverTicket(ticket);
 					if (work) heldBack.push({ ticket, work });
 				}
+				if (unshownCosts.has(ticket)) failed(ticket)(unshownCosts.get(ticket));
 			} catch (error) {
 				failed(ticket)(error);
 			}

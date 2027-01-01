@@ -133,10 +133,12 @@ it("changes one choice, and explains itself to somebody who answers in words", a
 		[/use these choices/, "7"],
 		[/Left out/, "raect"],
 		[/Left out/, ""],
+		[/use these choices/, "12"],
+		[/Show costs\. .*\(yes or no\) \[yes\]/, "no"],
 		[/use these choices/, ""],
 	);
 	expect(ending).toBe("stopped");
-	expect(text.match(/only a number from 1 to 11/g)).toHaveLength(3);
+	expect(text.match(/only a number from 1 to 12/g)).toHaveLength(3);
 	expect(text).toContain("To change the monthly limit, for example, type 5.");
 	expect(text).toContain(
 		"! That does not fit here. Type an amount in dollars, such as 50, or none.",
@@ -145,7 +147,12 @@ it("changes one choice, and explains itself to somebody who answers in words", a
 	expect(text).not.toContain("Invalid project configuration");
 	expect(text).toContain("These are your choices now:");
 	expect(text).toMatch(/5\. Monthly limit +\$50 of AI in a month/);
-	// Only that one changed.
+	expect(text).toMatch(/12\. Show costs +On each ticket and its pull request/);
+	expect(text).toMatch(/12\. Show costs +Only in the factory's own records/);
+	expect(world.read(".git/software-factory-draft.yml")).toContain(
+		"showCosts: false",
+	);
+	// Nothing else changed.
 	expect(world.read(".git/software-factory-draft.yml")).toContain(
 		"maxCostPerTicket: 5\n  maxMonthlyAiCost: 50",
 	);

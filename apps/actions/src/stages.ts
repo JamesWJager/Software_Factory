@@ -186,6 +186,8 @@ async function prepare(
 		nameOf,
 	});
 	const reviews = await reviewsBy(connect, config);
+	// What people are shown decides nothing, so changing it reopens no decision.
+	const { showCosts: _, ...rules } = config;
 	const base = headOf(projectRoot);
 	const pipeline = ticketPipeline({
 		config,
@@ -200,7 +202,7 @@ async function prepare(
 			tracker,
 			pulls,
 			gate: reviews?.gate,
-			policy: digest(JSON.stringify([config, team])),
+			policy: digest(JSON.stringify([rules, team])),
 			schedule: workStarter(tickets.client, runnableTasks),
 		}),
 		mayWork,
