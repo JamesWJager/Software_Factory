@@ -23,11 +23,12 @@ function showWhatStays(walk: Walk, project: Project) {
 	walk.say(
 		"This stays on GitHub, because other projects may use it. Delete it there if you don't need it any more:",
 	);
-	const { environments, apps, rules } = pages(project);
+	const { environments, apps, rules, variables } = pages(project);
 	walk.steps([
 		`Your keys, in the environments factory-trusted and factory-agents. Deleting an environment deletes its keys: ${environments}`,
 		`The engineering App and the review App: ${apps}`,
 		`The rule "${rulesetName}": ${rules}`,
+		`The switches. One that is not true would also stop the factory if you set it up again: ${variables}`,
 		"The labels of the factory. They do nothing by themselves.",
 	]);
 	walk.say("To set the factory up again, start this guide again.");

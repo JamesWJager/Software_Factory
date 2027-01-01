@@ -988,3 +988,44 @@ it("stops where GitHub offers no environments for the keys", async () => {
 	expect(text).toContain("environments need a paid plan");
 	expect(world.saved.size).toBe(0);
 });
+
+it("puts the missing switches on the page where their owner finds them", async () => {
+	world.github.variables.put("REVIEW_ENABLED", "false");
+	const { text } = await world.walk(suggested, github);
+	expect(text).toContain(
+		"Switch FACTORY_ENABLED: Set it to false to stop everything the factory does on GitHub. It starts as true",
+	);
+	expect(text).not.toContain("Switch REVIEW_ENABLED");
+	const values = [...world.github.variables.values()];
+	expect(
+		Object.fromEntries(values.map(({ name, value }) => [name, value])),
+	).toEqual({
+		FACTORY_ENABLED: "true",
+		IMPLEMENTATION_ENABLED: "true",
+		REVIEW_ENABLED: "false",
+		TICKET_CREATION_ENABLED: "true",
+	});
+});
+
+it.each([
+	"GET",
+	"POST",
+])("goes on without the switches when GitHub refuses a %s", async (method) => {
+	world.github.refuse(method, "/actions/variables", () => ({
+		status: 403,
+		headers: {},
+		body: { message: "Resource not accessible" },
+	}));
+	const { ending, text } = await world.walk(
+		...everything.slice(0, everything.indexOf(test)),
+		test,
+	);
+	expect(text).toContain("write access to Variables");
+	expect(text).toContain("The factory also works without them");
+	expect(text).toContain("acme/shop/settings/variables/actions");
+	// A factory that is turned off passes the test as well.
+	if (method === "GET")
+		expect(text).toContain("I can't see whether the factory is turned off");
+	expect(text).not.toContain("environments need a paid plan");
+	expect(ending).toBe("finished");
+});

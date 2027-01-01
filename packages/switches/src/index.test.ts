@@ -16,7 +16,7 @@ it("goes on without a switch, and with one that says true", async () => {
 	const { keeper } = saying(undefined, "true");
 	expect(await keeper.mayWork()).toBeUndefined();
 	expect(await keeper.mayWork()).toEqual(changedAt);
-	expect(keeper.refusal).toBeUndefined();
+	expect(keeper.refusals()).toEqual([]);
 });
 
 it("stays with a refusal for the rest of a job", async () => {
@@ -24,7 +24,7 @@ it("stays with a refusal for the rest of a job", async () => {
 	await keeper.mayWork();
 	await expect(keeper.mayWork()).rejects.toThrow("is turned off");
 	await expect(keeper.mayWork()).rejects.toThrow("is turned off");
-	expect(keeper.refusal?.reason).toBe("off");
+	expect(keeper.refusals()).toMatchObject([{ reason: "off" }]);
 	expect(asked).toEqual(["true", "false"]);
 });
 
@@ -53,4 +53,29 @@ it("names a value that means nothing, but not all of a long one", async () => {
 	expect(error).toMatchObject({ reason: "unclear" });
 	expect(error.message).toContain(`FACTORY_ENABLED is "${"x".repeat(40)}..."`);
 	expect(error.message).not.toContain("x".repeat(41));
+});
+
+it("closes the switch for one kind of work and leaves the others open", async () => {
+	const asked: string[] = [];
+	const keeper = switchKeeper(async (name) => {
+		asked.push(name);
+		return name === "REVIEW_ENABLED"
+			? { value: "flase", changedAt }
+			: undefined;
+	});
+	expect(await keeper.mayStart("implementation")).toEqual({});
+	expect((await keeper.mayStart("ticket-creation")).refusal).toBeUndefined();
+	const { refusal } = await keeper.mayStart("review");
+	expect(refusal).toMatchObject({
+		reason: "unclear",
+		found: { name: "REVIEW_ENABLED", value: "flase", changedAt },
+	});
+	expect(await keeper.mayWork()).toBeUndefined();
+	expect(keeper.refusals()).toEqual([refusal]);
+	expect(asked).toEqual([
+		"IMPLEMENTATION_ENABLED",
+		"TICKET_CREATION_ENABLED",
+		"REVIEW_ENABLED",
+		"FACTORY_ENABLED",
+	]);
 });

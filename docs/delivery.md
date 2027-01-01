@@ -52,7 +52,7 @@ Within the configured autonomy level, investigate the cause, create deduplicated
 
 ## Emergency controls
 
-An owner stops the factory, or one kind of its work, with a switch. Each switch is a [GitHub repository variable](adr/0014-switches-in-repository-variables.md). `FACTORY_ENABLED` works. The others are planned. A project whose pinned version is older than that has to disable the workflow in GitHub Actions instead.
+An owner stops the factory, or one kind of its work, with a switch. Each switch is a [GitHub repository variable](adr/0014-switches-in-repository-variables.md). `FACTORY_ENABLED`, `IMPLEMENTATION_ENABLED`, `REVIEW_ENABLED` and `TICKET_CREATION_ENABLED` work. The others are planned. A project whose pinned version is older than that has to disable the workflow in GitHub Actions instead.
 
 Recheck applicable controls immediately before consequential operations. Turning off forward deployments leaves investigation, development, review, and separately authorized automatic rollback available. Turning off the master switch blocks both forward deployments and automatic rollback. Neither switch grants authority on its own. A disabled mandatory review blocks progression.
 
@@ -69,7 +69,7 @@ Recheck applicable controls immediately before consequential operations. Turning
 ### Stop the factory and start it again
 
 1. Open your repository on GitHub, then **Settings**, **Secrets and variables**, **Actions** and the tab **Variables**.
-2. Under **Repository variables**, add `FACTORY_ENABLED` with the value `false`. If it exists, edit it.
+2. Under **Repository variables**, edit `FACTORY_ENABLED` and set the value to `false`. [Setup](installation.md#provision-github) created it. If it is missing, add it.
 3. To stop an agent that is already running, also cancel its run in the **Actions** tab. Nobody knows what a cancelled run used, so the factory counts everything it was given. That can use up the ticket's limit, and then a person has to hand it back.
 
 To start the factory again, set the value to `true`, rather than deleting the variable, because the factory goes by the time of that change. Then open **Actions**, choose **Software Factory** and press **Run workflow**. It catches up at once. Without that, it does so at its next hourly start.
@@ -80,13 +80,27 @@ To start the factory again, set the value to `true`, rather than deleting the va
 - **The merge rule:** it stays on, and waits for a check that the factory does not report meanwhile. A pull request that already has its green check can still be merged. For any other, turn the rule off while the factory is off.
 - **New labels:** add `ready-for-agent` after you turn the factory on. An approval covers the words that the factory finds when it first looks, and others may have edited the ticket until then. The label that [lets a pull request through](ticket-lifecycle.md#pull-requests-by-people) is different, because it covers an exact commit. If you add it while the factory is off, it counts once the factory is on again, as long as the pull request still has that commit. For a pull request from a fork, add it again then.
 
+### Stop one kind of work
+
+Set the variable of that kind to `false` in the same place, or add it if it is missing. The rest of the factory goes on. To start that work again, set the value to `true`, and press **Run workflow** if it should go on at once.
+
+| While this is `false` | What waits | What goes on |
+| --- | --- | --- |
+| `IMPLEMENTATION_ENABLED` | New code, and corrections after a review, failed checks or a conflict | Triage, reviews, and bringing finished pull requests up to date |
+| `REVIEW_ENABLED` | Reviews by agents. A change that needs one cannot become ready to merge | New code, corrections, and decisions about changes that have all their reviews |
+| `TICKET_CREATION_ENABLED` | Nothing. The ticket of a broken merge says what failed. The factory opens no ticket for the repair, also not later | Everything else, and the issue that announces a pause |
+
+- **What you see:** a ticket whose work waits gets a comment that names the switch and its value, once for each change of the switch. The log of a job that held something back says so too. Such a job is red when the value is neither `true` nor `false`, or cannot be read. If it also starts an agent for other work, it stays green, because a red one would stop that agent.
+- **Projects that [require up-to-date pull requests](configuration.md#choose-whether-pull-requests-must-be-up-to-date):** the factory still updates a finished pull request that is behind while reviews are off. Nobody could merge it as it was, but it then waits for its new reviews.
+- **Approvals:** work that waited needs no new one. If somebody edits the ticket meanwhile, it does, as always.
+
 ### How a switch behaves
 
 | Situation | Effect |
 | --- | --- |
 | The value is `true`, or the variable does not exist | On. The operation still needs everything else that authorizes it. |
 | The variable has any other value | Off. The factory names a value that is neither `true` nor `false`. |
-| GitHub does not answer, or the App lacks the permission | Nothing that the switch governs starts. The factory says why and tries again later. |
+| GitHub does not answer, or the App lacks the permission | Nothing that the switch governs starts. The log of the job says why, and the factory tries again later. |
 | The organization or an environment has a variable of the same name | No effect. Only the repository's own variables count. |
 
 - **Work under way:** a switch takes effect before the next operation. It does not interrupt an agent. Cancel the workflow run to stop one early. Except for the master switch, what an agent delivers after a switch was turned off is still published.

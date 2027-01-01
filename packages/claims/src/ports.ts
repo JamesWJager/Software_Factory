@@ -71,6 +71,8 @@ export type TicketTracker = {
 		/** Whether it is there to inform people, and no work for the factory. */
 		isNotice?: true;
 	}): Promise<{ number: number; isNew: boolean }>;
+	/** Whether `openOnce` would find such a ticket, and open none. */
+	hasOpened(input: { kind: string; keys: string[] }): Promise<boolean>;
 	/** Who closed a notice. Nothing while it is open. */
 	closing(notice: number): Promise<Closing | "missing" | undefined>;
 	reopen(notice: number): Promise<void>;

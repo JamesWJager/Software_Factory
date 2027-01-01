@@ -1050,6 +1050,13 @@ export class FakeGitHub {
 			return body ? { body } : notFound;
 		});
 		this.route("GET", "/actions/variables", () => listed(this.variables));
+		this.route("POST", "/actions/variables", (_, { body }) => {
+			const { name, value } = body as { name: string; value: string };
+			if (this.variables.has(name))
+				return { status: 409, body: { message: "Already exists" } };
+			this.variables.put(name, value);
+			return { status: 201, body: {} };
+		});
 		this.route("GET", "/actions/organization-variables", () =>
 			listed(this.organizationVariables),
 		);

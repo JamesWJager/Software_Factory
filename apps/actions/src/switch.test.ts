@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { GitHubRequest } from "../../../adapters/github/src/http.js";
 import { proposed } from "../../../tests/support/clearance-world.js";
 import {
+	before,
 	finding,
 	published,
 	reviewed,
@@ -44,22 +45,6 @@ async function claimed(world: World) {
 	const work = world.nextWork();
 	await work.decide();
 	return work;
-}
-
-/** Lets something happen right before the request with this number. */
-function before(
-	{ github }: World,
-	count: number,
-	matches: (request: GitHubRequest) => boolean,
-	action: () => void,
-) {
-	let seen = 0;
-	const probe = (request: GitHubRequest) => {
-		if (matches(request) && ++seen === count) action();
-		else github.failures.push(probe);
-		return undefined;
-	};
-	github.failures.push(probe);
 }
 
 it.each([
@@ -125,6 +110,7 @@ it("does not publish what an agent made after the factory was turned off", async
 	const work = await claimed(world);
 	await work.agent();
 	github.variables.put(name, "false");
+	const turnedOff = github.variables.get(name);
 	const before = visible(world).length;
 	expect(await work.publish()).toContain("The factory is turned off");
 	expect(visible(world)).toHaveLength(before);
@@ -145,6 +131,11 @@ it("does not publish what an agent made after the factory was turned off", async
 			type: "run-ended",
 			outcome: "succeeded",
 			detail: expect.stringContaining("Its result was not published"),
+			heldBy: {
+				switch: name,
+				value: "false",
+				changedAt: turnedOff?.updated_at,
+			},
 		}),
 	);
 });

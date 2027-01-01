@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, expect } from "vitest";
 import { createClient } from "../../adapters/github/src/client.js";
+import type { GitHubRequest } from "../../adapters/github/src/http.js";
 import {
 	type Connect,
 	decide,
@@ -401,4 +402,20 @@ export async function published(
 	/** A person merges it, whatever the factory says about it. */
 	const merge = (more?: Record<string, string>) => world.merge(pull, more);
 	return { ...world, pull, head, push, merge };
+}
+
+/** Lets something happen right before the request with this number. */
+export function before(
+	{ github }: Pick<ReturnType<typeof setup>, "github">,
+	count: number,
+	matches: (request: GitHubRequest) => boolean,
+	action: () => void,
+) {
+	let seen = 0;
+	const probe = (request: GitHubRequest) => {
+		if (matches(request) && ++seen === count) action();
+		else github.failures.push(probe);
+		return undefined;
+	};
+	github.failures.push(probe);
 }
