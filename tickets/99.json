@@ -3,9 +3,15 @@
 	"record": {
 		"ticket": 99,
 		"state": "needs-triage",
+		"authorizedBy": "JamesWJager",
 		"handled": []
 	},
 	"pending": [],
+	"authorized": {
+		"grant": "41487184000",
+		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
+		"reported": true
+	},
 	"scheduled": {
 		"operation": {
 			"type": "schedule",
