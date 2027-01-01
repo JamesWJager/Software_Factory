@@ -27,7 +27,21 @@
 			"runId": "actions-53190601792-1/reviewer",
 			"agent": "reviewer",
 			"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
-			"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae"
+			"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
+			"result": {
+				"at": "2027-01-01T19:54:21.545Z",
+				"summary": "When an agent has to correct a pull request because a project check failed, it now also receives that check's annotations (the messages GitHub attaches to a check, often with a file and line). From reading the code, I found that it meets all four acceptance criteria. The only problem I found is one unclear sentence in the documentation.\n\n**What I checked**\n- Errors come first, each check's messages are cut at 4,000 characters, and they sit inside the existing untrusted-text quote. The later limit of 10,000 characters per check does not cut them off in normal use.\n- Missing, refused or malformed annotations leave the report as before.\n- The review App already holds write access to checks, which includes reading annotations, so no new permission is needed.\n- Only the preparation of a correction asks for annotations. Merge decisions and stored records are unchanged.\n- Repair tickets opened after a merge still get no annotations. I agree this is outside the ticket: the glossary defines rework as correcting an existing change.\n\n**What I could not check**\n- I could not run lint, build, tests or configuration validation, because the dependencies are not installed here. The author's claim that `pnpm check` passed is unconfirmed.\n- No request went to real GitHub.",
+				"findings": [
+					{
+						"severity": "minor",
+						"path": "docs/ticket-lifecycle.md",
+						"line": 152,
+						"problem": "The two new sentences were inserted between \"A failure goes back to the lead agent and uses up an attempt.\" and \"Nobody can dispute it.\" A reader can now take \"it\" to mean what the check reports, or the annotations, when it means the failure.",
+						"evidence": "The text now reads: \"If a check has none or they cannot be read, the agent gets only what the check itself reports. Nobody can dispute it.\"",
+						"expected": "Keep \"Nobody can dispute it.\" directly after the sentence about the failure, and put the two sentences about annotations after it."
+					}
+				]
+			}
 		},
 		{
 			"runId": "actions-53190601792-1/security",

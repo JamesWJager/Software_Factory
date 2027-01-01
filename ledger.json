@@ -36,6 +36,18 @@
 				"limits": {
 					"aiCost": 1.4546716666666668,
 					"runtimeSeconds": 4500
+				},
+				"settled": {
+					"outcome": "succeeded",
+					"usage": {
+						"tokens": 372886,
+						"requests": 10,
+						"aiCost": 0.24157560000000003,
+						"infrastructureCost": 0,
+						"generatedTickets": 0
+					},
+					"estimated": true,
+					"at": "2027-01-01T19:54:21.545Z"
 				}
 			},
 			{
