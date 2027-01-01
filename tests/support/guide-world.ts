@@ -83,6 +83,8 @@ export class GuideWorld {
 	factoryChanges = "";
 	credential: Awaited<ReturnType<Machine["checkCredential"]>> = "works";
 	runConclusion = "success";
+	/** Whether the guide just dropped what was typed before its question. */
+	isTypedDropped = false;
 	/** What happens on GitHub each time the guide waits, in this order. */
 	readonly meanwhile: (() => void)[] = [];
 
@@ -166,14 +168,16 @@ export class GuideWorld {
 	/** Gives a ticket its next state, the way the factory does. */
 	move(ticket: number, state: TicketState) {
 		const { github } = this;
-		github.label(ticket, state, app);
+		const { labels = [] } = github.issues.get(ticket) ?? {};
+		if (!labels.some(({ name }) => name === state))
+			github.label(ticket, state, app);
 		for (const { name } of github.issues.get(ticket)?.labels ?? [])
 			if (name !== state && Object.hasOwn(ticketStates, name))
 				github.label(ticket, name, app, "unlabeled");
 	}
 	/** The factory's pull request for a ticket, with the check of an App on it. */
 	deliver(ticket: number, { merged = false, by = 22 } = {}) {
-		const sha = "b".repeat(40);
+		const sha = String(ticket).padStart(40, "b");
 		this.github.pulls.set(900 + ticket, {
 			number: 900 + ticket,
 			title: "Change",
@@ -185,8 +189,8 @@ export class GuideWorld {
 			base: { ref: "main" },
 			user: app,
 		});
-		this.github.checkRuns.splice(0, Number.POSITIVE_INFINITY, {
-			id: 1,
+		this.github.checkRuns.push({
+			id: ticket,
 			name: "Factory / merge-eligibility",
 			head_sha: sha,
 			external_id: "",
@@ -391,6 +395,10 @@ export class GuideWorld {
 		};
 		const ask = async (question: string) => {
 			show(question);
+			const isSerious = /create this ticket|factory start on|turn the rule/;
+			if (isSerious.test(question) && !this.isTypedDropped)
+				throw Error(`Something typed earlier could answer: ${question}`);
+			this.isTypedDropped = false;
 			const next = answers.shift();
 			if (!next) throw new Stopped();
 			if (!next[0].test(question))
@@ -409,6 +417,9 @@ export class GuideWorld {
 			warn: (text) => show(`! ${text}`),
 			ask,
 			askSecret: ask,
+			dropTyped: async () => {
+				this.isTypedDropped = true;
+			},
 		};
 		let ending: "finished" | "stopped" = "finished";
 		await guide({
@@ -472,6 +483,12 @@ export const everything = [
 	test,
 	later,
 ];
+/** All of the setup but its last step. */
+export const beforeLastStep = everything.slice(0, everything.indexOf(later));
+/** Picks an entry of a menu. */
+export const pick = (number: number): Answer => [/number/, String(number)];
+/** Goes straight to the last step, after a setup that is done. */
+export const comeBack = pick(3);
 export const keepSaved: Answer[] = [
 	[/keep both/, ""],
 	[/keep both/, ""],

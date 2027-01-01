@@ -50,11 +50,11 @@ It first checks that both folders are clean and up to date. Then it goes through
 
 The last step asks two separate questions, and you can answer "not now" or no to both. The first one spends money. The second one changes who can merge.
 
-**The ticket.** The guide offers a small one if your project has no README or no contribution guide yet. You can also answer a few questions and let it write your own, or pick a ticket that is on GitHub already. It shows every word of the ticket and your spending limits. After your yes, it adds the label `ready-for-agent` as you and makes sure that GitHub shows it that way, because the factory counts nobody else's. From then on the factory works, and it costs money up to your limits.
+**The ticket.** The guide suggests a small one if your project has no README or no contribution guide yet. You can also answer a few questions and let it write your own, pick a ticket that is on GitHub already, or follow one that is under way. It shows every word of the ticket and your spending limits. After your yes, it adds the label `ready-for-agent` in your name. It then checks that GitHub shows it that way, because a label added through an App counts only if the project [names that App](configuration.md#let-an-app-approve-work-for-you). From then on the factory works, and it costs money up to your limits.
 
-Then the guide follows the ticket and says what happens, such as when you have to approve or merge. You can close it at any time, since the factory goes on without it. Start it again with the same command later, and choose the last step from the list. If a ticket is approved or under way by then, the guide follows that one and offers no other.
+Then the guide follows the ticket and says what happens, such as when you have to approve or merge. You can close it at any time, since the factory goes on without it. Start it again with the same command later, and choose the last step from the list.
 
-**The rule.** The guide offers it once a ticket has worked. That means the ticket is completed, its pull request is merged, and your review App reported `Factory / merge-eligibility` on it, which is what the rule waits for. With the rule on, nobody can merge before the factory has reported, people included. In a public repository the guide warns you first: the label that [lets your own pull requests through](ticket-lifecycle.md#pull-requests-by-people) depends on an event that GitHub [blocks there by default](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/). If the rule no longer fits your choices, or GitHub refuses, the guide says what to do instead.
+**The rule.** The guide offers it once a ticket has worked. That means its pull request is merged, the ticket is closed as completed, and your review App reported on the pull request that it may be merged, which is what the rule waits for. In a project without checks of its own, the factory asks you to close the ticket yourself. With the rule on, nobody can merge before the factory has reported, people included. In a public repository the guide warns you first: the label that [lets your own pull requests through](ticket-lifecycle.md#pull-requests-by-people) depends on an event that GitHub [blocks there by default](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/). If the rule no longer fits your choices, or GitHub refuses, the guide says what to do instead.
 
 Below level 3 there is no rule, and at level 1 there is no ticket either.
 
@@ -70,7 +70,7 @@ The removal makes sure that the merge rule is off first, because it would block 
 
 ### Set the factory up on its own repository
 
-The factory can build small tickets for itself. Until v1.0.0 [a few limits apply](adr/0013-trusted-predecessor.md#until-v100), because no accepted release can judge a change to the factory yet. You set most of them yourself. The guide reminds you, starts no ticket before the first two are set, and offers the merge rule only when your own pull requests have a way through.
+The factory can build small tickets for itself. Until v1.0.0 [a few limits apply](adr/0013-trusted-predecessor.md#until-v100), because no accepted release can judge a change to the factory yet. You set them yourself. The guide reminds you of them, and starts no ticket before the first one is set.
 
 You need two copies of this repository on your computer. They are only two folders that belong to the same repository on GitHub, so you create no second one there. The guide runs from the first folder, and that one decides which version will work for you. The second is the project. You can delete it after the setup, and make it again when you want to change something. Run this in the first one:
 
@@ -83,7 +83,7 @@ pnpm guide ../software-factory-project
 | --- | --- |
 | Every change needs your approval | In step 1, type the number of **Security** and answer `enterprise`. The suggested profile, `team`, asks for it only where it recognizes a protected file by its name. Here it would miss most of the code that decides what may be merged |
 | You merge, never the factory | Keep level 3, which step 1 suggests |
-| The merge rule stays off for now | It would block every pull request that the factory did not open. Turn it on only when people's pull requests have a way through that works in this public repository. Until then the guide does not offer it here |
+| The merge rule stays off for now | It would block every pull request that the factory did not open. The label that lets those through depends on an event that GitHub blocks in public repositories by default, so the guide does not offer the rule here |
 | The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and say yes to the new files |
 | Small tickets only | Add `ready-for-agent` to small tickets only. Leave out work on what the factory may start, publish or merge |
 

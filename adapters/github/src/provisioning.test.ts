@@ -442,7 +442,11 @@ it("turns on its ruleset after an approval of its own, and changes nothing else"
 
 	const { digest } = await preview();
 	await activateRuleset({ client, config, approval: digest });
-	expect(made).toEqual({ ...before, enforcement: "active" });
+	expect(made).toEqual({
+		...before,
+		enforcement: "active",
+		updated_at: github.now,
+	});
 	expect(actions(await preview())["ruleset Software Factory"]).toBe(
 		"unchanged",
 	);

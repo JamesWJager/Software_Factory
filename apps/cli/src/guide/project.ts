@@ -341,6 +341,10 @@ export async function isOnGitHub(
 	return code === 0;
 }
 
+/** Whether everybody can see the project. Its owner can change that any time. */
+export const isPublic = async ({ client }: Project) =>
+	!(await client.get("", z.object({ private: z.boolean() }))).private;
+
 /** What a file says on the default branch, which is what the factory goes by. */
 export const readOnGitHub = ({ git, branch }: Project, path: string) =>
 	git.read("show", `origin/${branch}:${path}`);

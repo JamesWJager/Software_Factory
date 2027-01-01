@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { authorizingLabel } from "../../../../adapters/github/src/issues.js";
+import { readResources } from "../../../../adapters/github/src/provisioning.js";
+import { ticketOfBranch } from "../../../../adapters/github/src/pulls.js";
 import {
 	type ProjectConfig,
 	parseProjectConfig,
@@ -7,70 +9,78 @@ import {
 import { mergeCheck } from "../../../../packages/contracts/src/index.js";
 import { readCompatibility } from "../../../../packages/distribution/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
-import type { TicketState } from "../../../../packages/lifecycle/src/index.js";
-import { startTicket } from "./first-ticket.js";
+import { chooseTicket } from "./first-ticket.js";
 import { follow } from "./follow.js";
 import { offerRule } from "./merge-rule.js";
-import { type Project, readOnGitHub } from "./project.js";
-import { isRuleOn } from "./settings.js";
+import {
+	fetchBranch,
+	isPublic,
+	type Project,
+	readOnGitHub,
+} from "./project.js";
 import {
 	issueSchema,
 	lastStepChoice,
 	numbers,
-	pullsFor,
 	ticketsAtStart,
 } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
-/**
- * Whether the merge rule would have let a ticket's change in: the review App that
- * the rule waits for reported on it, and it was merged. Without a review App
- * there is no such rule.
- */
-async function hasPassed(
-	project: Project,
-	ticket: number,
-	reviewApp: number | undefined,
+/** Whether an App reported on a commit that it may be merged. */
+async function hasReported(
+	{ client }: Project,
+	commit: string,
+	reviewApp: number,
 ) {
-	if (reviewApp === undefined) return true;
-	for (const { merged_at, head } of await pullsFor(project, ticket)) {
-		if (!merged_at) continue;
-		const { check_runs: runs } = await project.client.get(
-			`/commits/${head.sha}/check-runs?check_name=${encodeURIComponent(mergeCheck)}`,
-			z.object({
-				check_runs: z.array(
-					z.object({
-						conclusion: z.string().nullable(),
-						app: z.object({ id: z.number() }).nullish(),
-					}),
-				),
-			}),
-		);
-		if (
-			runs.some(
-				({ conclusion, app }) =>
-					conclusion === "success" && app?.id === reviewApp,
-			)
-		)
-			return true;
-	}
-	return false;
+	const { check_runs: runs } = await client.get(
+		`/commits/${commit}/check-runs?check_name=${encodeURIComponent(mergeCheck)}`,
+		z.object({
+			check_runs: z.array(
+				z.object({
+					conclusion: z.string().nullable(),
+					app: z.object({ id: z.number() }).nullish(),
+				}),
+			),
+		}),
+	);
+	return runs.some(
+		({ conclusion, app }) => conclusion === "success" && app?.id === reviewApp,
+	);
 }
 
-/** A ticket that went all the way, read from GitHub and not remembered. */
+/**
+ * A ticket that went all the way, read from GitHub and not remembered: its pull
+ * request is merged, and the factory or a person closed it as completed. The
+ * merge rule waits for the review App, so with one, that App has to have reported
+ * on the pull request too.
+ */
 async function findWorked(project: Project, reviewApp: number | undefined) {
-	const state: TicketState = "completed";
+	// An older ticket is not found. A new one then shows the same.
 	const closed = await project.client.get(
-		`/issues?state=closed&labels=${state}&per_page=20`,
-		z.array(issueSchema),
+		"/pulls?state=closed&sort=updated&direction=desc&per_page=100",
+		z.array(
+			z.object({
+				merged_at: z.string().nullable(),
+				head: z.object({
+					ref: z.string(),
+					sha: z.string(),
+					repo: z.object({ full_name: z.string() }).nullish(),
+				}),
+			}),
+		),
 	);
-	for (const { number, state_reason, pull_request } of closed)
-		if (
-			!pull_request &&
-			state_reason === "completed" &&
-			(await hasPassed(project, number, reviewApp))
-		)
-			return number;
+	for (const { merged_at, head } of closed) {
+		const ticket = ticketOfBranch(head.ref);
+		if (!merged_at || ticket === undefined) continue;
+		if (head.repo?.full_name !== project.repository) continue;
+		if (reviewApp && !(await hasReported(project, head.sha, reviewApp)))
+			continue;
+		const { state_reason } = await project.client.get(
+			`/issues/${ticket}`,
+			issueSchema,
+		);
+		if (state_reason === "completed") return ticket;
+	}
 	return undefined;
 }
 
@@ -85,12 +95,60 @@ function checkOwnLimits(walk: Walk, factory: string, config: ProjectConfig) {
 	walk.show(
 		`https://github.com/${factory}/blob/main/docs/installation.md#set-the-factory-up-on-its-own-repository`,
 	);
-	if (config.securityProfile === "enterprise" && config.autonomyLevel <= 3)
-		return true;
+	if (config.securityProfile === "enterprise") return true;
 	walk.warn(
-		"Before a ticket can start here, every change has to need your approval. Go through the setup again. In step 1, type the number of Security and answer enterprise, and keep level 3.",
+		"Before a ticket can start here, every change has to need your approval.",
 	);
 	return false;
+}
+
+/** What GitHub has now, because an answer or a ticket can take hours. */
+async function readConfig(project: Project) {
+	await fetchBranch(project);
+	return parseProjectConfig(await readOnGitHub(project, configPath));
+}
+const reviewAppOf = ({ autonomyLevel, identities }: ProjectConfig) =>
+	autonomyLevel >= 3 ? identities.review?.appId : undefined;
+const again = `start this guide again and choose "${lastStepChoice}"`;
+
+/** Leads to a ticket that worked. Returns what is left when none has yet. */
+async function tryTicket(
+	walk: Walk,
+	project: Project,
+	config: ProjectConfig,
+): Promise<string[]> {
+	const reviewApp = reviewAppOf(config);
+	const { ruleset } = await readResources(project.client);
+	const canOffer =
+		reviewApp && typeof ruleset === "object" && !ruleset.isActive;
+	const offer = canOffer ? ["After that, I offer you the merge rule."] : [];
+	const { goesOn, asking } = await ticketsAtStart(project, config);
+	const begun = [...goesOn, ...asking];
+	walk.say(
+		begun.length
+			? `These tickets are approved or under way already: ${numbers(begun)}.`
+			: "A first small ticket shows whether everything works. You see every word of it before it starts.",
+	);
+	const ticket = await chooseTicket(
+		{ walk, project, config, isPublic: await isPublic(project) },
+		begun,
+	);
+	if (ticket === undefined)
+		return [
+			begun.length
+				? `When one of the tickets ${numbers(begun)} is done, ${again}.`
+				: `Start with one small ticket. When you are ready, ${again}. Or write it on GitHub and give it the label ${authorizingLabel}. From then on it costs money, up to your limits.`,
+			...offer,
+		];
+	const isDone = await follow(walk, project, ticket, reviewApp !== undefined);
+	if (!isDone) return [`When ticket #${ticket} is done, ${again}.`, ...offer];
+	if ((await findWorked(project, reviewApp)) !== undefined) return [];
+	walk.warn(
+		reviewApp
+			? `I found no merged pull request of the factory on which your review App reported "${mergeCheck}". The rule waits for that, so I don't offer it yet.`
+			: "I found no merged pull request of the factory for it, so it does not show yet that everything works.",
+	);
+	return [`Try another small ticket. For that, ${again}.`, ...offer];
 }
 
 /**
@@ -103,68 +161,32 @@ export async function takeLastStep(
 	project: Project,
 	factoryRoot: string,
 ): Promise<string[]> {
-	const config = parseProjectConfig(await readOnGitHub(project, configPath));
+	const config = await readConfig(project);
 	if (config.autonomyLevel < 2) {
 		walk.say(
 			"You chose that the factory only plans, so it works on no ticket.",
 		);
-		return [];
+		return [
+			"If it should work on tickets, go through the setup again and choose level 2 or 3 in step 1.",
+		];
 	}
 	const { repository: factory } = readCompatibility(factoryRoot);
 	const isFactory = factory.toLowerCase() === project.repository.toLowerCase();
-	const { private: isPrivate } = await project.client.get(
-		"",
-		z.object({ private: z.boolean() }),
-	);
-	const reviewApp =
-		config.autonomyLevel >= 3 ? config.identities.review?.appId : undefined;
 
-	let worked = await findWorked(project, reviewApp);
+	const worked = await findWorked(project, reviewAppOf(config));
 	if (worked === undefined) {
-		const again = `start this guide again and choose "${lastStepChoice}"`;
-		const offer =
-			reviewApp === undefined || (await isRuleOn(project))
-				? ""
-				: " I also offer you the merge rule then.";
 		if (isFactory && !checkOwnLimits(walk, factory, config))
-			return [`Set the profile enterprise. After that, ${again}.`];
-		const { goesOn } = await ticketsAtStart(project, config);
-		// One that waits for an answer goes on too, once somebody gives it.
-		const asking = await project.client.get(
-			`/issues?state=open&labels=${"needs-info" satisfies TicketState}`,
-			z.array(issueSchema),
-		);
-		const begun = [...goesOn, ...asking.map(({ number }) => number)];
-		const [underway] = begun;
-		let ticket: number | undefined;
-		if (underway === undefined) {
-			walk.say(
-				"A first small ticket shows whether everything works. You see every word of it before it starts.",
-			);
-			ticket = await startTicket(walk, project, config, !isPrivate);
-			if (ticket === undefined)
-				return [
-					`Start with one small ticket. When you are ready, ${again}. Or write it on GitHub and give it the label ${authorizingLabel}. From then on it costs money, up to your limits.${offer}`,
-				];
-		} else {
-			walk.say(`Already approved or under way: ${numbers(begun)}.`);
-			if (await walk.confirm(`Should I follow #${underway} until it is done?`))
-				ticket = underway;
-		}
-		if (ticket !== undefined && (await follow(walk, project, ticket))) {
-			if (await hasPassed(project, ticket, reviewApp)) worked = ticket;
-			else
-				walk.warn(
-					`I found no merged pull request for it on which your review App reported "${mergeCheck}". The rule waits for that, so I don't offer it yet.`,
-				);
-		}
-		if (worked === undefined)
-			return [`When ticket #${ticket ?? underway} is done, ${again}.${offer}`];
+			return [
+				"Go through the setup again. In step 1, type the number of Security, answer enterprise, and keep level 3.",
+			];
+		const left = await tryTicket(walk, project, config);
+		if (left.length) return left;
 	} else walk.done(`Ticket #${worked} went all the way, so the factory works`);
 
-	return reviewApp === undefined
+	const latest = await readConfig(project);
+	return reviewAppOf(latest) === undefined
 		? []
-		: offerRule(walk, project, config, { isPublic: !isPrivate, isFactory });
+		: offerRule(walk, project, latest, isFactory);
 }
 
 export function showWhatIsLeft(walk: Walk, left: string[]) {

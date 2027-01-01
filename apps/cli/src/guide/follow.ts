@@ -1,4 +1,5 @@
-import { GitHubError } from "../../../../adapters/github/src/http.js";
+import { z } from "zod";
+import { ticketOfBranch } from "../../../../adapters/github/src/pulls.js";
 import {
 	type TicketState,
 	ticketStates,
@@ -8,26 +9,40 @@ import {
 	type Issue,
 	issueSchema,
 	lastStepChoice,
-	pullsFor,
 	ticketPage,
+	whenAway,
 } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 const stateOf = ({ labels }: Issue) => {
-	const states = labels.flatMap(({ name }) =>
-		Object.hasOwn(ticketStates, name) ? [name as TicketState] : [],
-	);
+	const states = labels.flatMap(({ name }) => {
+		const state = name.toLowerCase();
+		return Object.hasOwn(ticketStates, state) ? [state as TicketState] : [];
+	});
 	// The factory adds the next state before it takes the last one away.
 	return states.length === 1 ? states[0] : undefined;
 };
-/** What each state of a ticket means for somebody who waits for it. */
-const news: Record<TicketState, { text: string; isYours?: true }> = {
-	"needs-triage": { text: "The factory looks at the ticket." },
+
+/**
+ * What a state means for somebody who waits for it, and the page where it is
+ * their turn.
+ */
+type News = { text: string; page?: "ticket" | "pull request" };
+const merge: News = {
+	text: "It is ready for you. Look at the change, and merge it here. It can take the factory up to an hour to notice:",
+	page: "pull request",
+};
+const news: Record<Exclude<TicketState, "completed">, News> = {
+	"needs-triage": {
+		text: "The factory looks at the ticket. If this does not change, it wants your approval again, and a comment on the ticket says why.",
+	},
 	"needs-info": {
 		text: "The factory has a question. Answer it in a comment on the ticket:",
-		isYours: true,
+		page: "ticket",
 	},
-	"ready-for-agent": { text: "It waits for an agent." },
+	"ready-for-agent": {
+		text: "It waits for an agent. If that takes more than a few minutes, look for a comment on the ticket that says why.",
+	},
 	blocked: { text: "It waits until another ticket is done." },
 	"in-progress": {
 		text: "An agent writes the change. This can take a while.",
@@ -37,89 +52,94 @@ const news: Record<TicketState, { text: string; isYours?: true }> = {
 		text: "The checks found something, and the agent corrects it.",
 	},
 	"needs-approval": {
-		text: "It needs your approval. Look at the change, and approve it in a review here:",
-		isYours: true,
+		text: "It needs your approval. Look at the change, and approve it in a review here. Then write any comment there, so that the factory notices at once:",
+		page: "pull request",
 	},
-	"ready-to-merge": {
-		text: "It is ready. Look at the change, and merge it here:",
-		isYours: true,
-	},
+	"ready-to-merge": merge,
 	verifying: {
 		text: "It is merged. The factory checks your branch once more.",
 	},
-	completed: { text: "It is done." },
 	"ready-for-human": {
-		text: "The factory could not finish it. The comments on the ticket say why, and what you can do:",
-		isYours: true,
+		text: "The factory needs you to take over. The last comment on the ticket says why, and what you can do:",
+		page: "ticket",
 	},
 };
-const pause = 20_000;
-/**
- * Two hours. An agent may take 90 minutes, and where GitHub reports no merge to
- * the factory, it looks once an hour.
- */
-const patience = 360;
 
-/** Follows a ticket until it is done. Returns false when it stops before that. */
-export async function follow(walk: Walk, project: Project, ticket: number) {
-	const { client } = project;
+/** The open pull request of the factory for a ticket, or else the ticket. */
+async function changePage(project: Project, ticket: number) {
+	const open = await project.client.list(
+		"/pulls?state=open",
+		z.object({ number: z.number(), head: z.object({ ref: z.string() }) }),
+	);
+	const pull = open.find(({ head }) => ticketOfBranch(head.ref) === ticket);
+	return pull
+		? `https://github.com/${project.repository}/pull/${pull.number}`
+		: ticketPage(project, ticket);
+}
+
+const minute = 60_000;
+const pause = minute / 3;
+/**
+ * An agent may take 90 minutes, and where GitHub reports no merge to the factory,
+ * it looks once an hour.
+ */
+const patience = 120 * minute;
+
+/**
+ * Follows a ticket until it is done: the factory completed it, or a person checked
+ * the work and closed it. Returns false when it stops before that.
+ */
+export async function follow(
+	walk: Walk,
+	project: Project,
+	ticket: number,
+	isReviewed: boolean,
+) {
 	const page = ticketPage(project, ticket);
 	walk.say(`I follow ticket #${ticket} here. You find it on this page:`);
 	walk.show(page);
 	walk.say(
 		`You can stop with Ctrl+C whenever you like. The factory goes on without this window. Start the guide again later, and choose "${lastStepChoice}".`,
 	);
-	let last: TicketState | undefined;
-	let hasStarted = false;
-	for (let looks = 0; looks < patience; looks++) {
-		const found = await client
+
+	/** Says what is new. Returns the state it told about, to compare later. */
+	async function tell(state: Exclude<TicketState, "completed">) {
+		// Below level 3, nobody but the person looks at the change.
+		const { text, page: where } =
+			state === "in-review" && !isReviewed ? merge : news[state];
+		const address =
+			where === "pull request" ? await changePage(project, ticket) : page;
+		walk.say(text);
+		if (where) walk.show(address);
+		return state;
+	}
+
+	let told: TicketState | undefined;
+	for (let waited = 0; waited < patience; waited += pause) {
+		const found = await project.client
 			.get(`/issues/${ticket}`, issueSchema)
-			.catch((error: unknown) => {
-				// A connection can be gone for a while. The ticket does not mind.
-				if (
-					error instanceof GitHubError &&
-					["unavailable", "rate-limited"].includes(error.kind)
-				)
-					return undefined;
-				throw error;
-			});
+			.catch(whenAway);
 		const state = found && stateOf(found);
-		if (state && state !== last) {
-			last = state;
-			looks = 0;
-			const { text, isYours } = news[state];
-			if (state === "completed") walk.done(`Ticket #${ticket} is done`);
-			else
-				walk.say(
-					state === "ready-for-agent" && hasStarted
-						? "It waits for an agent again. A comment on the ticket says why."
-						: text,
-				);
-			if (isYours) {
-				const isChange = ["needs-approval", "ready-to-merge"].includes(state);
-				const pull = isChange
-					? (await pullsFor(project, ticket)).find(
-							(found) => found.state === "open",
-						)
-					: undefined;
-				walk.show(
-					pull
-						? `https://github.com/${project.repository}/pull/${pull.number}`
-						: page,
-				);
-			}
-			hasStarted ||= state === "in-progress";
-			if (state === "ready-for-human") return false;
-		}
 		if (found?.state === "closed") {
-			if (state === "completed") return true;
-			if (found.state_reason !== "completed") {
+			const isDone = found.state_reason === "completed";
+			if (isDone && (state === "completed" || state === "ready-for-human")) {
+				walk.done(`Ticket #${ticket} is done`);
+				return true;
+			}
+			if (!isDone) {
 				walk.warn(`Somebody closed ticket #${ticket} before it was done.`);
 				return false;
 			}
 		}
+		if (state && state !== "completed" && state !== told) {
+			// What can't be read now is told at the next look.
+			told = (await tell(state).catch(whenAway)) ?? told;
+			if (told === state) waited = 0;
+		}
 		await walk.machine.wait(pause);
 	}
-	walk.say("Nothing has changed for two hours, so I stop looking.");
+	walk.say(
+		`Nothing has changed for ${patience / minute / 60} hours, so I stop looking.`,
+	);
 	return false;
 }

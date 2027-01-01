@@ -1,13 +1,13 @@
 import { z } from "zod";
+import { GitHubError } from "../../../../adapters/github/src/http.js";
 import { authorizationReader } from "../../../../adapters/github/src/issues.js";
-import { branchOf } from "../../../../adapters/github/src/pulls.js";
 import type { ProjectConfig } from "../../../../packages/config/src/index.js";
 import type { TicketState } from "../../../../packages/lifecycle/src/index.js";
 import { type Project, pages } from "./project.js";
 
+export const lastStep = "Your first ticket and the merge rule";
 /** What somebody picks who comes back after the setup. */
-export const lastStepChoice =
-	"Go on with the last step: your first ticket and the merge rule";
+export const lastStepChoice = `Go on with the last step: ${lastStep.toLowerCase()}`;
 
 export const issueSchema = z.object({
 	number: z.number(),
@@ -23,20 +23,29 @@ export type Issue = z.infer<typeof issueSchema>;
 export const ticketPage = (project: Project, ticket: number) =>
 	`${pages(project).issues}/${ticket}`;
 
-/** The factory's pull requests for a ticket, before any repair of it. */
-export const pullsFor = ({ client }: Project, ticket: number) =>
-	client.list(
-		`/pulls?state=all&head=${client.owner}:${branchOf({ ticket })}`,
-		z.object({
-			number: z.number(),
-			state: z.string(),
-			merged_at: z.string().nullable(),
-			head: z.object({ sha: z.string() }),
-		}),
-	);
+/** A connection can be gone for a while, and a later look tells the same. */
+export function whenAway(error: unknown): undefined {
+	const isAway =
+		error instanceof GitHubError &&
+		["unavailable", "rate-limited"].includes(error.kind);
+	if (!isAway) throw error;
+}
+
+/**
+ * Who approved a ticket, as the factory sees it. The guide does not know the name
+ * of the engineering App, so it ignores what any bot did to the label.
+ */
+export const approvalReader = (
+	{ client }: Project,
+	{ authorization }: ProjectConfig,
+) =>
+	authorizationReader(client, {
+		isOwn: ({ type }) => type === "Bot",
+		viaApps: authorization?.viaApps,
+	});
 
 /** States in which the factory goes on with a ticket by itself. */
-const underway: TicketState[] = [
+const goingOn: TicketState[] = [
 	"ready-for-agent",
 	"blocked",
 	"in-progress",
@@ -51,38 +60,37 @@ export const numbers = (tickets: number[]) =>
 
 /**
  * Open tickets the factory finds when it starts: those it goes on with, which
- * costs money, and new ones that nobody has approved, which start no agent.
+ * costs money, those that wait for an answer first, and new ones that nobody has
+ * approved, which start no agent.
  */
-export async function ticketsAtStart(
-	{ client }: Project,
-	{ authorization }: ProjectConfig,
-) {
-	const issue = z.object({
-		number: z.number(),
-		labels: z.array(z.object({ name: z.string() })),
-		pull_request: z.unknown().optional(),
-	});
+export async function ticketsAtStart(project: Project, config: ProjectConfig) {
 	const withLabel = async (state: TicketState) =>
-		(await client.list(`/issues?state=open&labels=${state}`, issue))
-			.filter(
-				(found) =>
-					!found.pull_request &&
-					found.labels.some(({ name }) => name === state),
+		(
+			await project.client.list(
+				`/issues?state=open&labels=${state}`,
+				issueSchema,
 			)
+		)
+			.filter((found) => !found.pull_request)
 			.map(({ number }) => number);
 	const inOrder = (found: Iterable<number>) =>
 		[...new Set(found)].sort((a, b) => a - b);
 	// An approval can be older than the last words of a ticket. The factory then
 	// asks again, but this warns about it all the same.
-	const approval = authorizationReader(client, {
-		isOwn: ({ type }) => type === "Bot",
-		viaApps: authorization?.viaApps,
-	});
-	const goesOn = new Set((await Promise.all(underway.map(withLabel))).flat());
+	const approval = approvalReader(project, config);
+	const goesOn = new Set((await Promise.all(goingOn.map(withLabel))).flat());
 	const untouched: number[] = [];
 	for (const number of await withLabel("needs-triage"))
 		if (goesOn.has(number)) continue;
 		else if (await approval(number)) goesOn.add(number);
 		else untouched.push(number);
-	return { goesOn: inOrder(goesOn), untouched: inOrder(untouched) };
+	const asking: number[] = [];
+	// Many projects use this label for issues that are not the factory's.
+	for (const number of await withLabel("needs-info"))
+		if (!goesOn.has(number) && (await approval(number))) asking.push(number);
+	return {
+		goesOn: inOrder(goesOn),
+		asking: inOrder(asking),
+		untouched: inOrder(untouched),
+	};
 }

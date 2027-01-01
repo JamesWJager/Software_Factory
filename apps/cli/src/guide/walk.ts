@@ -59,6 +59,15 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 		}
 	}
 
+	/**
+	 * For a yes that spends money or changes who can merge. Somebody may have typed
+	 * while the guide was busy, and that must not answer a question they never saw.
+	 */
+	async function decide(question: string): Promise<boolean> {
+		await terminal.dropTyped();
+		return confirm(question);
+	}
+
 	/** The one approval of something exact. `details` shows all of it. */
 	async function approve(question: string, details: () => string) {
 		for (;;) {
@@ -151,6 +160,7 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 		ask,
 		pause,
 		confirm,
+		decide,
 		approve,
 		choose,
 		orType,

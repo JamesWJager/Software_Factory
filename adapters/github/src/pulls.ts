@@ -64,7 +64,7 @@ type Subject = Pick<
 	"ticket" | "pastMerges" | "authorizedBy" | "authorizedVia"
 >;
 /** One branch per ticket, and another for a fix after each merge. */
-export function branchOf({ ticket, pastMerges = [] }: Subject) {
+function branchOf({ ticket, pastMerges = [] }: Subject) {
 	const round = pastMerges.length + 1;
 	return `factory/ticket-${ticket}${round > 1 ? `-${round}` : ""}`;
 }

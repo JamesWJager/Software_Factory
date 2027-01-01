@@ -443,7 +443,7 @@ export class FakeGitHub {
 			const found = issue(n) ?? this.pulls.get(Number(n));
 			if (!found?.labels?.some((label) => label.name === name))
 				return { status: 404, body: { message: "Label does not exist" } };
-			this.label(found.number, name, this.writer, "unlabeled");
+			this.label(found.number, name, this.writer, "unlabeled", this.writesVia);
 			return { body: found.labels };
 		});
 		this.route("GET", "/issues/:n/comments", ([n]) => ({
@@ -680,6 +680,17 @@ export class FakeGitHub {
 						.filter((pull) => pull.state === "open")
 						.reverse()
 						.map((pull) => ({ labels: [], ...inList(pull) }))
+						.map((pull) => ({
+							...pull,
+							head: { repo: { full_name: this.repository }, ...pull.head },
+						})),
+				};
+			if (query.get("state") === "closed" && !query.has("head"))
+				return {
+					body: [...this.pulls.values()]
+						.filter((pull) => pull.state === "closed")
+						.reverse()
+						.map(inList)
 						.map((pull) => ({
 							...pull,
 							head: { repo: { full_name: this.repository }, ...pull.head },
@@ -982,7 +993,9 @@ export class FakeGitHub {
 			const ruleset = this.rulesets.find((other) => other.id === Number(id));
 			if (!ruleset) return notFound;
 			if (!this.keepsRules) ruleset.rules = [];
-			return { body: Object.assign(ruleset, body) };
+			return {
+				body: Object.assign(ruleset, body, { updated_at: this.now }),
+			};
 		});
 		this.route("GET", "/actions/permissions", () => ({
 			body: { enabled: this.actionsEnabled },

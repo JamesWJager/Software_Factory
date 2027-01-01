@@ -36,6 +36,21 @@ it("asks one question after the other", async () => {
 	expect(shown()).toContain("Your name?");
 });
 
+it("lets nothing answer that was typed before the question", async () => {
+	const { input, terminal } = window();
+	input.write("yes\n");
+	// Answers from a file or another program wait on purpose.
+	await terminal.dropTyped();
+	expect(await terminal.ask("Sure?")).toBe("yes");
+
+	Object.assign(input, { isTTY: true });
+	input.write("yes\n");
+	await terminal.dropTyped();
+	const question = terminal.ask("Really?");
+	input.write("no\n");
+	expect(await question).toBe("no");
+});
+
 it("hides a secret, and shows the next answer again", async () => {
 	const { input, terminal, shown } = window();
 	const secret = terminal.askSecret("Paste it:");

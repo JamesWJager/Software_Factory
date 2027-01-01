@@ -32,7 +32,7 @@ import {
 	saveSecret,
 	turnRuleOff,
 } from "./settings.js";
-import { numbers, ticketsAtStart } from "./tickets.js";
+import { lastStep, numbers, ticketsAtStart } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 export type Factory = { root: string; revision: string };
@@ -299,7 +299,7 @@ const stages = [
 	"Your Claude key",
 	"Put the factory into your project",
 	"Try it",
-	"Your first ticket and the merge rule",
+	lastStep,
 ] as const;
 
 export async function setUp(walk: Walk, project: Project, factory: Factory) {
@@ -334,7 +334,7 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		await turnRuleOff(
 			walk,
 			project,
-			"It waits for a factory that is not there yet, so it would block the setup. We turn it on again at the end.",
+			"It waits for a factory that is not there yet, so it would block the setup. I offer to turn it on again once a ticket has worked.",
 		);
 	await prepareGitHub(walk, project, choices.config);
 
@@ -392,6 +392,10 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		? await tryFactory(walk, project)
 		: undefined;
 
+	if (passed === undefined)
+		walk.warn(
+			"You skipped the test, so nobody knows yet whether the saved keys of the Apps work.",
+		);
 	let left: string[] = [];
 	if (passed !== false) {
 		start(7);
@@ -401,10 +405,6 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	walk.heading(
 		passed === false ? "Almost there" : "Your software factory is set up",
 	);
-	if (passed === undefined)
-		walk.warn(
-			"You skipped the test, so nobody knows yet whether the saved keys of the Apps work.",
-		);
 	if (passed === false)
 		walk.say(
 			"Start this guide again when that is fixed. After the test passes, I help you with your first ticket.",

@@ -1,15 +1,24 @@
 import { z } from "zod";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
-import {
-	authorizationReader,
-	authorizingLabel,
-} from "../../../../adapters/github/src/issues.js";
+import { authorizingLabel } from "../../../../adapters/github/src/issues.js";
 import type { ProjectConfig } from "../../../../packages/config/src/index.js";
 import { type Project, pages } from "./project.js";
-import { type Issue, issueSchema, ticketPage } from "./tickets.js";
+import {
+	approvalReader,
+	type Issue,
+	issueSchema,
+	ticketPage,
+	whenAway,
+} from "./tickets.js";
 import type { Walk } from "./walk.js";
 
 type Draft = { title: string; body: string };
+type Start = {
+	walk: Walk;
+	project: Project;
+	config: ProjectConfig;
+	isPublic: boolean;
+};
 
 const suggestions: (Draft & { file: RegExp })[] = [
 	{
@@ -42,9 +51,10 @@ async function suggestTicket({ git, branch }: Project) {
 		...["ls-tree", "--name-only", `origin/${branch}`, "./"],
 		...[".github/", "docs/"],
 	);
-	return suggestions.find(
+	const found = suggestions.find(
 		({ file }) => !files.split("\n").some((path) => file.test(path)),
 	);
+	return found && { title: found.title, body: found.body };
 }
 
 async function writeTicket(walk: Walk): Promise<Draft> {
@@ -124,37 +134,42 @@ const spending = ({ budgets }: ProjectConfig) => {
 	}.`;
 };
 
-/** Sets the label as the person, and makes sure that it counts as theirs. */
-async function authorize(
-	walk: Walk,
-	project: Project,
-	config: ProjectConfig,
+/**
+ * Sets the label as the person, and makes sure that it counts as theirs. Once it
+ * may be there, nothing that fails here hides that the ticket has started.
+ */
+async function approveTicket(
+	{ walk, project, config }: Start,
 	{ number, labels }: Issue,
 ) {
 	const { client } = project;
 	const path = `/issues/${number}/labels`;
 	// GitHub records nothing when somebody adds a label that is there.
-	if (labels.some(({ name }) => name === authorizingLabel))
-		await client.send(
-			...(["DELETE", `${path}/${authorizingLabel}`, undefined] as const),
-			z.unknown(),
-		);
-	await client.send("POST", path, { labels: [authorizingLabel] }, z.unknown());
-	const authorization = authorizationReader(client, {
-		isOwn: ({ type }) => type === "Bot",
-		viaApps: config.authorization?.viaApps,
-	});
+	for (const { name } of labels)
+		if (name.toLowerCase() === authorizingLabel)
+			await client.send(
+				...(["DELETE", `${path}/${encodeURIComponent(name)}`] as const),
+				...([undefined, z.unknown()] as const),
+			);
+	await client
+		.send("POST", path, { labels: [authorizingLabel] }, z.unknown())
+		.catch((error: unknown) => {
+			// Without an answer, GitHub may have done it.
+			if (!(error instanceof GitHubError && error.mayHaveSucceeded))
+				throw error;
+		});
+	const approval = approvalReader(project, config);
 	await walk.untilFixed(async () => {
 		// GitHub may need a moment until it shows who did it.
 		for (let look = 0; look < 6; look++) {
-			if (await authorization(number)) return undefined;
+			if (await approval(number).catch(whenAway)) return undefined;
 			await walk.machine.wait(5_000);
 		}
 		return {
-			text: "GitHub does not show the label as added by you, so the factory does not count it. That happens when your sign-in belongs to an App.",
+			text: `GitHub does not show me yet that you added the label ${authorizingLabel} to #${number}. Either GitHub is slow, or your sign-in belongs to an App, and then the factory does not count it.`,
 			steps: [
-				`Take the label ${authorizingLabel} off the ticket, if it is there.`,
-				"Add it again on the page.",
+				"Look at the ticket on the page. If the label is missing, add it there.",
+				"If it says that you added it with an App, take it off and add it there yourself.",
 			],
 			page: ticketPage(project, number),
 		};
@@ -167,14 +182,8 @@ const show = (walk: Walk, { title, body }: Draft) => {
 };
 
 /** Creates and approves a ticket after one yes to its exact words. */
-async function startNew(
-	walk: Walk,
-	project: Project,
-	config: ProjectConfig,
-	draft: Draft,
-	isPublic: boolean,
-) {
-	const { client } = project;
+async function startNew(start: Start, draft: Draft) {
+	const { walk, project, config, isPublic } = start;
 	walk.say("This is the ticket:");
 	show(walk, draft);
 	if (isPublic)
@@ -183,28 +192,27 @@ async function startNew(
 		`I create it with the label ${authorizingLabel}, and the factory starts on it. ${spending(config)}`,
 	);
 	if (
-		!(await walk.confirm(
+		!(await walk.decide(
 			"Should I create this ticket and let the factory start?",
 		))
 	)
 		return undefined;
-	const made = await client.send("POST", "/issues", draft, issueSchema);
-	await authorize(walk, project, config, made);
+	const made = await project.client.send("POST", "/issues", draft, issueSchema);
+	await approveTicket(start, made);
 	return made.number;
 }
 
 /** Approves a ticket that exists, after a yes to its exact words. */
-async function startExisting(
-	walk: Walk,
-	project: Project,
-	config: ProjectConfig,
-) {
+async function startExisting(start: Start) {
+	const { walk, project, config } = start;
 	const { client } = project;
 	const picked = await pickTicket(walk, project);
 	if (!picked) return undefined;
 	const { number } = picked;
+	const read = () => client.get(`/issues/${number}`, issueSchema);
 	for (let ticket = picked; ; ) {
 		const { title, body, user } = ticket;
+		const isSame = (now: Issue) => now.title === title && now.body === body;
 		walk.say(
 			`This is ticket #${number}, by ${user?.login ?? "somebody who is gone"}. Read all of it, because the agents do what it says:`,
 		);
@@ -212,59 +220,96 @@ async function startExisting(
 		walk.say(
 			`I give it the label ${authorizingLabel}, and the factory starts on it. ${spending(config)}`,
 		);
-		if (!(await walk.confirm(`Should the factory start on #${number}?`)))
+		if (!(await walk.decide(`Should the factory start on #${number}?`)))
 			return undefined;
 		// Somebody can change it while the person reads.
-		const now = await client.get(`/issues/${number}`, issueSchema);
-		if (now.title === title && now.body === body && now.state === "open") {
-			await authorize(walk, project, config, now);
-			return number;
+		ticket = await read();
+		if (ticket.state !== "open") {
+			walk.warn("Somebody closed the ticket just now.");
+			return undefined;
 		}
-		walk.warn("Somebody changed the ticket just now.");
-		if (now.state !== "open") return undefined;
-		ticket = now;
+		if (isSame(ticket)) {
+			await approveTicket(start, ticket);
+			// The label covers the words of that moment, whoever wrote them.
+			const approved = await read().catch(whenAway);
+			if (!approved || isSame(approved)) return number;
+			ticket = approved;
+			await client
+				.send(
+					"DELETE",
+					`/issues/${number}/labels/${authorizingLabel}`,
+					undefined,
+					z.unknown(),
+				)
+				.catch((error: unknown) => {
+					// The factory takes it off when it starts.
+					const isGone =
+						error instanceof GitHubError && error.kind === "not-found";
+					if (!isGone) throw error;
+				});
+			walk.warn(
+				"Somebody changed the ticket while I added the label, so I took the label off again. If an agent works on it already, close the ticket to stop that:",
+			);
+			walk.show(ticketPage(project, number));
+		} else walk.warn("Somebody changed the ticket just now.");
 	}
 }
 
-/** Helps to start one ticket. Nothing when the person leaves it for later. */
-export async function startTicket(
-	walk: Walk,
-	project: Project,
-	config: ProjectConfig,
-	isPublic: boolean,
-) {
+/**
+ * Lets the person choose a ticket to follow: one that is under way, or one that
+ * starts after a yes to its words. Nothing when they leave it for later.
+ */
+export async function chooseTicket(
+	start: Start,
+	begun: number[],
+): Promise<number | undefined> {
+	const { walk, project } = start;
 	const suggestion = await suggestTicket(project);
 	const open = await project.client.get(
 		"/issues?state=open&per_page=100",
 		z.array(issueSchema),
 	);
-	const ways: [string, (() => Promise<number | undefined>) | undefined][] = [];
-	const begin = (draft: Draft) =>
-		startNew(walk, project, config, draft, isPublic);
-	if (suggestion)
-		ways.push([
-			`With a small ticket that I suggest: "${suggestion.title}"`,
-			() => begin({ title: suggestion.title, body: suggestion.body }),
-		]);
-	ways.push([
-		"With a small ticket of your own. I ask you for it, and write it down",
-		async () => begin(await writeTicket(walk)),
-	]);
-	if (open.some((issue) => !issue.pull_request))
-		ways.push([
-			"With a ticket that is on GitHub already",
-			() => startExisting(walk, project, config),
-		]);
-	ways.push(["Not now", undefined]);
+	const others = open.filter(
+		({ number, pull_request }) => !pull_request && !begun.includes(number),
+	);
+	type Way = { text: string; go?: () => Promise<number | undefined> };
+	const ways: Way[] = [
+		// The latest ones, because the menu takes one digit.
+		...begun.slice(-5).map((ticket) => ({
+			text: `Follow #${ticket}, which is approved or under way already`,
+			go: async () => ticket,
+		})),
+		...(suggestion
+			? [
+					{
+						text: `Start a small ticket that I suggest: "${suggestion.title}"`,
+						go: () => startNew(start, suggestion),
+					},
+				]
+			: []),
+		{
+			text: "Start a small ticket of your own. I ask you for it, and write it down",
+			go: async () => startNew(start, await writeTicket(walk)),
+		},
+		...(others.length
+			? [
+					{
+						text: "Start a ticket that is on GitHub already",
+						go: () => startExisting(start),
+					},
+				]
+			: []),
+		{ text: "Not now" },
+	];
 	for (;;) {
 		const answer = await walk.choose(
-			"How do you want to start?",
-			ways.map(([text]) => text),
+			"What do you want to do?",
+			ways.map(({ text }) => text),
 		);
-		const way = ways[answer]?.[1];
-		if (!way) return undefined;
+		const go = ways[answer]?.go;
+		if (!go) return undefined;
 		try {
-			const ticket = await way();
+			const ticket = await go();
 			if (ticket !== undefined) return ticket;
 		} catch (error) {
 			if (!(error instanceof GitHubError)) throw error;

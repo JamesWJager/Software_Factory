@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	type Answer,
+	beforeLastStep,
 	claude,
+	comeBack,
 	engineering,
 	everything,
 	files,
 	GuideWorld,
 	github,
 	later,
+	pick,
 	suggested,
 	test,
 } from "../../../../tests/support/guide-world.js";
@@ -23,40 +26,30 @@ beforeEach(() => {
 });
 afterEach(() => world.remove());
 
-const setup = everything.slice(0, everything.indexOf(later));
-/** Picks a way to start, in the order the guide lists them. */
-const start = (number: string): Answer => [/number/, number];
 const create: Answer = [/create this ticket/, "yes"];
-const turnOn = (answer: string): Answer => [
-	/turn the rule .* on now/,
-	() => {
-		// No other yes may have done it.
-		expect(enforcement()).toBe("disabled");
-		return answer;
-	},
-];
-/** Picks the last step in the menu, after a setup that is done. */
-const comeBack: Answer = [/number/, "3"];
-const enforcement = () => world.github.rulesets[0]?.enforcement;
 const tickets = () => [...world.github.issues.values()];
 const made = () => tickets().at(-1)?.number ?? 0;
+/** The guide waits once for the test run of the factory, before any ticket. */
+const testRun = () => {};
 
 it("leads from the setup to a ticket that worked and an active rule", async () => {
+	const enforcement = () => world.github.rulesets[0]?.enforcement;
 	world.meanwhile.push(
-		// The test run of the factory.
-		() => {},
+		testRun,
 		() => world.move(made(), "in-progress"),
 		() => world.move(made(), "in-review"),
+		() => world.move(made(), "needs-rework"),
 		() => {
 			world.deliver(made());
-			world.move(made(), "ready-to-merge");
+			world.move(made(), "needs-approval");
 		},
+		() => world.move(made(), "ready-to-merge"),
 		() => world.move(made(), "verifying"),
 		() => world.complete(made()),
 	);
 	const { ending, text } = await world.walk(
-		...setup,
-		start("1"),
+		...beforeLastStep,
+		pick(1),
 		[
 			/create this ticket/,
 			() => {
@@ -64,15 +57,30 @@ it("leads from the setup to a ticket that worked and an active rule", async () =
 				return "yes";
 			},
 		],
-		turnOn("yes"),
+		[
+			/turn the rule .* on now/,
+			() => {
+				// No other yes did it.
+				expect(enforcement()).toBe("disabled");
+				return "yes";
+			},
+		],
 	);
 	expect(ending).toBe("finished");
 	expect(text).toContain("up to $5 of AI for this ticket");
 	expect(text).toContain("no more than $25 in a month");
 	expect(text).not.toContain("everybody can read it");
-	for (const news of ["An agent writes", "checks the change", "It is merged"])
+	for (const news of [
+		"An agent writes",
+		"The factory checks the change",
+		"the agent corrects it",
+		"approve it in a review here. Then write any comment",
+		"merge it here",
+		"It is merged",
+	])
 		expect(text).toContain(news);
-	expect(text).toContain(`https://github.com/acme/shop/pull/${900 + made()}`);
+	const page = `https://github.com/acme/shop/pull/${900 + made()}`;
+	expect(text.split(page)).toHaveLength(3);
 	expect(tickets()).toMatchObject([
 		{
 			title: "Add a README",
@@ -80,80 +88,85 @@ it("leads from the setup to a ticket that worked and an active rule", async () =
 		},
 	]);
 	expect(enforcement()).toBe("active");
-	expect(text).toContain("yours included");
-	expect(text).toContain("with the label skip-factory-review");
 	expect(text).toContain("Nothing is left to do");
 });
 
-it("creates nothing and turns nothing on without a yes", async () => {
+it("creates nothing without a yes", async () => {
 	const { ending, text } = await world.walk(
-		...setup,
-		start("1"),
+		...beforeLastStep,
+		pick(1),
 		[/create this ticket/, "no"],
-		start("3"),
+		later,
 	);
 	expect(ending).toBe("finished");
 	expect(tickets()).toEqual([]);
-	expect(enforcement()).toBe("disabled");
 	expect(text).toContain("Start with one small ticket");
-	expect(text).toContain("offer you the merge rule then");
-
-	world.github.addIssue(5);
-	world.complete(5);
-	const again = await world.walk(comeBack, turnOn("no"));
-	expect(again.text).toContain("Ticket #5 went all the way");
-	expect(again.text).toContain("is off, so a pull request can be merged");
-	expect(enforcement()).toBe("disabled");
+	expect(text).toContain("After that, I offer you the merge rule");
 });
 
 it("lets somebody stop, and goes on where the ticket is by then", async () => {
-	world.meanwhile.push(
-		() => {},
-		() => {
-			throw new Error("The window was closed");
-		},
-	);
-	await expect(world.walk(...setup, start("1"), create)).rejects.toThrow(
+	world.meanwhile.push(testRun, () => {
+		throw new Error("The window was closed");
+	});
+	await expect(world.walk(...beforeLastStep, pick(1), create)).rejects.toThrow(
 		"window was closed",
 	);
-	const [ticket] = tickets();
-	expect(ticket?.labels).toEqual([{ name: "ready-for-agent" }]);
+	expect(tickets()).toMatchObject([{ labels: [{ name: "ready-for-agent" }] }]);
 
-	// Another ticket is not offered while this one is under way.
 	world.move(made(), "needs-info");
-	world.meanwhile.push(() => world.move(made(), "in-progress"));
-	world.meanwhile.push(() => world.move(made(), "ready-for-human"));
-	const waiting = await world.walk(comeBack, [/Should I follow/, "yes"]);
-	expect(waiting.text).toContain("The factory has a question");
-	expect(waiting.text).toContain("could not finish it");
-	expect(waiting.text).toContain(`When ticket #${made()} is done, start`);
-	expect(tickets()).toHaveLength(1);
-
-	world.complete(made());
-	const { text } = await world.walk(comeBack, turnOn("yes"));
-	expect(text).toContain("went all the way");
-	expect(enforcement()).toBe("active");
-
-	const done = await world.walk(comeBack);
-	expect(done.ending).toBe("finished");
-	expect(done.text).toContain("Nothing is left to do");
+	// Labels like this one are also on things that are not the factory's.
+	const asking = { labels: [{ name: "needs-info" }] };
+	world.github.addIssue(3, asking);
+	world.github.addIssue(4, { ...asking, pull_request: {} });
+	const first = tickets()[0]?.number ?? 0;
+	world.meanwhile.push(
+		() => world.move(first, "in-progress"),
+		() => world.complete(first),
+	);
+	const { text } = await world.walk(comeBack, pick(1), [
+		/turn the rule .* on now/,
+		"no",
+	]);
+	expect(text).toContain(`approved or under way already: #${first}.`);
+	expect(text).toContain("The factory has a question");
+	expect(text).toContain(`Ticket #${first} is done`);
 });
 
 it("keeps looking while GitHub does not answer, but not for ever", async () => {
 	await world.walk(...everything);
+	world.github.addIssue(5, { labels: [{ name: "ready-for-agent" }] });
+	let isAway = false;
+	const gone = () => ({ status: 502, headers: {}, body: undefined });
+	const answer = world.machine.github;
+	world.machine.github = async (request) => (isAway ? gone() : answer(request));
 	world.meanwhile.push(
-		() => world.move(made(), "in-progress"),
 		() => {
-			for (let request = 0; request < 4; request++)
-				world.github.failures.push(() => Error("socket hang up"));
+			isAway = true;
 		},
-		...Array(3).fill(() => {}),
-		() => world.move(made(), "ready-for-agent"),
+		...Array(20).fill(() => {}),
+		() => {
+			isAway = false;
+			world.move(5, "blocked");
+		},
 	);
-	const { text, ending } = await world.walk(comeBack, start("1"), create);
+	const { text, ending } = await world.walk(comeBack, pick(1));
 	expect(ending).toBe("finished");
-	expect(text).toContain("It waits for an agent again. A comment");
-	expect(text).toContain("Nothing has changed for two hours");
+	expect(text).toContain("It waits until another ticket is done");
+	expect(text).toContain("Nothing has changed for 2 hours");
+	expect(text).toContain("When ticket #5 is done, start this guide again");
+});
+
+it("stops when somebody closes the ticket", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(5, { labels: [{ name: "in-progress" }] });
+	world.meanwhile.push(() => {
+		world.github.close(5, "owner");
+		Object.assign(world.github.issues.get(5) ?? {}, {
+			state_reason: "not_planned",
+		});
+	});
+	const { text } = await world.walk(comeBack, pick(1));
+	expect(text).toContain("Somebody closed ticket #5 before it was done");
 });
 
 it("writes down a ticket of the person's own", async () => {
@@ -164,9 +177,9 @@ it("writes down a ticket of the person's own", async () => {
 	world.git("commit", "-qm", "Words");
 	world.git("push", "-q", "origin", "main");
 	const { text } = await world.walk(
-		...setup,
+		...beforeLastStep,
 		// Both files of the suggestions are there, so it suggests none.
-		start("1"),
+		pick(1),
 		[/What should be different/, " "],
 		[/What should be different/, "The start page says when we are open"],
 		[/How can anybody see/, "The hours are below the title"],
@@ -189,18 +202,21 @@ it("writes down a ticket of the person's own", async () => {
 it("starts a ticket that is there, in the words the person read", async () => {
 	await world.walk(...everything);
 	const { github } = world;
-	github.addIssue(7, { title: "Old words", labels: [{ name: "bug" }] });
+	const labels = [{ name: "bug" }];
+	github.addIssue(7, { title: "First words", labels });
 	github.addIssue(8, { state: "closed" });
+	const change = (title: string) =>
+		Object.assign(github.issues.get(7) ?? {}, { title });
 	const { text } = await world.walk(
 		comeBack,
-		start("3"),
+		pick(3),
 		[/number of the ticket/, "8"],
 		[/number of the ticket/, "70"],
 		[/number of the ticket/, "#7"],
 		[
 			/factory start on #7/,
 			() => {
-				github.addIssue(7, { title: "New words", labels: [{ name: "bug" }] });
+				change("Second words");
 				return "yes";
 			},
 		],
@@ -208,6 +224,17 @@ it("starts a ticket that is there, in the words the person read", async () => {
 			/factory start on #7/,
 			() => {
 				expect(github.timeline.get(7)).toBeUndefined();
+				// Right before the label arrives.
+				github.beforeNext("POST", "/issues/7/labels", async () => {
+					change("Third words");
+				});
+				return "yes";
+			},
+		],
+		[
+			/factory start on #7/,
+			() => {
+				expect(github.issues.get(7)?.labels).toEqual(labels);
 				return "yes";
 			},
 		],
@@ -215,9 +242,10 @@ it("starts a ticket that is there, in the words the person read", async () => {
 	expect(text.match(/not the number of an open ticket/g)).toHaveLength(2);
 	expect(text).toContain("by reporter. Read all of it");
 	expect(text).toContain("Somebody changed the ticket just now");
-	expect(text).toContain("New words");
+	expect(text).toContain("so I took the label off again");
+	expect(text).toContain("Third words");
 	expect(github.issues.get(7)?.labels).toEqual([
-		{ name: "bug" },
+		...labels,
 		{ name: "ready-for-agent" },
 	]);
 });
@@ -225,8 +253,8 @@ it("starts a ticket that is there, in the words the person read", async () => {
 it("notices a label that the factory would not count", async () => {
 	world.github.writesVia = { id: 77, slug: "helper" };
 	const { text } = await world.walk(
-		...setup,
-		start("1"),
+		...beforeLastStep,
+		pick(1),
 		create,
 		[/open it in your browser/, ""],
 		[
@@ -237,8 +265,22 @@ it("notices a label that the factory would not count", async () => {
 			},
 		],
 	);
-	expect(text).toContain("so the factory does not count it");
+	expect(text).toContain("your sign-in belongs to an App");
 	expect(text).toContain("I follow ticket");
+});
+
+it("does not lose sight of a ticket that started while GitHub was away", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(7);
+	world.github.loseAnswerTo("POST", "/issues/7/labels");
+	const { text } = await world.walk(
+		comeBack,
+		pick(3),
+		[/number of the ticket/, "7"],
+		[/factory start on #7/, "yes"],
+	);
+	expect(text).toContain("I follow ticket #7");
+	expect(text).not.toContain("Start with one small ticket");
 });
 
 it("says what to do where GitHub takes no ticket", async () => {
@@ -248,14 +290,22 @@ it("says what to do where GitHub takes no ticket", async () => {
 		headers: {},
 		body: { message: "Issues has been disabled in this repository." },
 	}));
-	const { text, ending } = await world.walk(comeBack, start("1"), create);
+	const { text, ending } = await world.walk(comeBack, pick(1), create);
 	expect(ending).toBe("finished");
 	expect(text).toContain("Issues has been disabled");
 	expect(text).toContain("Start with one small ticket");
 });
 
-it("offers no ticket and no rule where the chosen level has none", async () => {
-	const { text: first } = await world.walk(
+it("says at level 2 that the person reviews, and offers no rule", async () => {
+	world.meanwhile.push(
+		testRun,
+		() => {
+			world.deliver(made());
+			world.move(made(), "in-review");
+		},
+		() => world.complete(made()),
+	);
+	const { text, ending } = await world.walk(
 		[/use these choices/, "1"],
 		[/What it does\. /, "2"],
 		suggested,
@@ -264,23 +314,29 @@ it("offers no ticket and no rule where the chosen level has none", async () => {
 		...claude,
 		files,
 		test,
-		start("1"),
+		pick(1),
 		create,
 	);
-	expect(first).not.toContain("merge rule then");
-	world.complete(made());
-	const { text } = await world.walk(comeBack);
-	expect(text).toContain("went all the way");
+	expect(ending).toBe("finished");
+	expect(text).toContain("Look at the change, and merge it here");
+	expect(text).not.toContain("The factory checks the change");
+	expect(text).not.toContain("offer you the merge rule");
 	expect(text).toContain("Nothing is left to do");
 	expect(world.github.rulesets).toEqual([]);
+});
 
-	const config = world.read(".factory/config.yml");
+it("starts no ticket at level 1, and says where to change that", async () => {
+	await world.walk(...everything);
 	world.write(
 		".factory/config.yml",
-		config.replace("autonomyLevel: 2", "autonomyLevel: 1"),
+		world
+			.read(".factory/config.yml")
+			.replace("autonomyLevel: 3", "autonomyLevel: 1"),
 	);
 	world.git("commit", "-qam", "Only plan");
 	world.git("push", "-q", "origin", "main");
-	const plans = await world.walk(comeBack);
-	expect(plans.text).toContain("works on no ticket");
+	const { text } = await world.walk(comeBack);
+	expect(text).toContain("works on no ticket");
+	expect(text).toContain("choose level 2 or 3");
+	expect(text).not.toContain("give a ticket the label");
 });
