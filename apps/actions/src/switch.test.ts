@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { GitHubRequest } from "../../../adapters/github/src/http.js";
+import { proposed } from "../../../tests/support/clearance-world.js";
 import {
 	finding,
 	published,
@@ -402,6 +403,29 @@ it("starts held work once, however often somebody starts the factory", async () 
 	for (const start of ["workflow_dispatch", "schedule", "workflow_dispatch"])
 		await world.tell(start);
 	expect(github.dispatches).toHaveLength(1);
+});
+
+it("lets no pull request of a person through while it is turned off", async () => {
+	const world = await proposed();
+	const { github } = world;
+	github.variables.put(name, "false");
+	const before = visible(world).length;
+	expect(String(await world.label("owner"))).toContain("is turned off");
+	expect(visible(world)).toHaveLength(before);
+	expect(world.gate()).toBeUndefined();
+
+	// The next label counts again.
+	github.variables.put(name, "true");
+	await world.label("owner");
+	expect(world.gate()).toMatchObject({ conclusion: "success" });
+
+	// Nor does it take one back. People have to look before they merge.
+	github.variables.put(name, "false");
+	await world.labeling("owner", { action: "unlabeled" }).decide();
+	expect(world.gate()).toMatchObject({ conclusion: "success" });
+	github.variables.put(name, "true");
+	await world.tell("workflow_dispatch");
+	expect(world.gate()).toMatchObject({ conclusion: "failure" });
 });
 
 it("gives agents no way to read a switch", async () => {

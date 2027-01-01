@@ -35,6 +35,8 @@ Setup gives each state's label a color, so a list of tickets shows who has to ac
 | Green | It passed. A person merges `ready-to-merge`, and `completed` needs nobody | `ready-to-merge` (green), `completed` (pale green) |
 | Dark gray | Nobody, until another ticket is done | `blocked` |
 
+One label is not for tickets and has a color that no state has: the pink `skip-factory-review`, with which an admin [lets a pull request through](#pull-requests-by-people).
+
 The colors are for people only, and the factory never reads them. You can change any of them on GitHub, and [setup keeps your choice](installation.md#provision-github).
 
 ### Tickets on GitHub
@@ -92,7 +94,7 @@ The workflow in a project has three jobs. It works for one ticket at a time.
 | `agent` | Runs one agent on a copy of the commit in the request. Each review gets a job of its own | Provider |
 | `publish` | Checks the switch again, [checks the result](security.md#check-what-a-run-left), publishes it and ends the run | Both Apps |
 
-It starts when an issue, a comment or a factory pull request changes, when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
+It starts when an issue, a comment or a factory pull request changes, when a pull request gets or loses the label [`skip-factory-review`](#pull-requests-by-people), when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, every hour, and when you start it by hand. An event only tells where to look, because the state always comes from GitHub and the factory's records. The exception is the text of a ticket at the moment somebody adds `ready-for-agent`: the approval covers exactly those words.
 
 The factory starts its own work by sending the workflow a message with a ticket number. A repeated or forged message has no effect, since the records decide what the ticket needs. A ticket enters the factory with its first state label, such as `needs-triage`.
 
@@ -151,6 +153,25 @@ The check `Factory / merge-eligibility` says on each commit whether a human can 
 - **Approval by a human:** needed for [protected changes](security.md#profiles), for expertise that nobody else on the team has, when no checks ran or a required one was skipped, and when somebody asked for changes. The check `Factory / review` lists the reasons.
 - **How to approve:** approve the pull request in a review on GitHub, as a person with write access. That covers exactly the commit you looked at. After an update from the default branch, GitHub can go on showing an earlier approval, but the factory asks for a new one. The factory notices within an hour, or at once when somebody comments on the pull request.
 - **Taking it back:** if a check runs again and fails, somebody withdraws the approval or asks for changes, or the approved words of the ticket or the project's settings change, the result changes to failure and the ticket goes back. The factory notices this in the same way, so look at the project's own checks too before you merge.
+
+### Pull requests by people
+
+The factory reviews only what its agents wrote. When the merge rule is on, it therefore holds back a pull request that you opened yourself. As an admin of the repository, you can let it through and leave the rule on:
+
+1. Look at the latest changes of the pull request.
+2. Open **Labels** on its page, and choose `skip-factory-review`.
+3. Wait a minute or two, until `Factory / merge-eligibility` has passed. Then merge.
+
+This is a clearance. The check says who gave it, and that the factory did not review the commit.
+
+- **Your own checks count:** the factory waits until the project's checks have passed. It looks again when a [workflow that the project names](configuration.md#name-the-projects-checks) ends, when somebody comments on the pull request, and every hour. If no checks ran, or a [required one](configuration.md#name-the-projects-checks) was skipped, the label still works and the result says so.
+- **A new commit needs the label again:** the factory takes the label off, and a comment tells you. The same happens when the branch is updated from the default branch.
+- **Taking it back:** take the label off, or close the pull request.
+- **When the label does not count:** the factory takes it off and says why in a comment. That happens when somebody other than an admin added it, when an App did, or when the factory itself opened the pull request.
+
+- **When nothing happens:** the factory has to be running. While its workflow is disabled, the label does nothing.
+
+[Who counts](security.md#clearances), and [why it works this way](adr/0016-clearances.md).
 
 ### Keeping pull requests up to date
 

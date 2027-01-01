@@ -32,8 +32,9 @@ function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 		return ["contents", level];
 	if (area === "actions" && /^(organization-)?variables$/.test(subject))
 		return ["actions_variables", level];
-	// Every App can read what a repository is and who may use it.
-	if (["", "collaborators"].includes(area) && level === "read") return [];
+	// Every App can read what a repository is, its rules and who may use it.
+	if (["", "collaborators", "rules"].includes(area) && level === "read")
+		return [];
 	throw Error(`Nobody checked which permission ${method} ${path} needs`);
 }
 

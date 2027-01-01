@@ -153,7 +153,7 @@ function explainOwnFolder(walk: Walk, factoryRoot: string): never {
 		"To set up a project of yours, start again with the path of its folder.",
 	);
 	walk.say(
-		"To let the factory work on its own repository, make a second copy of it and use that as the project. First read which limits belong there:",
+		"To let the factory work on its own repository, make a second copy of it on this computer and use that as the project. You need no second repository on GitHub, because both folders belong to the same one. First read which limits belong there:",
 	);
 	walk.show(
 		`https://github.com/${repository}/blob/main/docs/installation.md#set-the-factory-up-on-its-own-repository`,

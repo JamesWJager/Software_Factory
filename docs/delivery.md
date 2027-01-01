@@ -78,7 +78,7 @@ To start the factory again, set the value to `true`, rather than deleting the va
 - **Work that an agent finished meanwhile:** it is thrown away, and its cost counts. Another run starts once the factory is on again, and costs money again. If GitHub does not let the factory read the switch at that moment, the `publish` job fails instead. Run that job again, and it publishes the result.
 - **Comments on a pull request:** one that the factory was about to write at that very moment can be missing afterwards, such as an agent's answer to its reviewers. The result itself is complete.
 - **The merge rule:** it stays on, and waits for a check that the factory does not report meanwhile. A pull request that already has its green check can still be merged. For any other, turn the rule off while the factory is off.
-- **New approvals:** add `ready-for-agent` after you turn the factory on. An approval covers the words that the factory finds when it first looks, and others may have edited the ticket until then.
+- **New labels:** add `ready-for-agent` after you turn the factory on. An approval covers the words that the factory finds when it first looks, and others may have edited the ticket until then. The label that [lets a pull request through](ticket-lifecycle.md#pull-requests-by-people) counts for nothing if you add it while the factory is off.
 
 ### How a switch behaves
 

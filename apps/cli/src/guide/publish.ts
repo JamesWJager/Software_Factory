@@ -15,7 +15,8 @@ import {
 } from "./project.js";
 import {
 	explainHeldBack,
-	isRuleOn,
+	explainLabel,
+	ruleForPeople,
 	turnRuleBackOn,
 	turnRuleOff,
 } from "./settings.js";
@@ -58,7 +59,9 @@ async function waitForMerge(
 		if (state === "merged") break;
 		walk.warn(waiting[state]);
 		walk.show(pages(project).compare(branch, proposed));
-		if (state === "open" && (await isRuleOn(project))) {
+		const rule = state === "open" ? await ruleForPeople(project) : "off";
+		if (rule === "takes-label") explainLabel(walk);
+		if (rule === "blocks") {
 			isRulePaused = true;
 			await explainHeldBack(walk, project);
 		}
@@ -129,9 +132,11 @@ async function proposePullRequest(
 		`refs/remotes/origin/${branch}`,
 		commit,
 	);
+	const needsLabel = (await ruleForPeople(project)) === "takes-label";
 	walk.say(
-		`The files are on the branch ${proposed}. On the page, press "Create pull request", and then merge it.`,
+		`The files are on the branch ${proposed}. On the page, press "Create pull request"${needsLabel ? "" : ", and then merge it"}.`,
 	);
+	if (needsLabel) explainLabel(walk);
 	await walk.openPage(
 		pages(project).compare(branch, proposed),
 		"Here you can open the pull request",
@@ -230,6 +235,7 @@ export async function publish(
 	const { git, branch } = project;
 	let usePullRequest = false;
 	let isRulePaused = false;
+	let hasTriedLabel = false;
 	for (;;) {
 		await checkFolder(walk, project);
 		await approveTheRest(walk, project, approval);
@@ -269,14 +275,21 @@ export async function publish(
 		walk.warn(
 			`The files are in a commit on your computer, but GitHub did not take it. It said: ${reason}`,
 		);
-		// A pull request would not help, because the factory never clears this one.
-		if (/GH013|repository rule/i.test(reason) && (await isRuleOn(project))) {
+		const rule = /GH013|repository rule/i.test(reason)
+			? await ruleForPeople(project)
+			: "off";
+		if (rule === "blocks") {
 			await turnRuleOff(
 				walk,
 				project,
-				"It refuses these files, because it waits for a check that the factory reports only on its own pull requests. Turn it off for a moment. I push then, and remind you to turn it on again.",
+				"It refuses these files, because it waits for a check that your version of the factory reports only on its own pull requests. Turn it off for a moment. After this update, a label will be enough. I push then, and remind you to turn it on again.",
 			);
 			isRulePaused = true;
+			continue;
+		}
+		if (rule === "takes-label" && !hasTriedLabel) {
+			hasTriedLabel = true;
+			usePullRequest = true;
 			continue;
 		}
 		if (/workflow.{0,3} scope/i.test(reason)) {

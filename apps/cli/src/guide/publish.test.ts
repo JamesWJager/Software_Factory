@@ -1,4 +1,8 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { parse, stringify } from "yaml";
+import { digest } from "../../../../packages/installation/src/index.js";
 import {
 	type Answer,
 	claude,
@@ -129,6 +133,7 @@ it("pushes nothing the person did while the guide waited", async () => {
 	expect(world.git("log", "--format=%s", "origin/main")).toBe("Start");
 });
 
+const config = ".factory/config.yml";
 /** A project in use: its rule is on, and a limit changed here. */
 async function inUse() {
 	await world.walk(...everything);
@@ -139,7 +144,6 @@ async function inUse() {
 		world.protectMain(enforcement === "active");
 		return "";
 	};
-	const config = ".factory/config.yml";
 	world.write(
 		config,
 		world.read(config).replace("PerTicket: 5", "PerTicket: 6"),
@@ -155,10 +159,78 @@ const untilPushed: Answer[] = [
 ];
 const openRules: Answer = [/open it in your browser/, ""];
 
-it("has the rule turned off for a push that it would refuse, and on again", async () => {
-	const turn = await inUse();
+/** Makes the factory in use one from before clearances. */
+function fromBefore() {
+	world.protectMain(false);
+	const manifest = ".factory/installation.json";
+	const { on, ...rest } = parse(world.read(workflow));
+	on.pull_request_target.types = ["synchronize", "closed"];
+	rest.jobs.decide.if = "always()";
+	const earlier = stringify({ on, ...rest });
+	const change = world.read(config);
+	world.git("checkout", "--", config);
+	world.write(workflow, earlier);
+	const record = JSON.parse(world.read(manifest));
+	record.files[workflow].digest = digest(earlier);
+	world.write(manifest, JSON.stringify(record));
+	world.commit("Earlier", workflow, manifest);
+	world.git("push", "-q", "origin", "main");
+	world.write(config, change);
+	world.protectMain();
+}
+
+it("leads past the rule with the label once the factory knows it", async () => {
+	await inUse();
 	const { ending, text } = await world.walk(
 		...untilPushed,
+		openRules,
+		[
+			/once it is merged/,
+			() => {
+				expect(world.shown.join("\n")).toContain("choose skip-factory-review");
+				world.propose(world.git("branch", "--show-current"));
+				return "";
+			},
+		],
+		[
+			/number/,
+			() => {
+				world.squash(world.git("branch", "--show-current"));
+				return "1";
+			},
+		],
+		test,
+	);
+	expect(ending).toBe("finished");
+	expect(text).toContain("skip-factory-review");
+	expect(text).toContain("Factory / merge-eligibility");
+	// Nobody has to touch the rule.
+	expect(text).not.toContain("Disabled");
+	expect(text).not.toContain("is still off");
+	expect(world.git("show", "origin/main:.factory/config.yml")).toContain(
+		"PerTicket: 6",
+	);
+});
+
+it("asks how to go on when GitHub takes no branch for the pull request either", async () => {
+	await inUse();
+	writeFileSync(
+		join(world.origin, "hooks/update"),
+		'#!/bin/sh\necho "GH013: Repository rule violations found" >&2; exit 1\n',
+		{ mode: 0o755 },
+	);
+	const { ending, text } = await world.walk(...untilPushed, [/number/, "1"]);
+	expect(ending).toBe("stopped");
+	expect(text).toContain("GitHub refused that too");
+	expect(text).toContain("What should I do?");
+});
+
+it("has the rule turned off for a push that it would refuse, and on again", async () => {
+	const turn = await inUse();
+	fromBefore();
+	const { ending, text } = await world.walk(
+		...untilPushed,
+		files,
 		openRules,
 		[/look again/, () => turn("disabled")],
 		openRules,
@@ -171,6 +243,7 @@ it("has the rule turned off for a push that it would refuse, and on again", asyn
 	expect(ending).toBe("finished");
 	expect(text).toContain("It refuses these files");
 	expect(text).not.toContain("Use a pull request instead");
+	expect(text).toContain("After this update, a label will be enough");
 	expect(text).toContain("is still off. Turn it on again");
 	expect(text).toContain("is on, so nobody can merge before");
 	expect(text).not.toContain("set it to Active and press");
@@ -182,9 +255,10 @@ it("has the rule turned off for a push that it would refuse, and on again", asyn
 
 it("says how to merge its pull request while the rule holds it back", async () => {
 	const turn = await inUse();
+	fromBefore();
 	Object.assign(world.github.rulesets[0] ?? {}, { enforcement: "disabled" });
 	// Another rule of the project takes only pull requests.
-	await world.walk(...untilPushed, [/number/, "2"], openRules);
+	await world.walk(...untilPushed, files, [/number/, "2"], openRules);
 	const branch = world.git("branch", "--show-current");
 	world.propose(branch);
 	turn("active");

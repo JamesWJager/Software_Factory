@@ -1,5 +1,5 @@
 import type { ProjectConfig } from "../../config/src/index.js";
-import { mergeCheck } from "../../contracts/src/index.js";
+import { clearingLabel, mergeCheck } from "../../contracts/src/index.js";
 import {
 	agentEnvironment,
 	credentialsOf,
@@ -11,8 +11,7 @@ import { digest } from "./files.js";
 
 export const rulesetName = "Software Factory";
 /** What is left to do for a ruleset that is as it should be. */
-export const turnRulesetOn =
-	"Turn on this ruleset once the factory works on a test ticket. From then on it also holds back pull requests by people";
+export const turnRulesetOn = `Turn on this ruleset once the factory works on a test ticket. It then also holds back pull requests by people. An admin can let each one through with the label ${clearingLabel}`;
 
 /**
  * The color of a label says who has to act. Within a group the brightness tells
@@ -38,6 +37,10 @@ export const labelColors: Record<TicketState, string> = {
 	// Dark gray: it stands still until another ticket is done.
 	blocked: "3d444d",
 };
+/** Pink, like no state of a ticket: an admin took a decision of their own. */
+export const clearingColor = "ff9bce";
+export const clearingDescription =
+	"An admin lets this commit in without a factory review. A new commit needs the label again";
 /** What every label of the factory got before each state had its own color. */
 const formerColor = "c5def5";
 /** What GitHub gives a label that is created without a color. */
@@ -165,8 +168,27 @@ export function planResources(
 		planApp("engineering", engineering?.appId),
 		planApp("review", review?.appId),
 		...(Object.keys(ticketStates) as TicketState[]).map((state) =>
-			planLabel(state, current),
+			planLabel(
+				{
+					name: state,
+					description: ticketStates[state],
+					color: labelColors[state],
+				},
+				current,
+			),
 		),
+		...(review
+			? [
+					planLabel(
+						{
+							name: clearingLabel,
+							description: clearingDescription,
+							color: clearingColor,
+						},
+						current,
+					),
+				]
+			: []),
 		planEnvironment(
 			trustedEnvironment,
 			"App keys, for jobs that run no agent's code",
@@ -208,11 +230,13 @@ function planApp(
 }
 
 function planLabel(
-	name: TicketState,
+	{
+		name,
+		description,
+		color,
+	}: { name: string; description: string; color: string },
 	current: CurrentResources | undefined,
 ): ResourceChange {
-	const description = ticketStates[name];
-	const color = labelColors[name];
 	const change = { kind: "label" as const, name, description };
 	if (!current) return { ...change, owner: "factory", action: "unverified" };
 	// GitHub treats names that differ only in case as the same label.

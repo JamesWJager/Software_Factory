@@ -97,6 +97,10 @@ An independent assessment of conflicting findings against the **Specification**,
 **Development Verification**:
 The checks that establish whether a merged change works on the development branch.
 
+**Clearance**:
+An admin's decision that one commit of a pull request may be merged, although the **Software Factory** neither opened nor reviewed it.
+_Avoid_: Bypass, override, approval.
+
 ## Delivery and recovery
 
 **Release Candidate**:

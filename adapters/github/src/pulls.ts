@@ -91,6 +91,10 @@ const readTrailer = (line: string | undefined, trailer: string) =>
 const runOf = ({ message }: Commit) =>
 	readTrailer(message.trimEnd().split("\n").at(-1), runTrailer);
 
+/** Whether a commit holds what a run made, wherever it is now. */
+export const isAgentsCommit = async (client: GitHubClient, id: string) =>
+	runOf(await client.get(`/git/commits/${id}`, commitSchema)) !== undefined;
+
 export type Publication = {
 	record: Subject & Pick<TicketRecord, "head">;
 	runId: string;

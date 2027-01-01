@@ -49,7 +49,9 @@ It first checks that both folders are clean and up to date. Then it goes through
 
 Start the guide again with the same command. It asks whether you want to go through the setup again or remove the factory. Going through it again finds what is missing, and lets you replace the engineering App, the review App or a key.
 
-When the merge rule is on, GitHub refuses new files of the factory, because the rule waits for a check that the factory reports only on its own pull requests. The guide then asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again.
+When the merge rule is on, GitHub takes new files of the factory only through a pull request, and the rule holds that back too. The guide opens the page for it and shows you how to [let it through with a label](ticket-lifecycle.md#pull-requests-by-people). The rule stays on.
+
+A project whose factory does not know this label yet needs the old way one last time. The guide asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again.
 
 The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
 
@@ -57,7 +59,7 @@ The removal makes sure that the merge rule is off first, because it would block 
 
 The factory can build small tickets for itself. Until v1.0.0 [a few limits apply](adr/0013-trusted-predecessor.md#until-v100), because no accepted release can judge a change to the factory yet. Nothing in the factory knows that this repository is special, so you set the limits yourself.
 
-You need two copies of this repository. The guide runs from the first, and that copy decides which version will work for you. The second is the project. Run this in the first one:
+You need two copies of this repository on your computer. They are only two folders that belong to the same repository on GitHub, so you create no second one there. The guide runs from the first folder, and that one decides which version will work for you. The second is the project. You can delete it after the setup, and make it again when you want to change something. Run this in the first one:
 
 ```sh
 git clone https://github.com/JamesWJager/Software_Factory.git ../software-factory-project
@@ -130,12 +132,12 @@ Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name
 
 | Setting | What is created |
 | --- | --- |
-| Labels | One for each ticket state, in [its own color](ticket-lifecycle.md#what-the-colors-mean) |
+| Labels | One for each ticket state, in [its own color](ticket-lifecycle.md#what-the-colors-mean). With a review App also `skip-factory-review`, for [pull requests by people](ticket-lifecycle.md#pull-requests-by-people) |
 | Environment `factory-trusted` | Holds the keys of the engineering App and the review App. Only jobs on the default branch can use it |
 | Environment `factory-agents` | Holds the provider credential, with the same limit |
 | Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. Its rule "Require branches to be up to date before merging" follows [your choice](configuration.md#choose-whether-pull-requests-must-be-up-to-date). It starts turned off |
 
-What exists stays as it is, with one exception. A label gets the color of its state when nobody chose its color: it still has the light blue that earlier versions gave every label, or the gray of a label that was created without a color. The preview lists each one as `update`, and a color that you picked stays. When an environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people.
+What exists stays as it is, with one exception. A label gets the color of its state when nobody chose its color: it still has the light blue that earlier versions gave every label, or the gray of a label that was created without a color. The preview lists each one as `update`, and a color that you picked stays. When an environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people, until an admin [lets one through](ticket-lifecycle.md#pull-requests-by-people).
 
 GitHub does not offer environments and rulesets in every plan. The command reports what GitHub refused and goes on with the rest. Without the environments, keep the App keys out of the repository, because any branch could read them. The command also cannot see whether your Apps are installed, so it reminds you to check.
 

@@ -28,9 +28,14 @@ type Pull = {
 	state: "open" | "closed";
 	merged: boolean;
 	merge_commit_sha: string | null;
-	head: { ref: string; sha: string | undefined };
+	head: {
+		ref: string;
+		sha: string | undefined;
+		repo?: { full_name: string };
+	};
 	base: { ref: string };
 	user: User;
+	labels?: { name: string }[];
 };
 type CheckRun = {
 	id: number;
@@ -129,6 +134,12 @@ export class FakeGitHub {
 	}[] = [];
 	readonly environments = new Map<string, Environment>();
 	readonly rulesets: Ruleset[] = [];
+	/** Rules that are on for the default branch, and where they come from. */
+	branchRules: {
+		type: string;
+		ruleset_source_type: string;
+		parameters?: object;
+	}[] = [];
 	readonly workflows: { path: string; state: string }[] = [];
 	actionsEnabled = true;
 	/** The variables on the repository's own page. */
@@ -153,6 +164,10 @@ export class FakeGitHub {
 	>();
 	/** When each commit was pushed, as the check suites of GitHub show it. */
 	readonly pushedAt = new Map<string, string>();
+	/** Commits whose workflows wait until a person lets them run. */
+	readonly heldBack = new Set<string>();
+	/** Further check suites, on every commit. */
+	readonly suites: { conclusion: string; app: { id: number } }[] = [];
 	/** Messages that would start a workflow, in order. */
 	readonly dispatches: { event_type: string; client_payload: object }[] = [];
 	pageSize = 100;
@@ -317,10 +332,10 @@ export class FakeGitHub {
 		event = "labeled",
 		viaApp?: { id: number; slug: string },
 	) {
-		const issue = this.issues.get(number);
+		const issue = this.issues.get(number) ?? this.pulls.get(number);
 		if (!issue) throw Error(`No issue ${number}`);
-		issue.labels = issue.labels.filter((label) => label.name !== name);
-		if (event === "labeled") issue.labels.push({ name });
+		const others = issue.labels?.filter((label) => label.name !== name) ?? [];
+		issue.labels = [...others, ...(event === "labeled" ? [{ name }] : [])];
 		const actor = typeof by === "string" ? { login: by, type: "User" } : by;
 		this.timeline.set(number, [
 			...(this.timeline.get(number) ?? []),
@@ -429,8 +444,8 @@ export class FakeGitHub {
 			return { body: found.labels };
 		});
 		this.route("DELETE", "/issues/:n/labels/:name", ([n, name = ""]) => {
-			const found = issue(n);
-			if (!found?.labels.some((label) => label.name === name))
+			const found = issue(n) ?? this.pulls.get(Number(n));
+			if (!found?.labels?.some((label) => label.name === name))
 				return { status: 404, body: { message: "Label does not exist" } };
 			this.label(found.number, name, app, "unlabeled");
 			return { body: found.labels };
@@ -663,6 +678,17 @@ export class FakeGitHub {
 		};
 		this.route("GET", "/pulls", (_, { path }) => {
 			const query = new URLSearchParams(path.split("?")[1]);
+			if (query.get("state") === "open" && !query.has("head"))
+				return {
+					body: [...this.pulls.values()]
+						.filter((pull) => pull.state === "open")
+						.reverse()
+						.map((pull) => ({ labels: [], ...inList(pull) }))
+						.map((pull) => ({
+							...pull,
+							head: { repo: { full_name: this.repository }, ...pull.head },
+						})),
+				};
 			const [owner, branch] = (query.get("head") ?? "").split(":");
 			if (owner !== "acme" || query.get("state") !== "all")
 				throw Error("Unexpected pull request list");
@@ -830,7 +856,12 @@ export class FakeGitHub {
 							// An App can add its own long after the push.
 							{ created_at: "2099-01-01T00:00:00Z" },
 							{ created_at: null },
-							{ created_at: pushed },
+							...this.suites,
+							{
+								created_at: pushed,
+								conclusion: this.heldBack.has(sha) ? "action_required" : null,
+								app: { id: 15368 },
+							},
 						]
 					: [],
 			};
@@ -848,6 +879,9 @@ export class FakeGitHub {
 				};
 			const created = { ...run, id: this.id(), app: { id: 22 } };
 			this.checkRuns.push(created);
+			// The first check of an App on a commit starts a suite for it.
+			if (!this.pushedAt.has(run.head_sha))
+				this.pushedAt.set(run.head_sha, this.now.toISOString());
 			return { status: 201, body: created };
 		});
 	}
@@ -931,6 +965,9 @@ export class FakeGitHub {
 				? { list: "secrets", body: found.secrets.map((name) => ({ name })) }
 				: notFound;
 		});
+		this.route("GET", "/rules/branches/main", () => ({
+			body: this.branchRules,
+		}));
 		this.route("GET", "/rulesets", () => ({
 			body: this.rulesets.map(({ conditions, rules, ...rest }) => rest),
 		}));

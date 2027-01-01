@@ -25,7 +25,11 @@ const reviewSchema = z.object({
 	user: z.object({ login: z.string(), type: z.string() }).nullable(),
 });
 
-const suiteSchema = z.object({ created_at: z.string().nullish() });
+const suiteSchema = z.object({
+	created_at: z.string().nullish(),
+	conclusion: z.string().nullish(),
+	app: z.object({ id: z.number() }).nullish(),
+});
 
 /** What GitHub's conclusions say about a change. Anything else is a failure. */
 const conclusions: Record<string, ProjectCheck["state"]> = {
@@ -91,6 +95,9 @@ export function gateReader(
 		];
 	}
 
+	const suitesOf = (head: string) =>
+		client.list(`/commits/${head}/check-suites`, suiteSchema, "check_suites");
+
 	/**
 	 * When a commit reached GitHub, by GitHub's clock. Every App that reports
 	 * checks gets a suite at that moment, and one that was installed later adds its
@@ -98,11 +105,7 @@ export function gateReader(
 	 * A commit that was on another branch before has the time it came there.
 	 */
 	async function pushedAt(head: string) {
-		const suites = await client.list(
-			`/commits/${head}/check-suites`,
-			suiteSchema,
-			"check_suites",
-		);
+		const suites = await suitesOf(head);
 		const times = suites.map((suite) => Date.parse(suite.created_at ?? ""));
 		// Nothing is younger than infinity, so a person has to look again.
 		return Math.min(...times.filter((time) => !Number.isNaN(time)));
@@ -121,6 +124,19 @@ export function gateReader(
 			if (found.length || !isNew) return found;
 			await client.wait(settling);
 			return list(head);
+		},
+
+		pushedAt,
+
+		/**
+		 * Whether GitHub holds workflows back until a person approves them, as for a
+		 * pull request of somebody new. They are in no list of checks until then.
+		 */
+		async isHeldBack(head: string) {
+			return (await suitesOf(head)).some(
+				({ app, conclusion }) =>
+					conclusion === "action_required" && !apps.includes(app?.id ?? 0),
+			);
 		},
 
 		/**

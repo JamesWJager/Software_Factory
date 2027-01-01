@@ -36,6 +36,8 @@ it("sets a project up from nothing to a factory that signed in", async () => {
 	const { ending, text } = await world.walk(...everything);
 	expect(ending).toBe("finished");
 	expect(text).toContain("Your software factory is set up");
+	expect(text).toContain("12 labels that show where a ticket stands");
+	expect(text).toContain("Label skip-factory-review: with it, an admin");
 	expect(world.published).toEqual(expect.arrayContaining(installed));
 	expect(world.git("status", "--porcelain")).toBe("");
 	const config = world.read(".factory/config.yml");
@@ -657,6 +659,7 @@ it("explains how to put the factory on its own repository", async () => {
 	const text = world.shown.join("\n");
 	expect(text).toContain("This is the folder the factory itself runs from");
 	expect(text).toContain("make a second copy of it");
+	expect(text).toContain("You need no second repository on GitHub");
 	expect(text).toContain(
 		"git clone https://github.com/JamesWJager/Software_Factory.git ../software-factory-project\npnpm guide ../software-factory-project",
 	);

@@ -9,13 +9,18 @@ const permissionSchema = z.object({
 	permission: z.enum(["admin", "write", "read", "none"]),
 });
 
-/** Whether somebody may change the project, and so decide for it. */
-export const writeAccess =
+const accessOf =
+	(...sufficient: z.infer<typeof permissionSchema>["permission"][]) =>
 	(client: GitHubClient) =>
 	async (login: string): Promise<boolean> => {
 		const { permission } = await client.get(
 			`/collaborators/${encodeURIComponent(login)}/permission`,
 			permissionSchema,
 		);
-		return permission === "admin" || permission === "write";
+		return sufficient.includes(permission);
 	};
+
+/** Whether somebody may change the project, and so decide for it. */
+export const writeAccess = accessOf("admin", "write");
+/** Whether somebody may change the project's settings, its rules included. */
+export const adminAccess = accessOf("admin");

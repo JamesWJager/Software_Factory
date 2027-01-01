@@ -14,6 +14,7 @@ import { FakeGitHub } from "../../../tests/support/fake-github.js";
 import { createClient } from "./client.js";
 import { provision, readResources } from "./provisioning.js";
 
+const labelNames = [...Object.keys(ticketStates), "skip-factory-review"];
 const workflow = ".github/workflows/software-factory.yml";
 function setup() {
 	const github = new FakeGitHub();
@@ -58,9 +59,7 @@ it("applies the approved plan and then has nothing left to do", async () => {
 	const { github, preview, run } = setup();
 	const { plan, refused } = await run();
 	expect(refused).toEqual([]);
-	expect(github.labels.map((label) => label.name)).toEqual(
-		Object.keys(ticketStates),
-	);
+	expect(github.labels.map((label) => label.name)).toEqual(labelNames);
 	expect([...github.environments]).toEqual([
 		["factory-trusted", { branches: ["main"], secrets: [] }],
 		["factory-agents", { branches: ["main"], secrets: [] }],
@@ -215,7 +214,7 @@ it("reports what GitHub does not offer here as a manual step", async () => {
 		step: expect.stringContaining("does not offer rulesets"),
 	});
 	expect(github.environments.has("factory-agents")).toBe(true);
-	expect(github.labels).toHaveLength(Object.keys(ticketStates).length);
+	expect(github.labels).toHaveLength(labelNames.length);
 });
 
 it("finishes an interrupted run without duplicates", async () => {
@@ -230,7 +229,7 @@ it("finishes an interrupted run without duplicates", async () => {
 	expect(github.environments.get("factory-trusted")?.branches).toEqual([
 		"main",
 	]);
-	expect(github.labels).toHaveLength(Object.keys(ticketStates).length);
+	expect(github.labels).toHaveLength(labelNames.length);
 	expect(actions(await preview())["environment factory-trusted"]).toBe(
 		"unchanged",
 	);
