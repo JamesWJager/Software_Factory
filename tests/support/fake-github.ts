@@ -70,6 +70,8 @@ type Ruleset = {
 	enforcement: string;
 	conditions: object;
 	rules: object[];
+	/** What GitHub says about whoever asks. */
+	current_user_can_bypass?: string;
 };
 type RefUpdates = {
 	repositoryId: string;
@@ -131,8 +133,9 @@ export class FakeGitHub {
 	/** What the project's checks point at, by the id of the check. */
 	readonly annotations = new Map<number, object[]>();
 	readonly permissions = new Map<string, string>([["owner", "admin"]]);
-	/** Who opens and labels issues here, and the App that acts for a person. */
-	writer: User = app;
+	/** Who opens and labels issues and pull requests here. */
+	actor: User = app;
+	/** The App that acts for a person. */
 	writesVia: { id: number; slug: string } | undefined;
 	/** Organizations can name roles of their own, based on a standard one. */
 	readonly customRoles = new Map<string, string>();
@@ -165,7 +168,7 @@ export class FakeGitHub {
 	readonly rulesets: Ruleset[] = [];
 	/** Whether changing a ruleset leaves alone what the request does not name. */
 	keepsRules = true;
-	/** Rules that are on for the default branch, and where they come from. */
+	/** Rules for the default branch that come from above the repository. */
 	branchRules: {
 		type: string;
 		ruleset_source_type: string;
@@ -460,7 +463,7 @@ export class FakeGitHub {
 			const number = this.id();
 			this.addIssue(number, {
 				...rest,
-				user: this.writer,
+				user: this.actor,
 				labels: labels.map((name) => ({ name })),
 			});
 			return { status: 201, body: issue(String(number)) };
@@ -480,24 +483,18 @@ export class FakeGitHub {
 			return { body: found };
 		});
 		this.route("POST", "/issues/:n/labels", ([n], { body }) => {
-			const found = issue(n);
+			const found = issue(n) ?? this.pulls.get(Number(n));
 			if (!found) return notFound;
 			for (const name of (body as { labels: string[] }).labels)
-				if (!found.labels.some((label) => label.name === name))
-					this.label(
-						found.number,
-						name,
-						this.writer,
-						"labeled",
-						this.writesVia,
-					);
+				if (!found.labels?.some((label) => label.name === name))
+					this.label(found.number, name, this.actor, "labeled", this.writesVia);
 			return { body: found.labels };
 		});
 		this.route("DELETE", "/issues/:n/labels/:name", ([n, name = ""]) => {
 			const found = issue(n) ?? this.pulls.get(Number(n));
 			if (!found?.labels?.some((label) => label.name === name))
 				return { status: 404, body: { message: "Label does not exist" } };
-			this.label(found.number, name, this.writer, "unlabeled", this.writesVia);
+			this.label(found.number, name, this.actor, "unlabeled", this.writesVia);
 			return { body: found.labels };
 		});
 		this.route("GET", "/issues/:n/comments", ([n]) => ({
@@ -879,7 +876,8 @@ export class FakeGitHub {
 				merge_commit_sha: null,
 				head: { ref: head, sha: this.branch(head) },
 				base: { ref: base },
-				user: app,
+				user: this.actor,
+				labels: [],
 			};
 			this.pulls.set(pull.number, pull);
 			return { status: 201, body: describe(pull) };
@@ -911,13 +909,17 @@ export class FakeGitHub {
 						list: "check_runs",
 						body: [
 							...latest,
-							...this.checksOf(sha ?? "").map((run, index) => ({
-								id: index + 1,
-								status: "completed",
-								conclusion: run.status ? null : "success",
-								app: { id: 15368, slug: "github-actions" },
-								...run,
-							})),
+							...this.checksOf(sha ?? "")
+								.filter(
+									({ name }) => (query.get("check_name") ?? name) === name,
+								)
+								.map((run, index) => ({
+									id: index + 1,
+									status: "completed",
+									conclusion: run.status ? null : "success",
+									app: { id: 15368, slug: "github-actions" },
+									...run,
+								})),
 						],
 					};
 		});
@@ -1043,14 +1045,28 @@ export class FakeGitHub {
 				: notFound;
 		});
 		this.route("GET", "/rules/branches/main", () => ({
-			body: this.branchRules,
+			body: [
+				...this.branchRules,
+				...this.rulesets
+					.filter(({ enforcement }) => enforcement === "active")
+					.flatMap(({ id, rules }) =>
+						rules.map((rule) => ({
+							ruleset_source_type: "Repository",
+							ruleset_source: this.repository,
+							ruleset_id: id,
+							...rule,
+						})),
+					),
+			],
 		}));
 		this.route("GET", "/rulesets", () => ({
 			body: this.rulesets.map(({ conditions, rules, ...rest }) => rest),
 		}));
 		this.route("GET", "/rulesets/:id", ([id]) => {
 			const body = this.rulesets.find((ruleset) => ruleset.id === Number(id));
-			return body ? { body } : notFound;
+			return body
+				? { body: { current_user_can_bypass: "never", ...body } }
+				: notFound;
 		});
 		this.route("POST", "/rulesets", (_, { body }) => {
 			const ruleset = { ...(body as Ruleset), id: this.id() };

@@ -36,7 +36,7 @@ It first checks that both folders are clean and up to date. Then it goes through
 | 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. The guide [lists the ones your other projects use](#use-the-apps-you-already-have). Choose one by its number, or type the App ID of another one, and drag its key file in. If you have none, the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
 | 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
-| 6. Your project | It writes the factory's files, commits only them, and pushes. If a rule protects your default branch, it uses a pull request |
+| 6. Your project | It writes the factory's files, commits only them, and pushes. If your default branch takes only pull requests, its question says so, and your yes [covers the pull request and its merge](#when-your-default-branch-takes-only-pull-requests) |
 | 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless there are tickets that are already approved or under way, and it names them before you say yes |
 | 8. First ticket and merge rule | It helps you start one small ticket, follows it until it is done, and then offers to turn the merge rule on. [More about this step](#your-first-ticket-and-the-merge-rule) |
 
@@ -75,9 +75,21 @@ Below level 3 there is no rule, and at level 1 there is no ticket either.
 
 Start the guide again with the same command. It asks whether you want to go through the setup again, remove the factory, or go on with [the last step](#your-first-ticket-and-the-merge-rule). Going through it again finds what is missing, and lets you replace the engineering App, the review App or a key.
 
-When the merge rule is on, GitHub takes new files of the factory only through a pull request, and the rule holds that back too. The guide opens the page for it and shows you how to [let it through with a label](ticket-lifecycle.md#pull-requests-by-people). The rule stays on.
+#### When your default branch takes only pull requests
 
-A project whose factory does not know this label yet needs the old way one last time. The guide asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again.
+That is so once the merge rule is on. The guide sees it before it pushes, and tells you so in its question. With your one yes, it does all of this while you wait:
+
+1. It opens a pull request with only the factory's files.
+2. It waits until your project's own checks have passed. If one fails, it stops there and tells you.
+3. It adds the label [`skip-factory-review`](ticket-lifecycle.md#pull-requests-by-people) in your name. This lets these files in without a review by the factory. The rule stays on.
+4. Once the factory's check has passed too, it merges the pull request and brings your folder up to date.
+
+It labels and merges only the commit it made. If somebody adds to that branch, it stops. When something else stops it, it says why and shows you what is left to do on GitHub. You can also let it try again, or stop with Ctrl+C and start the guide again later.
+
+Two cases need more from you:
+
+- **Somebody else has to approve** pull requests in your project, or the rule comes from your organization. The guide then only prepares the branch, and you finish it on GitHub.
+- **Your version of the factory does not know the label yet.** The guide asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again. This is needed only once.
 
 The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
 

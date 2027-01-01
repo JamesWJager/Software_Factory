@@ -17,7 +17,7 @@ import {
 	pages,
 	readOnGitHub,
 } from "./project.js";
-import { isRuleOn, ruleSteps } from "./settings.js";
+import { isRuleOn, ruleSteps, takesLabel } from "./settings.js";
 import { lastStepChoice, whenAway } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
@@ -27,9 +27,10 @@ import type { Walk } from "./walk.js";
  * before that do not notice it. Only the version of this guide is sure to.
  */
 export async function wayForPeople(project: Project, { revision }: Factory) {
+	if (!(await takesLabel(project))) return "none";
+	if (!project.isPublic) return "label";
 	const workflow = await readOnGitHub(project, workflowPath);
-	if (!workflow.includes(clearingLabel)) return "none";
-	return project.isPublic && !workflow.includes(revision) ? "unsure" : "label";
+	return workflow.includes(revision) ? "label" : "unsure";
 }
 
 const isOff = `The rule "${rulesetName}" is off, so a pull request can be merged before the factory is done with it.`;

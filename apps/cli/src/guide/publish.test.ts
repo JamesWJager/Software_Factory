@@ -151,6 +151,8 @@ async function inUse() {
 		world.read(config).replace("PerTicket: 5", "PerTicket: 6"),
 	);
 	turn("active");
+	// What the setup did counts for no test.
+	world.github.requests.length = 0;
 	return turn;
 }
 const untilPushed: Answer[] = [
@@ -161,13 +163,13 @@ const untilPushed: Answer[] = [
 ];
 const openRules: Answer = [/open it in your browser/, ""];
 
-/** Makes the factory in use one from before clearances. */
-function fromBefore() {
+/** Makes the factory in use an earlier one, by default from before clearances. */
+function fromBefore({ knowsLabel = false } = {}) {
 	world.protectMain(false);
 	const manifest = ".factory/installation.json";
 	const { on, ...rest } = parse(world.read(workflow));
 	on.pull_request_target.types = ["synchronize", "closed"];
-	rest.jobs.decide.if = "always()";
+	if (!knowsLabel) rest.jobs.decide.if = "always()";
 	const earlier = stringify({ on, ...rest });
 	const change = world.read(config);
 	world.git("checkout", "--", config);
@@ -181,44 +183,405 @@ function fromBefore() {
 	world.protectMain();
 }
 
-it.each([
-	["private", false],
-	["public", true],
-])("leads past the rule with the label once the factory knows it, in a %s repository", async (visibility, needsComment) => {
+/** What the guide sent to GitHub, without what it only read. */
+const sent = () =>
+	world.github.writes
+		.filter(({ path }) => /\/(pulls|issues|actions)\//.test(`${path}/`))
+		.map(({ method, path }) => `${method} ${path.split("/shop")[1]}`);
+/** The one yes, and then the start of the test in step 7. */
+const oneYes: Answer[] = [...untilPushed, test, later];
+const mergeOne = (number = world.pull.number) => [
+	"POST /pulls",
+	`POST /issues/${number}/labels`,
+	`PUT /pulls/${number}/merge`,
+];
+
+it("gets an update past the rule on one yes", async () => {
 	await inUse();
-	world.repository.visibility = visibility;
-	const { ending, text } = await world.walk(
-		...untilPushed,
+	const opened = world.opened.length;
+	const { ending, text } = await world.walk(...oneYes);
+	expect(ending).toBe("finished");
+	// The yes says what it includes.
+	const [before = ""] = text.split("Should they go to main");
+	expect(before).toContain("main takes changes only through pull requests");
+	expect(before).toContain("skip-factory-review in your name");
+	expect(before).toContain("without a review by the factory");
+	expect(before).toContain("Merge the pull request into main");
+	expect(text).toMatch(
+		/together with what I do, including the label and the merge\?/,
+	);
+	expect(sent().slice(0, 3)).toEqual(mergeOne());
+	expect(world.pull).toMatchObject({ merged: true, base: { ref: "main" } });
+	// Nothing failed on the way, and nobody had to do anything on GitHub.
+	expect(text).not.toContain("GH013");
+	expect(text).not.toContain("! ");
+	expect(world.opened).toHaveLength(opened);
+	expect(world.github.rulesets[0]?.enforcement).toBe("active");
+	expect(world.git("branch", "--show-current")).toBe("main");
+	expect(world.git("rev-parse", "main")).toBe(
+		world.git("rev-parse", "origin/main"),
+	);
+	expect(world.read(config)).toContain("PerTicket: 6");
+	expect(world.git("show", "origin/main:.factory/config.yml")).toContain(
+		"PerTicket: 6",
+	);
+});
+
+it("says at step 6 what its one yes includes", async () => {
+	await inUse();
+	fromBefore({ knowsLabel: true });
+	world.git("checkout", "--", config);
+	const { text } = await world.walk([/number/, "1"], suggested, ...keepSaved, [
+		/Should I do that, including the label and the merge\?/,
+		"no",
+	]);
+	expect(text).toContain("skip-factory-review in your name");
+	expect(text).toContain("Nothing was written");
+	expect(sent()).toEqual([]);
+	const again = await world.walk(
+		[/number/, "1"],
+		suggested,
+		...keepSaved,
+		[/Should I do that, including the label and the merge\?/, "yes"],
+		test,
+		later,
+	);
+	expect(again.ending).toBe("finished");
+	expect(world.pull.merged).toBe(true);
+});
+
+it("adds the label only after the project's own checks have passed", async () => {
+	await inUse();
+	const order: string[] = [];
+	let isDone = false;
+	world.github.checksOf = () =>
+		isDone ? [{ name: "ci" }] : [{ name: "ci", status: "in_progress" }];
+	world.meanwhile.push(
+		...Array.from({ length: 5 }, () => () => {
+			order.push(`labels: ${world.pull.labels?.length}`);
+		}),
+		() => {
+			isDone = true;
+		},
+	);
+	const { ending } = await world.walk(...oneYes);
+	expect(ending).toBe("finished");
+	expect(order).toEqual(Array(5).fill("labels: 0"));
+	expect(world.pull.merged).toBe(true);
+});
+
+it("waits for a check that the project requires before it adds the label", async () => {
+	await inUse();
+	world.protectMain(false);
+	const change = (text: string) =>
+		world.write(config, text.replace("PerTicket: 5", "PerTicket: 6"));
+	world.git("checkout", "--", config);
+	const required = world
+		.read(config)
+		.replace("checks:\n", "checks:\n  required:\n    - e2e\n");
+	expect(required).toContain("e2e");
+	world.write(config, required);
+	world.commit("Require e2e", config);
+	world.git("push", "-q", "origin", "main");
+	change(required);
+	world.protectMain();
+	let isThere = false;
+	world.github.checksOf = () => [
+		{ name: "ci" },
+		...(isThere ? [{ name: "e2e" }] : []),
+	];
+	world.meanwhile.push(
+		() => {},
+		() => {},
+		() => {
+			expect(world.pull.labels).toEqual([]);
+			isThere = true;
+		},
+	);
+	await world.walk(...untilPushed);
+	expect(world.pull.merged).toBe(true);
+});
+
+it("neither labels nor merges when a check of the project failed", async () => {
+	await inUse();
+	world.github.checksOf = () => [{ name: "ci", conclusion: "failure" }];
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("failed: ci");
+	expect(world.pull.labels).toEqual([]);
+	expect(world.pull.merged).toBe(false);
+	// It passes at the second try, and the person lets the guide finish.
+	world.github.checksOf = () => [{ name: "ci" }];
+	const again = await world.walk([/number/, "1"]);
+	expect(again.text).toContain("Finish it for me");
+	expect(world.pull.merged).toBe(true);
+	expect(world.git("branch", "--show-current")).toBe("main");
+});
+
+it.each([
+	[
+		"it was taken off",
+		"took the label off",
+		() => {
+			world.github.label(
+				world.pull.number,
+				"skip-factory-review",
+				"owner",
+				"unlabeled",
+			);
+		},
+	],
+	[
+		"merges are paused",
+		"Merges are paused",
+		() => {
+			world.decide(
+				world.pull.number,
+				"action_required",
+				"Merges are paused",
+				"paused",
+			);
+		},
+	],
+	[
+		"somebody closed it",
+		"closed the pull request",
+		() => {
+			world.pull.state = "closed";
+		},
+	],
+	[
+		"it points to another branch",
+		"another branch",
+		() => {
+			world.pull.base.ref = "release";
+		},
+	],
+])("does not merge after the label when %s", async (_when, reason, answer) => {
+	await inUse();
+	world.answerLabel = answer;
+	const { ending, text } = await world.walk(...untilPushed);
+	expect(ending).toBe("stopped");
+	expect(text).toContain(reason);
+	expect(world.pull.merged).toBe(false);
+	expect(sent().filter((line) => line.endsWith("/merge"))).toEqual([]);
+	// What is left to do is on the screen.
+	expect(text).toContain("How do you want to go on?");
+});
+
+it("takes the label off again when somebody pushed to its branch", async () => {
+	await inUse();
+	world.answerLabel = (number) => {
+		world.pushElsewhere(world.pull.head.ref);
+		world.decide(number, "success");
+	};
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("has commits that I did not make");
+	expect(world.pull.labels).toEqual([]);
+	expect(world.pull.merged).toBe(false);
+	// It does not offer to merge them either.
+	const again = await world.walk();
+	expect(again.text).not.toContain("Finish it for me");
+});
+
+it("does not label what somebody pushed to its branch before", async () => {
+	await inUse();
+	world.meanwhile.push(() => world.pushElsewhere(world.pull.head.ref));
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("has commits that I did not make");
+	expect(sent()).toEqual(["POST /pulls"]);
+});
+
+it("shows what is left when GitHub refuses the merge", async () => {
+	await inUse();
+	world.mergeRefusal = {
+		status: 403,
+		headers: {},
+		body: {
+			message:
+				"refusing to allow an OAuth App to create or update workflow `x.yml` without `workflow` scope",
+		},
+	};
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("without `workflow` scope");
+	expect(text).toContain("gh auth refresh");
+	expect(text).toContain("The rule lets it through now");
+	expect(text).not.toContain("choose skip-factory-review");
+	expect(world.pull.labels).toHaveLength(1);
+});
+
+it("tries again when GitHub is not ready for the merge yet", async () => {
+	await inUse();
+	world.mergeRefusal = {
+		status: 405,
+		headers: {},
+		body: {
+			message: "Base branch was modified. Review and try the merge again.",
+		},
+	};
+	world.answerLabel = (number) => {
+		world.decide(number, "success");
+		world.meanwhile.push(() => {
+			world.mergeRefusal = undefined;
+		});
+	};
+	const { ending } = await world.walk(...oneYes);
+	expect(ending).toBe("finished");
+	expect(world.pull.merged).toBe(true);
+});
+
+it("uses a way to merge that the project allows", async () => {
+	await inUse();
+	world.methods = ["rebase"];
+	await world.walk(...untilPushed);
+	expect(world.pull.merged).toBe(true);
+});
+
+it("does not lose its way when an answer of GitHub gets lost", async () => {
+	await inUse();
+	world.github.loseAnswerTo("POST", "/pulls");
+	await world.walk(...untilPushed);
+	expect(world.pull.merged).toBe(true);
+});
+
+it("leaves the merge to people when somebody else has to approve", async () => {
+	await inUse();
+	world.github.branchRules = [
+		{
+			type: "pull_request",
+			ruleset_source_type: "Repository",
+			parameters: { required_approving_review_count: 1 },
+		},
+	];
+	const { text } = await world.walk(...untilPushed, openRules);
+	expect(text).toContain("somebody else has to approve");
+	expect(text).toMatch(/together with what I do\?/);
+	expect(text).not.toContain("GH013");
+	expect(text).toContain("choose skip-factory-review");
+	expect(sent()).toEqual([]);
+});
+
+it("leaves a rule of the organization to people", async () => {
+	await inUse();
+	world.github.branchRules = [
+		{
+			type: "required_status_checks",
+			ruleset_source_type: "Organization",
+			parameters: {
+				required_status_checks: [{ context: "Factory / merge-eligibility" }],
+			},
+		},
+	];
+	const { text } = await world.walk(...untilPushed, openRules);
+	expect(text).toContain("comes from outside this repository");
+	expect(sent()).toEqual([]);
+});
+
+it("wakes the factory up in a public repository, where no label reaches it", async () => {
+	await inUse();
+	world.repository.visibility = "public";
+	const { ending } = await world.walk(...oneYes);
+	expect(ending).toBe("finished");
+	const [opened, labeled, started, merged] = sent();
+	expect([opened, labeled, merged]).toEqual(mergeOne());
+	expect(started).toBe(
+		"POST /actions/workflows/software-factory.yml/dispatches",
+	);
+});
+
+it("goes on with its pull request after an interruption", async () => {
+	await inUse();
+	world.answerLabel = () => {};
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("has not answered");
+	world.answerLabel = (number) => world.decide(number, "success");
+	const again = await world.walk([/number/, "1"]);
+	expect(again.text).toContain("skip-factory-review in your name");
+	expect(world.pull.merged).toBe(true);
+	expect(again.text).toContain("your folder has it");
+});
+
+it("asks for itself when the rule came on after the yes", async () => {
+	const turn = await inUse();
+	turn("disabled");
+	const answers: Answer[] = [
+		...untilPushed.slice(0, -1),
+		[
+			/together with what I do\?/,
+			() => {
+				turn("active");
+				return "yes";
+			},
+		],
+		[/Should I do all of that/, "yes"],
+	];
+	const { text } = await world.walk(...answers);
+	expect(text).toContain("skip-factory-review in your name");
+	expect(world.pull.merged).toBe(true);
+});
+
+it("leads through the pull request by hand for somebody who says no to that", async () => {
+	const turn = await inUse();
+	turn("disabled");
+	const { text } = await world.walk(
+		...untilPushed.slice(0, -1),
+		[
+			/together with what I do\?/,
+			() => {
+				turn("active");
+				return "yes";
+			},
+		],
+		[/Should I do all of that/, "no"],
 		openRules,
-		[
-			/once it is merged/,
-			() => {
-				expect(world.shown.join("\n")).toContain("choose skip-factory-review");
-				world.propose(world.git("branch", "--show-current"));
-				return "";
-			},
-		],
-		[
-			/number/,
-			() => {
-				world.squash(world.git("branch", "--show-current"));
-				return "1";
-			},
-		],
+	);
+	expect(text).toContain("choose skip-factory-review");
+	expect(sent()).toEqual([]);
+});
+
+it("pushes directly for somebody whom the rule lets by", async () => {
+	await inUse();
+	world.protectMain(false);
+	Object.assign(world.github.rulesets[0] ?? {}, {
+		current_user_can_bypass: "always",
+	});
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("pushed to main");
+	expect(sent()).toEqual([]);
+});
+
+it("needs no label where another rule asks for pull requests", async () => {
+	world.github.branchRules = [
+		{ type: "pull_request", ruleset_source_type: "Repository" },
+	];
+	world.protectMain();
+	const { ending, text } = await world.walk(
+		...everything.slice(0, -4),
+		[/Should I do that, including the merge\?/, "yes"],
+		rule,
 		test,
 		later,
 	);
 	expect(ending).toBe("finished");
-	expect(text).toContain("skip-factory-review");
+	expect(text).not.toContain("skip-factory-review in your name");
+	expect(world.pull).toMatchObject({ merged: true, labels: [] });
+	expect(world.published).toContain(workflow);
+});
+
+it.each([
+	["private", false],
+	["public", true],
+])("shows how to add the label by hand in a %s repository", async (visibility, needsComment) => {
+	await inUse();
+	world.repository.visibility = visibility;
+	world.answerLabel = () => {
+		world.pull.labels = [];
+	};
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("choose skip-factory-review");
 	expect(text).toContain("Factory / merge-eligibility");
+	expect(text).not.toContain("Disabled");
 	// Where GitHub tells the factory nothing about a label, a comment wakes it up.
 	expect(text.includes("Write any comment")).toBe(needsComment);
-	// Nobody has to touch the rule.
-	expect(text).not.toContain("Disabled");
-	expect(text).not.toContain("is still off");
-	expect(world.git("show", "origin/main:.factory/config.yml")).toContain(
-		"PerTicket: 6",
-	);
 });
 
 it("asks how to go on when GitHub takes no branch for the pull request either", async () => {
@@ -230,7 +593,7 @@ it("asks how to go on when GitHub takes no branch for the pull request either", 
 	);
 	const { ending, text } = await world.walk(...untilPushed, [/number/, "1"]);
 	expect(ending).toBe("stopped");
-	expect(text).toContain("GitHub refused that too");
+	expect(text).toContain("GitHub did not take a branch for the pull request");
 	expect(text).toContain("What should I do?");
 });
 
@@ -252,6 +615,9 @@ it("has the rule turned off for a push that it would refuse, and on again", asyn
 	);
 	expect(ending).toBe("finished");
 	expect(text).toContain("It refuses these files");
+	// The guide saw it coming, and no push had to fail first.
+	expect(text).not.toContain("GitHub did not take it");
+	expect(text).toContain("turn that rule off for a moment");
 	expect(text).not.toContain("Use a pull request instead");
 	expect(text).toContain("After this update, a label will be enough");
 	expect(text).toContain("is still off. Turn it on again");
