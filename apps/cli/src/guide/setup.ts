@@ -351,8 +351,11 @@ async function tryFactory(walk: Walk, project: Project) {
 async function isTurnedOff(walk: Walk, project: Project) {
 	const found = await readVariable(project.client, masterSwitch).catch(
 		(error) => {
-			// Your own access may not reach it. The test itself then shows it.
 			if (!isRefusal(error)) throw error;
+			walk.warn(
+				`I can't see whether the factory is turned off. If the variable ${masterSwitch} is there and is not true, the test passes without showing anything. Have a look at this page first:`,
+			);
+			walk.show(pages(project).variables);
 		},
 	);
 	if (!found || found.value === "true") return false;

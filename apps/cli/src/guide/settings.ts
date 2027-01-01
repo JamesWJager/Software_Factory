@@ -10,6 +10,7 @@ import {
 import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import {
 	changesOf,
+	type NewResource,
 	planProvisioning,
 	renderProvisioning,
 	rulesetName,
@@ -104,7 +105,7 @@ export const explainHeldBack = (walk: Walk, project: Project) =>
 	});
 
 /** How people read the kinds that are listed one by one. */
-const kinds: Record<string, string> = {
+const kinds: Record<Exclude<NewResource["kind"], "label">, string> = {
 	environment: "Environment",
 	ruleset: "Rule",
 	variable: "Switch",
@@ -112,8 +113,15 @@ const kinds: Record<string, string> = {
 const namesOf = (resources: { name: string }[]) =>
 	resources.map(({ name }) => name).join(", ");
 
+function explainMissingSwitches(walk: Walk, project: Project) {
+	walk.say(
+		"The factory also works without them. When you need one, you can add it yourself on this page:",
+	);
+	walk.show(pages(project).variables);
+}
+
 /**
- * Creates the labels, environments and rule that are missing, and colors labels
+ * Creates the labels, environments, switches and rule that are missing, and colors labels
  * for which nobody chose a color, after a yes to exactly these. It changes
  * nothing else that exists.
  */
@@ -163,7 +171,12 @@ export async function prepareGitHub(
 		const hidden = plan.resources.find(
 			({ kind, action }) => kind === "variable" && action === "manual",
 		);
-		if (hidden) walk.warn(`The switches: ${hidden.step}.`);
+		if (hidden) {
+			walk.warn(
+				"GitHub does not show me whether your project has the switches that stop the factory. Your sign-in needs write access to Variables for that.",
+			);
+			explainMissingSwitches(walk, project);
+		}
 		if (!changes.length) {
 			walk.done(`${repository} has every setting the factory needs`);
 			return;
@@ -184,12 +197,9 @@ export async function prepareGitHub(
 							`Label ${clearingLabel}: with it, an admin lets a pull request in without a factory review`,
 						]
 					: []),
-				...missing
-					.filter(({ kind }) => kind !== "label")
-					.map(
-						({ kind, name, description }) =>
-							`${kinds[kind]} ${name}: ${description}`,
-					),
+				...missing.flatMap(({ kind, name, description }) =>
+					kind === "label" ? [] : [`${kinds[kind]} ${name}: ${description}`],
+				),
 			]);
 		}
 		if (colorless.length) {
@@ -231,10 +241,7 @@ export async function prepareGitHub(
 			walk.warn(
 				`GitHub refused the switches ${namesOf(switches)}: ${switches[0].reason}`,
 			);
-			walk.say(
-				"The factory also works without them. When you need one, you can add it yourself on this page:",
-			);
-			walk.show(pages(project).variables);
+			explainMissingSwitches(walk, project);
 		}
 		if (!others.length) return;
 		if (others.every(({ kind }) => kind === "ruleset")) {

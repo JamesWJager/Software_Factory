@@ -946,8 +946,12 @@ it.each([
 		...everything.slice(0, everything.indexOf(test)),
 		test,
 	);
-	expect(text).toContain("Your token needs write access to Variables");
-	expect(text).toContain("The factory also works without");
+	expect(text).toContain("write access to Variables");
+	expect(text).toContain("The factory also works without them");
+	expect(text).toContain("acme/shop/settings/variables/actions");
+	// A factory that is turned off passes the test as well.
+	if (method === "GET")
+		expect(text).toContain("I can't see whether the factory is turned off");
 	expect(text).not.toContain("environments need a paid plan");
 	expect(ending).toBe("finished");
 });

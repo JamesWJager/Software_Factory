@@ -233,8 +233,13 @@ export async function provision(input: {
 		} catch (error) {
 			if (!isRefusal(error)) throw error;
 			const { kind, name } = resource;
-			const needs = kind === "variable" ? `. ${switchAccess}` : "";
-			refused.push({ kind, name, reason: `${error.message}${needs}` });
+			const isVariable = kind === "variable";
+			// A person added it meanwhile, and decided what it says.
+			if (isVariable && error.kind === "conflict") continue;
+			const needsAccess =
+				isVariable && ["forbidden", "not-found"].includes(error.kind);
+			const advice = needsAccess ? `. ${switchAccess}` : "";
+			refused.push({ kind, name, reason: `${error.message}${advice}` });
 		}
 	}
 	return {

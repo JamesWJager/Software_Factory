@@ -119,6 +119,30 @@ it("creates the switches that are missing, and never changes one", async () => {
 	expect(changesOf(await preview())).toEqual([]);
 });
 
+it("takes a switch that a person adds meanwhile for what it is", async () => {
+	const { github, client, config, preview } = setup();
+	const { digest } = await preview();
+	github.beforeNext("POST", "/actions/variables", async () => {
+		github.variables.put("FACTORY_ENABLED", "false");
+	});
+	const { refused, plan } = await provision({
+		client,
+		config,
+		approval: digest,
+	});
+	expect(refused).toEqual([]);
+	expect(valuesOf(github).FACTORY_ENABLED).toBe("false");
+	expect(changesOf(plan)).toEqual([]);
+});
+
+it("finds a switch whatever its case is", async () => {
+	const { github, preview } = setup();
+	github.variables.put("factory_enabled", "false");
+	expect(
+		(await preview()).resources.find(({ name }) => name === "FACTORY_ENABLED"),
+	).toMatchObject({ action: "unchanged" });
+});
+
 it.each([
 	["read", "GET", 403, "Resource not accessible by personal access token"],
 	["read", "GET", 404, "Not Found"],

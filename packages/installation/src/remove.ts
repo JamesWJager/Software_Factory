@@ -148,7 +148,7 @@ export function renderRemoval(plan: ReturnType<typeof planRemoval>) {
 		"",
 		"Everything else in the project stays, including issues and pull requests.",
 		"",
-		`Nothing on GitHub is removed either. The labels, the environments with their secrets, the Apps and the ruleset ${rulesetName} stay, as far as they exist. If the ruleset is on, turn it off or delete it first: without the factory nobody reports the check it requires, so no pull request into the default branch can be merged, not even one that removes these files.`,
+		`Nothing on GitHub is removed either. The labels, the environments with their secrets, the switches, the Apps and the ruleset ${rulesetName} stay, as far as they exist. If the ruleset is on, turn it off or delete it first: without the factory nobody reports the check it requires, so no pull request into the default branch can be merged, not even one that removes these files.`,
 		"",
 		`Plan ${plan.digest}`,
 	].join("\n");

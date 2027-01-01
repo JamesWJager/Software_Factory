@@ -32,7 +32,7 @@ It first checks that both folders are clean and up to date. Then it goes through
 | Step | What happens |
 | --- | --- |
 | 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter to use all of it, or type the number of a choice to change that one |
-| 2. GitHub | It creates the labels, each in [its own color](ticket-lifecycle.md#what-the-colors-mean), and the two environments that will hold your keys |
+| 2. GitHub | It creates the labels, each in [its own color](ticket-lifecycle.md#what-the-colors-mean), the two environments that will hold your keys, and the [switches](delivery.md#emergency-controls) that stop the factory or one kind of its work |
 | 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. The guide [lists the ones your other projects use](#use-the-apps-you-already-have). Choose one by its number, or type the App ID of another one, and drag its key file in. If you have none, the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
 | 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
@@ -149,7 +149,7 @@ Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name
 | Environment `factory-trusted` | Holds the keys of the engineering App and the review App. Only jobs on the default branch can use it |
 | Environment `factory-agents` | Holds the provider credential, with the same limit |
 | Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. Its rule "Require branches to be up to date before merging" follows [your choice](configuration.md#choose-whether-pull-requests-must-be-up-to-date). It starts turned off |
-| Variables | One for each [switch](delivery.md#emergency-controls) that works, with the value `true`. Whoever wants to stop something only changes a value there |
+| Variables | One for each [switch](delivery.md#emergency-controls) that works, with the value `true`. Whoever wants to stop something only changes a value there. A project obeys a switch once it runs a version of the factory that knows it |
 
 What exists stays as it is, with one exception. A label gets the color of its state when nobody chose its color: it still has the light blue that earlier versions gave every label, or the gray of a label that was created without a color. The preview lists each one as `update`, and a color that you picked stays. A switch that exists is never changed, whatever it says. When an environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people, until an admin [lets one through](ticket-lifecycle.md#pull-requests-by-people).
 
