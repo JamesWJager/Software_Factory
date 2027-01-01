@@ -54,7 +54,7 @@ export async function remove(
 	factoryRoot: string,
 	isHere: boolean,
 ) {
-	const { root, branch } = project;
+	const { root } = project;
 	walk.heading("Step 1 of 2: Free your default branch");
 	await turnRuleOff(
 		walk,
