@@ -140,7 +140,7 @@ const spending = ({ budgets, breakers }: ProjectConfig) => {
 	}.${
 		day === undefined
 			? ""
-			: ` Once agents cost $${day} in 24 hours, all of them pause until you end the pause.`
+			: ` Once agents cost $${day} in 24 hours, all of them pause, until you close the issue that says so.`
 	}`;
 };
 
@@ -273,6 +273,7 @@ async function startExisting(start: Start) {
 export async function chooseTicket(
 	start: Start,
 	begun: number[],
+	{ onlyBegun }: { onlyBegun: boolean },
 ): Promise<number | undefined> {
 	const { walk, project } = start;
 	const suggestion = await suggestTicket(project);
@@ -284,12 +285,14 @@ export async function chooseTicket(
 		({ number, pull_request }) => !pull_request && !begun.includes(number),
 	);
 	type Way = { text: string; go?: () => Promise<number | undefined> };
-	const ways: Way[] = [
+	const follow: Way[] = [
 		// The latest ones, because the menu takes one digit.
 		...begun.slice(-5).map((ticket) => ({
 			text: `Follow #${ticket}, which is approved or under way already`,
 			go: async () => ticket,
 		})),
+	];
+	const begin: Way[] = [
 		...(suggestion
 			? [
 					{
@@ -310,6 +313,10 @@ export async function chooseTicket(
 					},
 				]
 			: []),
+	];
+	const ways: Way[] = [
+		...follow,
+		...(onlyBegun ? [] : begin),
 		{ text: "Not now" },
 	];
 	for (;;) {

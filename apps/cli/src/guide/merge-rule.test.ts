@@ -214,7 +214,7 @@ it("keeps to the limits of the factory's own repository", async () => {
 
 	const { text } = await world.walk(
 		pick(1),
-		[/use these choices/, "8"],
+		[/use these choices/, "10"],
 		[/Security\. /, "enterprise"],
 		suggested,
 		...keepSaved,

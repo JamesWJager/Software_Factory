@@ -13,6 +13,7 @@ import {
 import { workflowPath } from "../../../../packages/distribution/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
 import { judgeChecks } from "../../../../packages/pipeline/src/gate.js";
+import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { type Project, pages } from "./project.js";
 import { isPassing } from "./tickets.js";
 import type { Walk } from "./walk.js";
@@ -296,7 +297,7 @@ async function carryOut(
 		});
 		if (!answer)
 			throw new Obstacle(
-				`The factory has not answered after 15 minutes. Its runs are here: ${page.actions}${isPublic ? ". An older version does not notice the label in a public repository. For that one, turn the rule off for a moment" : ""}`,
+				`The factory has not answered after 15 minutes. Its runs are here: ${page.actions}. It stays silent while the variable ${masterSwitch} is not true: ${page.variables}${isPublic ? ". An older version does not notice the label in a public repository. For that one, turn the rule off for a moment" : ""}`,
 			);
 		walk.done(`The check "${mergeCheck}" has passed`);
 	}

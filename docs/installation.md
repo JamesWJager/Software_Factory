@@ -69,7 +69,7 @@ Then the guide follows the ticket and says what happens, such as when you have t
 
 **The rule.** The guide offers it once a ticket has worked. That means its pull request is merged, the ticket is closed as completed, and your review App reported on the pull request that it may be merged, which is what the rule waits for. In a project without checks of its own, the factory asks you to close the ticket yourself. With the rule on, nobody can merge before the factory has reported, people included. Before you answer, the guide says how your own pull requests [get past the rule](ticket-lifecycle.md#pull-requests-by-people), and warns you if the version of the factory in your project can't let them through. If the rule no longer fits your choices, or GitHub refuses, the guide says what to do instead.
 
-Below level 3 there is no rule, and at level 1 there is no ticket either. While a [switch](delivery.md#emergency-controls) that the next step needs is off, the guide says which one, and starts neither.
+Below level 3 there is no rule, and at level 1 there is no ticket either. While a [switch](delivery.md#emergency-controls) that the next step needs is off, the guide says which one. It then starts no ticket and leaves the rule alone, but it still follows a ticket that is under way.
 
 ### Check, change or remove it later
 
@@ -92,7 +92,7 @@ Two cases need more from you:
 - **Somebody else has to approve** pull requests in your project, GitHub merges them through a queue, or the rule comes from your organization. The guide then only prepares the branch, and you finish it on GitHub.
 - **The factory can't answer the label.** Your version may not know it yet, which happens only once, or the factory is turned off. The guide asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again.
 
-The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule and the labels stay on GitHub, and the guide tells you where to delete them.
+The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule, the switches and the labels stay on GitHub, and the guide tells you where to delete them.
 
 ### Set the factory up on its own repository
 

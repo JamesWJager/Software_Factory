@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { switches } from "../../../../packages/switches/src/index.js";
 import {
 	type Answer,
 	beforeLastStep,
@@ -471,7 +472,7 @@ it.each([
 	[
 		"all of them",
 		weekly + monthly,
-		"no more than $15 in a week and $25 in a month for all tickets together. Once agents cost $10 in 24 hours, all of them pause until you end the pause.",
+		"no more than $15 in a week and $25 in a month for all tickets together. Once agents cost $10 in 24 hours, all of them pause, until you close the issue that says so.",
 	],
 	[
 		"only a week",
@@ -518,6 +519,22 @@ it.each([
 	expect(text).toContain("acme/shop/settings/variables/actions");
 });
 
+it("still follows a ticket under way while a kind of work is off", async () => {
+	await world.walk(...everything);
+	world.github.addIssue(5, { labels: [{ name: "ready-to-merge" }] });
+	world.deliver(5);
+	world.github.variables.put("IMPLEMENTATION_ENABLED", "false");
+	world.meanwhile.push(() => world.complete(5));
+	const { text, ending } = await world.walk(comeBack, pick(1), [
+		/turn the rule .* on now/,
+		"no",
+	]);
+	expect(ending).toBe("finished");
+	expect(text).toContain("so I start no other ticket");
+	expect(text).not.toContain("Start a small ticket");
+	expect(text).toContain("Ticket #5 is done");
+});
+
 it("offers the merge rule while coding is off, but not while reviews are", async () => {
 	await world.walk(...everything);
 	world.github.addIssue(5);
@@ -539,7 +556,7 @@ it("offers the merge rule while coding is off, but not while reviews are", async
 
 it("goes on when GitHub does not show whether the factory is off", async () => {
 	await world.walk(...everything);
-	for (const path of ["", "/FACTORY_ENABLED"])
+	for (const path of ["", ...switches.map(({ name }) => `/${name}`)])
 		world.github.refuse("GET", `/actions/variables${path}`, () => ({
 			status: 403,
 			headers: {},
@@ -551,6 +568,7 @@ it("goes on when GitHub does not show whether the factory is off", async () => {
 		text.split("I can't see whether the factory is turned off"),
 	).toHaveLength(2);
 	expect(text).toContain("no ticket starts");
+	expect(text).toContain("IMPLEMENTATION_ENABLED or REVIEW_ENABLED");
 	expect(text).toContain("acme/shop/settings/variables/actions");
 	expect(text).toContain("A first small ticket shows");
 });

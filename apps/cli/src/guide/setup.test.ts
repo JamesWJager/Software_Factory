@@ -1031,10 +1031,7 @@ it.each([
 		headers: {},
 		body: { message: "Resource not accessible" },
 	}));
-	const { ending, text } = await world.walk(
-		...everything.slice(0, everything.indexOf(test)),
-		test,
-	);
+	const { ending, text } = await world.walk(...everything);
 	expect(text).toContain("write access to Variables");
 	expect(text).toContain("The factory also works without them");
 	expect(text).toContain("acme/shop/settings/variables/actions");

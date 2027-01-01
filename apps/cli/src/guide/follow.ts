@@ -41,7 +41,7 @@ const news: Record<Exclude<TicketState, "completed">, News> = {
 		page: "ticket",
 	},
 	"ready-for-agent": {
-		text: "It waits for an agent. If that takes more than a few minutes, look for a comment on the ticket that says why.",
+		text: "It waits for an agent. If that takes more than a few minutes, look for a comment on the ticket that says why, or for an open issue that says the factory paused.",
 	},
 	blocked: { text: "It waits until another ticket is done." },
 	"in-progress": {
@@ -60,7 +60,7 @@ const news: Record<Exclude<TicketState, "completed">, News> = {
 		text: "It is merged. The factory checks your branch once more.",
 	},
 	"ready-for-human": {
-		text: "The factory needs you to take over. The last comment on the ticket says why, and what you can do:",
+		text: "The factory needs you to take over. A comment of the factory on the ticket says why, and what you can do:",
 		page: "ticket",
 	},
 };

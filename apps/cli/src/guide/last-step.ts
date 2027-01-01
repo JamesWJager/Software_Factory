@@ -111,6 +111,10 @@ async function readConfig(project: Project) {
 }
 const reviewAppOf = ({ autonomyLevel, identities }: ProjectConfig) =>
 	autonomyLevel >= 3 ? identities.review?.appId : undefined;
+/** The switches that a first ticket needs besides the one for everything. */
+const parts = switches
+	.filter(({ operation }) => operation && operation !== "ticket-creation")
+	.map(({ name }) => name);
 const again = `start this guide again and choose "${lastStepChoice}"`;
 
 /**
@@ -165,6 +169,15 @@ async function tryTicket(
 	const offer = canOffer ? ["After that, I offer you the merge rule."] : [];
 	const { goesOn, asking } = await ticketsAtStart(project, config);
 	const begun = [...goesOn, ...asking];
+	const pause = await findPause(
+		...([walk, project] as const),
+		["implementation", ...(reviewApp ? ["review" as const] : [])],
+		// One under way may need nothing more than a person.
+		begun.length
+			? "I start no other ticket"
+			: "a first ticket would not finish",
+	);
+	if (pause && !begun.length) return [pause];
 	walk.say(
 		begun.length
 			? `These tickets are approved or under way already: ${numbers(begun)}.`
@@ -172,7 +185,7 @@ async function tryTicket(
 	);
 	const ticket = await chooseTicket(
 		{ walk, project, config, isPublic: project.isPublic },
-		begun,
+		...([begun, { onlyBegun: pause !== undefined }] as const),
 	);
 	if (ticket === undefined)
 		return [
@@ -216,7 +229,7 @@ export async function takeLastStep(
 	if ((await isFactoryOff(project)) === undefined)
 		warnUnseen(
 			...([walk, project] as const),
-			"no ticket starts, and the merge rule would hold back every pull request",
+			`no ticket starts, and the merge rule would hold back every pull request. While ${parts.join(" or ")} is not true, a first ticket does not finish`,
 		);
 
 	const worked = await findWorked(project, reviewAppOf(config));
@@ -228,12 +241,6 @@ export async function takeLastStep(
 			return [
 				"Go through the setup again. In step 1, type the number of Security, answer enterprise, and keep level 3.",
 			];
-		const pause = await findPause(
-			...([walk, project] as const),
-			["implementation", ...(reviewAppOf(config) ? ["review" as const] : [])],
-			"a first ticket would not finish",
-		);
-		if (pause) return [pause];
 		const left = await tryTicket(walk, project, config, factory);
 		if (left.length) return left;
 	} else walk.done(`Ticket #${worked} went all the way, so the factory works`);
