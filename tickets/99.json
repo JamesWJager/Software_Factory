@@ -67,7 +67,29 @@
 			"runId": "actions-53190601792-1/typescript",
 			"agent": "typescript",
 			"head": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
-			"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae"
+			"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
+			"result": {
+				"at": "2027-01-01T19:54:30.461Z",
+				"summary": "When a check of the project fails, the agent correcting the pull request now also gets the check's annotations (the messages GitHub attaches to a result, often with a file and line). I trust the change: all four acceptance criteria are met for corrections of pull requests, and the two points below are minor.\n\n**What I checked**\n- `pnpm check` on a copy of the changed project passed: 54 test files, 1,204 tests, and configuration validation.\n- Errors come first. Each check's messages are cut at 4,000 characters and sit inside the quote that marks them as untrusted.\n- Missing, refused or malformed annotations leave the report as it was.\n- The review App already has the read access to checks that this needs.\n- Which checks count and the merge decision are unchanged.\n\n**What I could not check**\n- No live GitHub run was made, so the real shape of annotation responses is confirmed only against the fake service.",
+				"findings": [
+					{
+						"severity": "minor",
+						"path": "docs/ticket-lifecycle.md",
+						"line": 152,
+						"problem": "The new sentences were inserted between \"A failure goes back to the lead agent and uses up an attempt\" and \"Nobody can dispute it\". \"It\" now seems to refer to what the check reports, not to the failure.",
+						"evidence": "The paragraph now reads: \"…the agent gets only what the check itself reports. Nobody can dispute it.\"",
+						"expected": "Move \"Nobody can dispute it.\" back directly after the sentence about the failure, or write \"Nobody can dispute a failed check.\""
+					},
+					{
+						"severity": "minor",
+						"path": "packages/claims/src/index.ts",
+						"line": 257,
+						"problem": "When a check fails after a merge, the agent that takes the resulting repair ticket still gets only what the check itself reports. For GitHub Actions that is little more than the check's name. This can be a follow-up, since the acceptance criteria speak of correcting a change and the author names this gap openly.",
+						"evidence": "`correctiveTicket` quotes `evidence.checks[].detail`. Verification reads those checks without `explain`; only `failuresOn` in `packages/pipeline/src/review.ts` sets it.",
+						"expected": "Record a follow-up ticket that decides whether repair tickets should carry the annotation messages, given that this publishes more untrusted text in an issue."
+					}
+				]
+			}
 		}
 	],
 	"delivered": {
