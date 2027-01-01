@@ -98,6 +98,7 @@ The registry checks bundled skill files against the local
 [vendor provenance manifest](vendor/mattpocock/provenance.json). This records the
 snapshot at the existing pinned revision, including SHA-256 digests of supporting
 files. It detects local drift without contacting the upstream repository. Trust
-the manifest and lock from the reviewed factory revision; it is not an upstream
-signature. A future explicit skill upgrade must update the recorded snapshot
-along with the lock. Existing vendored skills remain unchanged.
+the manifest and the [list of bundled skills](vendor/mattpocock/pinned-skills.json)
+from the reviewed factory revision; it is not an upstream signature. A future
+explicit skill upgrade must update the recorded snapshot along with that list.
+Existing vendored skills remain unchanged.
