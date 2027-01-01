@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "factory": "b57156e897d548cb1df01df7a241e688884546b3",
+  "team": {
+    "id": "fullstack-typescript",
+    "digest": "4c1c435456b7f3cfb3337c85fefff64f82bbab373e8c91a6ccc970b510a8686b",
+    "bundles": "504d56473c6062cfc2c0df5307e3e935e53fecc754dbe923e36a4d9330970e81"
+  },
+  "agents": {
+    "architect": {
+      "version": "0.1.0",
+      "digest": "4da9c6e7b582c54f50fdbaa2c6df5421e6690a0c74142e236179374e27c5c871"
+    },
+    "general": {
+      "version": "0.1.0",
+      "digest": "4f854643251da0348dda70196116beb6cf3f947622bfe46ede61d4ffb256fd9f"
+    },
+    "typescript": {
+      "version": "0.1.0",
+      "digest": "42f317d741efcc9bb5a60e53c85f7e91785b329abbac0ea9a4095ff372655836"
+    },
+    "css": {
+      "version": "0.1.0",
+      "digest": "6b340260f9ccecc2ac723251f7f5952e5a163cd06254956c2da5f056a4239bb0"
+    },
+    "database": {
+      "version": "0.1.0",
+      "digest": "8c45a38f07eed9cfefc875a56efed38524942a4af10b24bf457a00d7a85f77e3"
+    },
+    "qa": {
+      "version": "0.1.0",
+      "digest": "96a0e3eb29a706c0cf00d6d7015d550dc7e0878a87509c81a915176436aac812"
+    },
+    "security": {
+      "version": "0.1.0",
+      "digest": "d226a2c046d290149df0b6ea85729804572dae8bd6a7e6f5015e34e29e0a9b1f"
+    },
+    "reviewer": {
+      "version": "0.1.0",
+      "digest": "2f22f829199913331c61540df8f80c846d689d2725c07b522922e455c754b095"
+    },
+    "simplification": {
+      "version": "0.1.0",
+      "digest": "96c2991584f451ca9ed8a64aeb6df847e909099f1f16db008855e042a5197fdf"
+    }
+  },
+  "skills": {
+    "source": "mattpocock/skills",
+    "revision": "558baad362af1352fb24c7998d758ba15ed8d581"
+  },
+  "local": {
+    "agents": {},
+    "skills": {}
+  }
+}
