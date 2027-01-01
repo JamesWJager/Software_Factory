@@ -16,7 +16,7 @@ import {
 	parseProjectConfig,
 } from "../../config/src/index.js";
 import { ticketStates } from "../../lifecycle/src/index.js";
-import { digest, planInstallation, renderPlan } from "./index.js";
+import { digest, labelColors, planInstallation, renderPlan } from "./index.js";
 
 const roots: string[] = [];
 function project(files: Record<string, string> = {}) {
@@ -253,7 +253,7 @@ it("creates only missing labels and leaves existing ones to their owner", () => 
 	const { resources } = plan(project(), "{}", {
 		repository: "acme/shop",
 		defaultBranch: "main",
-		labels: [{ name: "Blocked" }],
+		labels: [{ name: "Blocked", color: "d73a4a", description: null }],
 		environments: [],
 		ruleset: "missing",
 		actionsEnabled: true,
@@ -276,6 +276,15 @@ it("rejects an installation record it cannot trust", () => {
 		expect(() =>
 			plan(project({ ".factory/installation.json": record }), "{}"),
 		).toThrow("Invalid installation manifest");
+});
+
+it("gives every ticket state a color of its own", () => {
+	const colors = Object.values(labelColors);
+	expect(new Set(colors).size).toBe(Object.keys(ticketStates).length);
+	for (const color of colors) expect(color).toMatch(/^[a-f0-9]{6}$/);
+	// These stand for a label without a color, so it would change every time.
+	expect(colors).not.toContain("c5def5");
+	expect(colors).not.toContain("ededed");
 });
 
 it("tracks every ticket state as a label", () => {

@@ -4,6 +4,7 @@ import {
 } from "../../../../adapters/github/src/provisioning.js";
 import type { ProjectConfig } from "../../../../packages/config/src/index.js";
 import {
+	changesOf,
 	planProvisioning,
 	renderProvisioning,
 	rulesetName,
@@ -30,9 +31,13 @@ export async function turnRuleOff(walk: Walk, project: Project, why: string) {
 	});
 }
 
+const namesOf = (resources: { name: string }[]) =>
+	resources.map(({ name }) => name).join(", ");
+
 /**
- * Creates the labels, environments and rule that are missing, after a yes to
- * exactly these. It never changes one that exists.
+ * Creates the labels, environments and rule that are missing, and colors labels
+ * for which nobody chose a color, after a yes to exactly these. It changes
+ * nothing else that exists.
  */
 export async function prepareGitHub(
 	walk: Walk,
@@ -42,7 +47,9 @@ export async function prepareGitHub(
 	const { client, repository } = project;
 	for (;;) {
 		const plan = planProvisioning(config, await readResources(client));
-		const missing = plan.resources.filter(({ action }) => action === "create");
+		const changes = changesOf(plan);
+		const missing = changes.filter(({ action }) => action === "create");
+		const colorless = changes.filter(({ action }) => action === "update");
 		const badPlace = plan.resources.find(
 			({ kind, action }) => kind === "environment" && action === "manual",
 		);
@@ -75,39 +82,56 @@ export async function prepareGitHub(
 			}
 			if (ruleset === "not-offered") walk.warn(`${rule.step}.`);
 		}
-		if (!missing.length) {
+		if (!changes.length) {
 			walk.done(`${repository} has every setting the factory needs`);
 			return;
 		}
 		const labels = missing.filter(({ kind }) => kind === "label");
-		walk.say("This is missing on GitHub, and I can create it:");
-		walk.list([
-			...(labels.length
-				? [
-						`${labels.length} labels that show where a ticket stands: ${labels.map(({ name }) => name).join(", ")}`,
-					]
-				: []),
-			...missing
-				.filter(({ kind }) => kind !== "label")
-				.map(
-					({ kind, name, description }) =>
-						`${kind === "ruleset" ? "Rule" : "Environment"} ${name}: ${description}`,
-				),
-		]);
-		walk.say("Nothing that exists is changed.");
+		if (missing.length) {
+			walk.say("This is missing on GitHub, and I can create it:");
+			walk.list([
+				...(labels.length
+					? [
+							`${labels.length} labels that show where a ticket stands: ${namesOf(labels)}`,
+						]
+					: []),
+				...missing
+					.filter(({ kind }) => kind !== "label")
+					.map(
+						({ kind, name, description }) =>
+							`${kind === "ruleset" ? "Rule" : "Environment"} ${name}: ${description}`,
+					),
+			]);
+		}
+		if (colorless.length) {
+			walk.say(
+				"Nobody chose a color for these labels yet. I can give them the factory's colors, so you see at a glance which tickets wait for you:",
+			);
+			walk.list([namesOf(colorless)]);
+		}
+		walk.say(
+			colorless.length
+				? "Nothing else that exists is changed."
+				: "Nothing that exists is changed.",
+		);
 		if (
-			!(await walk.approve("Should I create this on GitHub?", () =>
-				renderProvisioning(plan),
+			!(await walk.approve(
+				!colorless.length
+					? "Should I create this on GitHub?"
+					: missing.length
+						? "Should I create and color this on GitHub?"
+						: "Should I color them on GitHub?",
+				() => renderProvisioning(plan),
 			))
 		)
-			walk.stop("Nothing was created on GitHub.");
+			walk.stop("Nothing was changed on GitHub.");
 		const { refused } = await provision({
 			client,
 			config,
 			approval: plan.digest,
 		});
 		if (!refused.length) {
-			walk.done("Created, and checked on GitHub");
+			walk.done("Done, and checked on GitHub");
 			return;
 		}
 		for (const { kind, name, reason } of refused)

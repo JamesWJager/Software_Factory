@@ -11,6 +11,8 @@ export * from "./plan.js";
 export { planRemoval, removeInstallation, renderRemoval } from "./remove.js";
 export {
 	type CurrentResources,
+	changesOf,
+	labelColors,
 	type NewResource,
 	planProvisioning,
 	renderProvisioning,

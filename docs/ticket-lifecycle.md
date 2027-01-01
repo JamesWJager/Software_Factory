@@ -23,6 +23,20 @@ The orchestrator maps these states to the project's ticket tracker. Only eligibl
 | `completed` | Development verification passed. |
 | `ready-for-human` | A human must take over or resolve an escalation. |
 
+### What the colors mean
+
+Setup gives each state's label a color, so a list of tickets shows who has to act.
+
+| Color | Who has to act | States |
+| --- | --- | --- |
+| Yellow to red | A person, and the stronger the color the more urgent | `needs-triage` (pale yellow, for a new ticket that has no go-ahead yet), `needs-info` (yellow), `needs-approval` (orange), `ready-for-human` (red) |
+| Blue | Agents that write code | `ready-for-agent` (light blue), `in-progress` (blue), `needs-rework` (dark blue) |
+| Purple | The factory, which checks the work | `in-review` (purple), `verifying` (light purple) |
+| Green | It passed. A person merges `ready-to-merge`, and `completed` needs nobody | `ready-to-merge` (green), `completed` (pale green) |
+| Dark gray | Nobody, until another ticket is done | `blocked` |
+
+The colors are for people only, and the factory never reads them. You can change any of them on GitHub, and [setup keeps your choice](installation.md#provision-github).
+
 ### Tickets on GitHub
 
 The GitHub adapter follows these rules.

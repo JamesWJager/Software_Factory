@@ -112,7 +112,11 @@ export class FakeGitHub {
 	readonly rawCommits = new Map<string, string>();
 	/** Full reference names, such as `refs/heads/main`, to commits. */
 	readonly refs = new Map<string, string>();
-	readonly labels: { name: string; description: string | null }[] = [];
+	readonly labels: {
+		name: string;
+		color: string;
+		description: string | null;
+	}[] = [];
 	readonly environments = new Map<string, Environment>();
 	readonly rulesets: Ruleset[] = [];
 	readonly workflows: { path: string; state: string }[] = [];
@@ -841,15 +845,20 @@ export class FakeGitHub {
 		});
 		this.route("GET", "/labels", () => ({ body: this.labels }));
 		this.route("POST", "/labels", (_, { body }) => {
-			const { name, description } = body as {
-				name: string;
-				description: string;
-			};
+			const label = body as FakeGitHub["labels"][number];
+			const { name, description } = label;
 			if (this.labels.some((l) => l.name.toLowerCase() === name.toLowerCase()))
 				return invalid("Validation Failed");
-			if (description.length > 100) return invalid("Validation Failed");
-			this.labels.push({ name, description });
-			return { status: 201, body: { name, description } };
+			if ((description?.length ?? 0) > 100) return invalid("Validation Failed");
+			this.labels.push(label);
+			return { status: 201, body: label };
+		});
+		this.route("PATCH", "/labels/:name", ([name = ""], { body }) => {
+			const label = this.labels.find(
+				(other) => other.name.toLowerCase() === name.toLowerCase(),
+			);
+			if (!label) return notFound;
+			return { body: Object.assign(label, body) };
 		});
 		// GitHub does not tell environment names apart by case.
 		const nameOf = (name: string) =>

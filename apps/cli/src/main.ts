@@ -19,6 +19,7 @@ import { printable } from "../../../packages/contracts/src/index.js";
 import { discoverRepository } from "../../../packages/discovery/src/index.js";
 import {
 	applyInstallation,
+	changesOf,
 	configPath,
 	diagnose,
 	hasOwnConfig,
@@ -357,10 +358,7 @@ const commands: Record<
 					console.log(`GitHub refused ${kind} ${name}: ${reason}`);
 			}
 			if (refused.length) process.exitCode = 1;
-			else if (
-				approve === undefined &&
-				plan.resources.some((r) => r.action === "create")
-			) {
+			else if (approve === undefined && changesOf(plan).length) {
 				if (!values.json)
 					console.log(
 						`\nNothing was changed. To apply this plan, run provision again with --approve ${plan.digest}`,

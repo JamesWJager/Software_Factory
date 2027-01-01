@@ -32,7 +32,7 @@ It first checks that both folders are clean and up to date. Then it goes through
 | Step | What happens |
 | --- | --- |
 | 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter to use all of it, or type the number of a choice to change that one |
-| 2. GitHub | It creates the labels and the two environments that will hold your keys |
+| 2. GitHub | It creates the labels, each in [its own color](ticket-lifecycle.md#what-the-colors-mean), and the two environments that will hold your keys |
 | 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. If you already have one, type its App ID and drag its key file in. Otherwise the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
 | 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
@@ -103,16 +103,16 @@ Setup writes files only after you approve that exact plan: answer `yes`, or run 
 
 ### Provision GitHub
 
-Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name>` to compare the repository's settings with what the factory needs. Set `GITHUB_TOKEN` to a token of yours that can administer the repository. A fine-grained token needs write access to Administration, Environments and Issues, and read access to Actions. The factory's own Apps cannot change settings. The first run changes nothing and ends with a digest. Run it again with `--approve <digest>` to create what is missing.
+Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name>` to compare the repository's settings with what the factory needs. Set `GITHUB_TOKEN` to a token of yours that can administer the repository. A fine-grained token needs write access to Administration, Environments and Issues, and read access to Actions. The factory's own Apps cannot change settings. The first run changes nothing and ends with a digest. Run it again with `--approve <digest>` to apply the plan.
 
 | Setting | What is created |
 | --- | --- |
-| Labels | One for each ticket state |
+| Labels | One for each ticket state, in [its own color](ticket-lifecycle.md#what-the-colors-mean) |
 | Environment `factory-trusted` | Holds the keys of the engineering App and the review App. Only jobs on the default branch can use it |
 | Environment `factory-agents` | Holds the provider credential, with the same limit |
 | Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. Its rule "Require branches to be up to date before merging" follows [your choice](configuration.md#choose-whether-pull-requests-must-be-up-to-date). It starts turned off |
 
-Nothing that exists is changed. When a label, environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people.
+What exists stays as it is, with one exception. A label gets the color of its state when nobody chose its color: it still has the light blue that earlier versions gave every label, or the gray of a label that was created without a color. The preview lists each one as `update`, and a color that you picked stays. When an environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people.
 
 GitHub does not offer environments and rulesets in every plan. The command reports what GitHub refused and goes on with the rest. Without the environments, keep the App keys out of the repository, because any branch could read them. The command also cannot see whether your Apps are installed, so it reminds you to check.
 
