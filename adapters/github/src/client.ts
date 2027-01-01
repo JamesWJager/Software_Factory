@@ -39,15 +39,18 @@ export function createClient(options: {
 	const { owner } = parseRepository(repository);
 	const attempts = 4;
 
-	async function perform<T>(request: GitHubRequest, schema: z.ZodType<T>) {
+	async function perform<T>(
+		request: GitHubRequest,
+		schema: z.ZodType<T>,
+		isRead = request.method === "GET",
+	) {
 		for (let attempt = 1; ; attempt++) {
 			try {
 				return await exchange(transport, request, schema, now());
 			} catch (error) {
 				const temporary =
 					error instanceof GitHubError && error.kind === "unavailable";
-				if (request.method !== "GET" || !temporary || attempt === attempts)
-					throw error;
+				if (!isRead || !temporary || attempt === attempts) throw error;
 				await wait(500 * 2 ** (attempt - 1));
 			}
 		}
@@ -78,6 +81,22 @@ export function createClient(options: {
 		return url.search;
 	}
 
+	async function graphql<T>(
+		query: string,
+		variables: object,
+		schema: z.ZodType<T>,
+		isRead: boolean,
+	): Promise<T> {
+		const call = request("POST", "/graphql", { query, variables });
+		const { response, data } = await perform(call, graphqlSchema, isRead);
+		if (data.errors?.length)
+			throw GitHubError.refused(response, call, data.errors, now());
+		const parsed = schema.safeParse(data.data);
+		if (!parsed.success)
+			throw Error("Unexpected answer from GitHub to /graphql");
+		return parsed.data;
+	}
+
 	let repositoryId: Promise<string> | undefined;
 
 	return {
@@ -104,23 +123,14 @@ export function createClient(options: {
 			});
 		},
 		/** Does what only the GraphQL API can. It counts as a write. */
-		async mutate<T>(
-			query: string,
-			input: unknown,
-			schema: z.ZodType<T>,
-		): Promise<T> {
-			const mutation = request("POST", "/graphql", {
-				query,
-				variables: { input },
-			});
-			const { response, data } = await perform(mutation, graphqlSchema);
-			if (data.errors?.length)
-				throw GitHubError.refused(response, mutation, data.errors, now());
-			const parsed = schema.safeParse(data.data);
-			if (!parsed.success)
-				throw Error("Unexpected answer from GitHub to /graphql");
-			return parsed.data;
-		},
+		mutate: <T>(query: string, input: unknown, schema: z.ZodType<T>) =>
+			graphql(query, { input }, schema, false),
+		/**
+		 * Reads with the GraphQL API, which also reaches beyond this repository. The
+		 * caller makes sure that the query changes nothing, because it is retried.
+		 */
+		query: <T>(query: string, variables: object, schema: z.ZodType<T>) =>
+			graphql(query, variables, schema, true),
 		/** Reads a whole list, or fails. It never returns only part of one. */
 		async list<T>(
 			path: string,

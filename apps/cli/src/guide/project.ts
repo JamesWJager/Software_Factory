@@ -55,6 +55,8 @@ export type Project = {
 	/** Anybody can read it. GitHub then reports less to its workflows. */
 	isPublic: boolean;
 	client: GitHubClient;
+	/** Reads another repository with the same sign-in. */
+	connect: (repository: string) => GitHubClient;
 	git: Git;
 };
 
@@ -246,6 +248,7 @@ export async function findProject(
 					branch: found.default_branch,
 					isPublic: found.visibility === "public",
 					client: connect(found.full_name, token),
+					connect: (repository) => connect(repository, token),
 				},
 			};
 			return undefined;
