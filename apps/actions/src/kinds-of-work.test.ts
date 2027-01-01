@@ -86,9 +86,12 @@ it("starts no agent that writes code while that is off, and then without a new a
 	]);
 
 	turn(world, coding, "true");
+	expect(world.records(7)).toHaveProperty("held");
 	await catchUp(world, "needs-rework");
 	expect(world.labels()).toEqual(["in-review"]);
 	expect(github.pulls.size).toBe(1);
+	// An older version of the factory would refuse a record with more in it.
+	expect(world.records(7)).not.toHaveProperty("held");
 });
 
 it("keeps a change from becoming ready to merge while reviews are off", async () => {
@@ -431,21 +434,26 @@ it("claims nothing for a held ticket that another job moved on meanwhile", async
 	expect(rework.outputs().request).toBeDefined();
 });
 
-it("does not take a check that runs again for one that runs for days", async () => {
-	const world = await published([]);
+it.each([
+	["switch", {}],
+	["limit", { budgets: { maxWeeklyAiCost: 0.1 } }],
+])("does not take a check that runs again for one that runs for days, with a %s in the way", async (by, settings) => {
+	const world = await published([], { autonomyLevel: 3, ...settings });
 	const { github } = world;
 	const say = (check: object) => {
 		github.checksOf = () => [{ name: "ci", ...check }] as [];
 	};
 	say({ status: "in_progress" });
-	turn(world, reviewing, "false");
+	if (by === "switch") turn(world, reviewing, "false");
 	await world.settle();
 	say({ conclusion: "success" });
-	await world.tell("schedule");
+	await world.tell("workflow_run", checked);
+	expect(github.said(7)).toHaveLength(1);
 	vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 48 * 3_600_000 });
 	try {
 		say({ status: "in_progress" });
 		await world.tell("schedule");
+		await world.settle();
 	} finally {
 		vi.useRealTimers();
 	}

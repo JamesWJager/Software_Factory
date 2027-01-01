@@ -70,7 +70,7 @@ Recheck applicable controls immediately before consequential operations. Turning
 
 1. Open your repository on GitHub, then **Settings**, **Secrets and variables**, **Actions** and the tab **Variables**.
 2. Under **Repository variables**, edit `FACTORY_ENABLED` and set the value to `false`. [Setup](installation.md#provision-github) created it. If it is missing, add it.
-3. To stop an agent that is already running, also cancel its run in the **Actions** tab. Nobody knows what a cancelled run used, so the factory counts everything it was given. That can use up the ticket's limit, and then a person has to hand it back.
+3. To stop an agent that is already running, also cancel its run in the **Actions** tab. Nobody knows what a cancelled run used, so the factory counts everything it was given. That can use up the ticket's limit, and then a person has to hand it back. Without a limit for the ticket it can use up the limit for the week or the month, and then every ticket waits.
 
 To start the factory again, set the value to `true`, rather than deleting the variable, because the factory goes by the time of that change. Then open **Actions**, choose **Software Factory** and press **Run workflow**. It catches up at once. Without that, it does so at its next hourly start.
 
@@ -92,6 +92,7 @@ Set the variable of that kind to `false` in the same place, or add it if it is m
 
 - **What you see:** a ticket whose work waits gets a comment that names the switch and its value, once for each change of the switch. The log of a job that held something back says so too. Such a job is red when the value is neither `true` nor `false`, or cannot be read. If it also starts an agent for other work, it stays green, because a red one would stop that agent.
 - **Projects that [require up-to-date pull requests](configuration.md#choose-whether-pull-requests-must-be-up-to-date):** the factory still updates a finished pull request that is behind while reviews are off. Nobody could merge it as it was, but it then waits for its new reviews.
+- **Going back to an older version:** a factory from before these switches cannot work on a ticket that one of them held back. Finish those tickets first.
 - **Approvals:** work that waited needs no new one. If somebody edits the ticket meanwhile, it does, as always.
 
 ### How a switch behaves

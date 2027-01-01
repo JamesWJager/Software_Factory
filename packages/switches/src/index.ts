@@ -18,7 +18,7 @@ type Switch = {
 };
 
 const goesOn =
-	'Work then goes on at the next hourly start. To go on at once, open "Actions", choose "Software Factory" and press "Run workflow".';
+	'Work then goes on at the next hourly start, unless a limit or a pause holds it too. To go on at once, open "Actions", choose "Software Factory" and press "Run workflow".';
 /** Every switch there is. Whatever reads or lists them goes by this. */
 export const switches: readonly [Switch, ...Switch[]] = [
 	{

@@ -425,6 +425,8 @@ export function ticketOrchestrator(options: {
 	): { result: Transition; document: TicketDocument } {
 		const result = transition(config, document.record, event);
 		if (result.kind !== "applied") return { result, document };
+		// What a switch held back before concerns the ticket as it was.
+		const { held: _, ...current } = document;
 		const id = shortHash(event.id);
 		const steps = result.plan.map((operation, index) => ({
 			id: `${id}-${index}`,
@@ -435,9 +437,9 @@ export function ticketOrchestrator(options: {
 			result,
 			document: logged(
 				{
-					...document,
+					...current,
 					record: result.record,
-					pending: [...document.pending, ...steps],
+					pending: [...current.pending, ...steps],
 				},
 				eventEntry(event, document.record, result.record, now()),
 			),
@@ -1509,7 +1511,8 @@ export function ticketOrchestrator(options: {
 							}).document,
 						);
 					waits = whatIsUsedUpForNow(config, admission, request);
-					const { scheduled: _, ...waiting } = current;
+					// The checks have passed, so nobody waits for them any more.
+					const { scheduled: _, waiting: __, ...rest } = current;
 					return {
 						message,
 						result: {
@@ -1517,7 +1520,7 @@ export function ticketOrchestrator(options: {
 							reason: "budget",
 							limits: admission.reasons,
 						},
-						document: waiting,
+						document: rest,
 					};
 				}
 				ledger = admission.ledger;
@@ -2172,9 +2175,10 @@ export function ticketOrchestrator(options: {
 					const work = await recoverTicket(ticket);
 					if (work) heldBack.push({ ticket, work });
 				}
-				if (unshownCosts.has(ticket)) failed(ticket)(unshownCosts.get(ticket));
 			} catch (error) {
 				failed(ticket)(error);
+			} finally {
+				if (unshownCosts.has(ticket)) failed(ticket)(unshownCosts.get(ticket));
 			}
 		return { failures, heldBack };
 	}

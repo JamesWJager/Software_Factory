@@ -197,7 +197,7 @@ Set it to `false`, or change **Show costs** in step 1 of [the guide](installatio
 - **How sure it is:** Claude Code estimates costs, so your bill can differ, and with a subscription there is no bill for them. What is only set aside for a run that did not say in time what it used is named separately.
 - **Who sees it:** everybody who can read the ticket. In a public repository that is everybody. In such a repository the factory's [own records](security.md#audit-records) are public too, and they hold the same numbers whatever this setting says.
 
-An installed project shows costs after its next update, unless you turn that off. Tickets that are already finished get no comment. Going back is limited. A factory from before this setting refuses a configuration that has it, and cannot read the records of a ticket whose cost still has to be shown. Set it to `false`, start the workflow once by hand, and then remove the line.
+An installed project shows costs after its next update, unless you turn that off. Tickets that are already finished get no comment. Going back is limited. A factory from before this setting refuses a configuration that has it, and cannot read the records of a ticket whose cost still has to be shown. Set it to `false`, start the workflow once by hand, and then remove the line. Remove the [settings for the week](#limit-spending) too, and read [what the switches leave behind](delivery.md#stop-one-kind-of-work).
 
 ## Set the circuit breakers
 
