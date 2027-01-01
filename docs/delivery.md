@@ -69,7 +69,7 @@ Recheck applicable controls immediately before consequential operations. Turning
 ### Stop the factory and start it again
 
 1. Open your repository on GitHub, then **Settings**, **Secrets and variables**, **Actions** and the tab **Variables**.
-2. Under **Repository variables**, add `FACTORY_ENABLED` with the value `false`. If it exists, edit it.
+2. Under **Repository variables**, edit `FACTORY_ENABLED` and set the value to `false`. [Setup](installation.md#provision-github) created it. If it is missing, add it.
 3. To stop an agent that is already running, also cancel its run in the **Actions** tab. Nobody knows what a cancelled run used, so the factory counts everything it was given. That can use up the ticket's limit, and then a person has to hand it back.
 
 To start the factory again, set the value to `true`, rather than deleting the variable, because the factory goes by the time of that change. Then open **Actions**, choose **Software Factory** and press **Run workflow**. It catches up at once. Without that, it does so at its next hourly start.
@@ -82,7 +82,7 @@ To start the factory again, set the value to `true`, rather than deleting the va
 
 ### Stop one kind of work
 
-Add the variable of that kind in the same place, with the value `false`. The rest of the factory goes on. To start that work again, set the value to `true`, and press **Run workflow** if it should go on at once.
+Set the variable of that kind to `false` in the same place, or add it if it is missing. The rest of the factory goes on. To start that work again, set the value to `true`, and press **Run workflow** if it should go on at once.
 
 | While this is `false` | What waits | What goes on |
 | --- | --- | --- |

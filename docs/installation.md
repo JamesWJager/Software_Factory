@@ -128,7 +128,7 @@ Setup writes files only after you approve that exact plan: answer `yes`, or run 
 
 ### Provision GitHub
 
-Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name>` to compare the repository's settings with what the factory needs. Set `GITHUB_TOKEN` to a token of yours that can administer the repository. A fine-grained token needs write access to Administration, Environments and Issues, and read access to Actions. The factory's own Apps cannot change settings. The first run changes nothing and ends with a digest. Run it again with `--approve <digest>` to apply the plan.
+Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name>` to compare the repository's settings with what the factory needs. Set `GITHUB_TOKEN` to a token of yours that can administer the repository. A fine-grained token needs write access to Administration, Environments, Issues and Variables, and read access to Actions. The factory's own Apps cannot change settings. The first run changes nothing and ends with a digest. Run it again with `--approve <digest>` to apply the plan.
 
 | Setting | What is created |
 | --- | --- |
@@ -136,10 +136,11 @@ Run `node dist/apps/cli/src/main.js provision [project] --repository <owner/name
 | Environment `factory-trusted` | Holds the keys of the engineering App and the review App. Only jobs on the default branch can use it |
 | Environment `factory-agents` | Holds the provider credential, with the same limit |
 | Ruleset `Software Factory` | Requires a pull request and the check `Factory / merge-eligibility` from the review App. Its rule "Require branches to be up to date before merging" follows [your choice](configuration.md#choose-whether-pull-requests-must-be-up-to-date). It starts turned off |
+| Variables | One for each [switch](delivery.md#emergency-controls) that works, with the value `true`. Whoever wants to stop something only changes a value there |
 
-What exists stays as it is, with one exception. A label gets the color of its state when nobody chose its color: it still has the light blue that earlier versions gave every label, or the gray of a label that was created without a color. The preview lists each one as `update`, and a color that you picked stays. When an environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people, until an admin [lets one through](ticket-lifecycle.md#pull-requests-by-people).
+What exists stays as it is, with one exception. A label gets the color of its state when nobody chose its color: it still has the light blue that earlier versions gave every label, or the gray of a label that was created without a color. The preview lists each one as `update`, and a color that you picked stays. A switch that exists is never changed, whatever it says. When an environment or ruleset of the same name does not fit, the preview says what to do instead. The same goes for whatever only you can do: adding secrets, pushing the workflow file, and turning on the ruleset once the factory works on a test ticket. From then on the ruleset also holds back pull requests by people, until an admin [lets one through](ticket-lifecycle.md#pull-requests-by-people).
 
-GitHub does not offer environments and rulesets in every plan. The command reports what GitHub refused and goes on with the rest. Without the environments, keep the App keys out of the repository, because any branch could read them. The command also cannot see whether your Apps are installed, so it reminds you to check.
+GitHub does not offer environments and rulesets in every plan. The command reports what GitHub refused and goes on with the rest. Without the switches the factory works as well, and the preview says which access your token lacks for them. Without the environments, keep the App keys out of the repository, because any branch could read them. The command also cannot see whether your Apps are installed, so it reminds you to check.
 
 The installation manifest does not record these settings yet. Once created they count as yours, and removing the factory leaves them in place.
 
@@ -149,7 +150,7 @@ Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the conf
 
 Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write. The workflow also goes when you changed only its time limits, comments or formatting. If you changed more, it stays. It can then go on starting the factory until you delete it, and the preview says so.
 
-Nothing on GitHub is removed: the labels, the environments with their secrets, the Apps and the ruleset stay. If the ruleset is on, turn it off or delete it before you merge the removal. Without the factory nobody reports the check `Factory / merge-eligibility`, so the ruleset would block every pull request into the default branch, the removal included.
+Nothing on GitHub is removed: the labels, the environments with their secrets, the Apps, the switches and the ruleset stay. If the ruleset is on, turn it off or delete it before you merge the removal. Without the factory nobody reports the check `Factory / merge-eligibility`, so the ruleset would block every pull request into the default branch, the removal included.
 
 ## Resolve skills and teams
 

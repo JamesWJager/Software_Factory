@@ -2,7 +2,10 @@ import { z } from "zod";
 import { credentialKind } from "../../../../adapters/claude-code/src/credential.js";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
 import { authorizationReader } from "../../../../adapters/github/src/issues.js";
-import { readResources } from "../../../../adapters/github/src/provisioning.js";
+import {
+	isRefusal,
+	readResources,
+} from "../../../../adapters/github/src/provisioning.js";
 import { readVariable } from "../../../../adapters/github/src/variables.js";
 import { clearingLabel } from "../../../../packages/contracts/src/index.js";
 import {
@@ -346,7 +349,12 @@ async function tryFactory(walk: Walk, project: Project) {
 
 /** A factory that is turned off ends its test at once, which shows nothing. */
 async function isTurnedOff(walk: Walk, project: Project) {
-	const found = await readVariable(project.client, masterSwitch);
+	const found = await readVariable(project.client, masterSwitch).catch(
+		(error) => {
+			// Your own access may not reach it. The test itself then shows it.
+			if (!isRefusal(error)) throw error;
+		},
+	);
 	if (!found || found.value === "true") return false;
 	walk.warn(
 		`The factory is turned off, so I can't test it: the variable ${masterSwitch} is not true. Set it to true when the factory may work again, and start this guide once more:`,

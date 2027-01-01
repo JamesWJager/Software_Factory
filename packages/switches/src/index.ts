@@ -7,6 +7,8 @@ type Switch = {
 	name: string;
 	/** The kind of work it stops. Without one, it stops everything. */
 	operation?: SwitchedOperation;
+	/** The same in words, for somebody who decides whether to use it. */
+	stops: string;
 	/** What people read first while it is off. */
 	off: string;
 	/** The same while nobody can tell what its value means. */
@@ -18,9 +20,10 @@ type Switch = {
 const goesOn =
 	'Work then goes on at the next hourly start. To go on at once, open "Actions", choose "Software Factory" and press "Run workflow".';
 /** Every switch there is. Whatever reads or lists them goes by this. */
-const switches: readonly [Switch, ...Switch[]] = [
+export const switches: readonly [Switch, ...Switch[]] = [
 	{
 		name: "FACTORY_ENABLED",
+		stops: "everything the factory does on GitHub",
 		off: "The factory is turned off",
 		held: "The factory holds its work",
 		meanwhile: `It does nothing more until you set it to "true". ${goesOn}`,
@@ -28,18 +31,21 @@ const switches: readonly [Switch, ...Switch[]] = [
 	{
 		name: "IMPLEMENTATION_ENABLED",
 		operation: "implementation",
+		stops: "agents from writing code, corrections included",
 		off: "No agent starts to write code",
 		meanwhile: `That work waits until you set it to "true". ${goesOn}`,
 	},
 	{
 		name: "REVIEW_ENABLED",
 		operation: "review",
+		stops: "agents from reviewing",
 		off: "No agent starts a review",
 		meanwhile: `Changes that need one wait until you set it to "true". ${goesOn}`,
 	},
 	{
 		name: "TICKET_CREATION_ENABLED",
 		operation: "ticket-creation",
+		stops: "the factory from opening tickets of its own",
 		off: "The factory opens no tickets",
 		meanwhile:
 			'If a merge breaks a check, it only says so on the ticket of that merge. That stays so until you set it to "true".',

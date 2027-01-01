@@ -161,7 +161,7 @@ The switches are repository variables, so these can change them:
 - everyone with write access to a repository of an organization, and every collaborator of a personal repository
 - every App and token with write access to Variables
 
-That is no protection against people who can write to the repository. Those people can already authorize work and end a pause. The factory itself may only read the switches, and agents have no access to them at all. The [audit record](#audit-records) of an operation that a switch stopped names the switch, its value and when GitHub says it last changed. GitHub does not tell the factory who changed it. [A decision record](adr/0014-switches-in-repository-variables.md) has the reasons.
+That is no protection against people who can write to the repository. Those people can already authorize work and end a pause. The factory itself may only read the switches, and agents have no access to them at all. [Setup](installation.md#provision-github) creates missing ones with the access of the person who runs it, and changes none. The [audit record](#audit-records) of an operation that a switch stopped names the switch, its value and when GitHub says it last changed. GitHub does not tell the factory who changed it. [A decision record](adr/0014-switches-in-repository-variables.md) has the reasons.
 
 ## Audit records
 

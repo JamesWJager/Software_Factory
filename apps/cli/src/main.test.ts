@@ -484,6 +484,7 @@ it.concurrent("previews GitHub settings with the owner's token and changes nothi
 				"/labels": [],
 				"/rulesets": [],
 				"/environments": { environments: [] },
+				"/actions/variables": { variables: [] },
 				"/actions/permissions": { enabled: true },
 				"/actions/workflows": { workflows: [] },
 			}[name];

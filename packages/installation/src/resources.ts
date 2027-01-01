@@ -7,6 +7,7 @@ import {
 	workflowPath,
 } from "../../distribution/src/index.js";
 import { type TicketState, ticketStates } from "../../lifecycle/src/index.js";
+import { switches } from "../../switches/src/index.js";
 import { digest } from "./files.js";
 
 export const rulesetName = "Software Factory";
@@ -72,6 +73,8 @@ export type CurrentResources = {
 				/** Whether a branch must contain the latest commit first. */
 				requiresUpToDate: boolean;
 		  };
+	/** Names of its variables. Nothing when GitHub did not let us read them. */
+	variables: string[] | undefined;
 	actionsEnabled: boolean;
 	workflows: { path: string; state: string }[];
 };
@@ -106,6 +109,7 @@ export type NewResource = Subject &
 				branch: string;
 		  }
 		| { kind: "ruleset"; settings: ReturnType<typeof rulesetSettings> }
+		| { kind: "variable"; settings: { value: string } }
 	);
 /** A label that exists, under the name it has there, and its new color. */
 export type Recoloring = Subject & {
@@ -196,6 +200,7 @@ export function planResources(
 		),
 		planEnvironment(agentEnvironment, "What agents need to run", current),
 		planRuleset(config, current),
+		...switches.map((about) => planSwitch(about, current)),
 		planWorkflow(current),
 		...credentialsOf(config).map(({ name, description, environment }) =>
 			planSecret(name, description, environment, current),
@@ -364,6 +369,43 @@ function planRuleset(
 	return ruleset.isActive
 		? { ...change, action: "unchanged" }
 		: manual(turnRulesetOn);
+}
+
+/** What a token needs to create a switch. */
+export const switchAccess = "Your token needs write access to Variables";
+
+/**
+ * Adds a switch that is missing, so that its owner only has to change a value.
+ * One that exists stays, whatever it says, because somebody decided that.
+ */
+function planSwitch(
+	{ name, stops }: (typeof switches)[number],
+	current: CurrentResources | undefined,
+): ResourceChange {
+	const change = {
+		kind: "variable" as const,
+		name,
+		owner: "project" as const,
+		description: `Set it to false to stop ${stops}`,
+	};
+	if (!current) return { ...change, owner: "factory", action: "unverified" };
+	const { variables } = current;
+	if (!variables)
+		return {
+			...change,
+			action: "manual",
+			step: `GitHub did not show whether this switch exists. ${switchAccess}. The factory also works without the switch, and you can add it yourself with the value true`,
+		};
+	// GitHub treats names that differ only in case as the same variable.
+	return variables.some((other) => other.toUpperCase() === name)
+		? { ...change, action: "unchanged" }
+		: {
+				...change,
+				owner: "factory",
+				action: "create",
+				description: `${change.description}. It starts as true`,
+				settings: { value: "true" },
+			};
 }
 
 function planWorkflow(current: CurrentResources | undefined): ResourceChange {

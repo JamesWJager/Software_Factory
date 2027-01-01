@@ -10,6 +10,7 @@ import {
 	type NewResource,
 	planProvisioning,
 	rulesetName,
+	switchAccess,
 } from "../../../packages/installation/src/index.js";
 import type { GitHubClient } from "./client.js";
 import { GitHubError } from "./http.js";
@@ -69,7 +70,7 @@ const rulesetSchema = z.object({
 });
 
 /** Refusals that say something about this repository, not about the network. */
-const isRefusal = (error: unknown): error is GitHubError =>
+export const isRefusal = (error: unknown): error is GitHubError =>
 	error instanceof GitHubError &&
 	["forbidden", "not-found", "invalid", "conflict"].includes(error.kind);
 const orNothing = (error: unknown) => {
@@ -83,25 +84,26 @@ export async function readResources(
 ): Promise<CurrentResources> {
 	const repository = await client.get("", repositorySchema);
 	const { full_name, default_branch: defaultBranch } = repository;
-	const [labels, environments, ruleset, actions, workflows] = await Promise.all(
-		[
+	const [labels, environments, ruleset, variables, actions, workflows] =
+		await Promise.all([
 			client.list("/labels", labelSchema),
 			readEnvironments(client),
 			readRuleset(client, defaultBranch),
+			client.list("/actions/variables", named, "variables").catch(orNothing),
 			client.get("/actions/permissions", z.object({ enabled: z.boolean() })),
 			client.list(
 				"/actions/workflows",
 				z.object({ path: z.string(), state: z.string() }),
 				"workflows",
 			),
-		],
-	);
+		]);
 	return {
 		repository: full_name,
 		defaultBranch,
 		labels,
 		environments,
 		ruleset,
+		variables: variables?.map(({ name }) => name),
 		actionsEnabled: actions.enabled,
 		workflows,
 	};
@@ -190,6 +192,8 @@ async function create(client: GitHubClient, resource: NewResource) {
 	if (kind === "label") await send("POST", "/labels", { name, ...settings });
 	else if (kind === "ruleset")
 		await send("POST", "/rulesets", { name, ...settings });
+	else if (kind === "variable")
+		await send("POST", "/actions/variables", { name, ...settings });
 	else {
 		const path = environmentPath(name);
 		// Sending it for one that exists would replace its other protections.
@@ -229,7 +233,8 @@ export async function provision(input: {
 		} catch (error) {
 			if (!isRefusal(error)) throw error;
 			const { kind, name } = resource;
-			refused.push({ kind, name, reason: error.message });
+			const needs = kind === "variable" ? `. ${switchAccess}` : "";
+			refused.push({ kind, name, reason: `${error.message}${needs}` });
 		}
 	}
 	return {

@@ -98,6 +98,12 @@ export const explainHeldBack = (walk: Walk, project: Project) =>
 		page: pages(project).rules,
 	});
 
+/** How people read the kinds that are listed one by one. */
+const kinds: Record<string, string> = {
+	environment: "Environment",
+	ruleset: "Rule",
+	variable: "Switch",
+};
 const namesOf = (resources: { name: string }[]) =>
 	resources.map(({ name }) => name).join(", ");
 
@@ -149,6 +155,10 @@ export async function prepareGitHub(
 			}
 			if (ruleset === "not-offered") walk.warn(`${rule.step}.`);
 		}
+		const hidden = plan.resources.find(
+			({ kind, action }) => kind === "variable" && action === "manual",
+		);
+		if (hidden) walk.warn(`The switches: ${hidden.step}.`);
 		if (!changes.length) {
 			walk.done(`${repository} has every setting the factory needs`);
 			return;
@@ -173,7 +183,7 @@ export async function prepareGitHub(
 					.filter(({ kind }) => kind !== "label")
 					.map(
 						({ kind, name, description }) =>
-							`${kind === "ruleset" ? "Rule" : "Environment"} ${name}: ${description}`,
+							`${kinds[kind]} ${name}: ${description}`,
 					),
 			]);
 		}
@@ -208,9 +218,21 @@ export async function prepareGitHub(
 			walk.done("Done, and checked on GitHub");
 			return;
 		}
-		for (const { kind, name, reason } of refused)
+		const switches = refused.filter(({ kind }) => kind === "variable");
+		const others = refused.filter(({ kind }) => kind !== "variable");
+		for (const { kind, name, reason } of others)
 			walk.warn(`GitHub refused ${kind} ${name}: ${reason}`);
-		if (refused.every(({ kind }) => kind === "ruleset")) {
+		if (switches[0]) {
+			walk.warn(
+				`GitHub refused the switches ${namesOf(switches)}: ${switches[0].reason}`,
+			);
+			walk.say(
+				"The factory also works without them. When you need one, you can add it yourself on this page:",
+			);
+			walk.show(pages(project).variables);
+		}
+		if (!others.length) return;
+		if (others.every(({ kind }) => kind === "ruleset")) {
 			walk.say(
 				`Without the rule, GitHub lets people merge before the factory is done. Merge only when the check "Factory / merge-eligibility" has passed. GitHub offers such rules for public repositories and with its paid plans.`,
 			);
