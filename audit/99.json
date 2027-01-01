@@ -380,6 +380,18 @@
 			"to": "ready-to-merge",
 			"pullRequest": 107,
 			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-01T20:25:24.375Z",
+			"event": "merged",
+			"id": "recovered:5",
+			"by": "JamesWJager",
+			"from": "ready-to-merge",
+			"to": "verifying",
+			"pullRequest": 107,
+			"revision": "73bcfcbc1c25fcc9e10f7bddbfea62274674cfc0",
+			"mergeCommit": "722819faf7cd728134a972e5ac89863792b6f799"
 		}
 	]
 }
