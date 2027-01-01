@@ -78,7 +78,7 @@ export async function remove(
 			);
 		const more = await approval.include(walk, project);
 		walk.say(
-			`I commit only the factory's files${more ? "" : `, and push the commit to ${branch}`}. Your issues, other pull requests and all other files stay as they are.`,
+			`I commit only the factory's files${more ? "" : ", and push the commit to GitHub"}. Your issues, other pull requests and all other files stay as they are.`,
 		);
 		if (
 			!(await walk.approve(`Should I do that${more}?`, () =>

@@ -69,13 +69,14 @@ That is so once the merge rule is on. The guide sees it before it pushes, and te
 1. It opens a pull request with only the factory's files.
 2. It waits until your project's own checks have passed. If one fails, it stops there and tells you.
 3. It adds the label [`skip-factory-review`](ticket-lifecycle.md#pull-requests-by-people) in your name. This lets these files in without a review by the factory. The rule stays on.
-4. Once the factory's check has passed too, it merges the pull request and brings your folder up to date.
+4. In a public repository it starts the factory once, because GitHub [does not tell it about labels](ticket-lifecycle.md#from-a-ticket-to-a-pull-request) there. Like every start, this also goes on with tickets that you have approved.
+5. Once the factory's check has passed too, it merges the pull request and brings your folder up to date.
 
 It labels and merges only the commit it made. If somebody adds to that branch, it stops. When something else stops it, it says why and shows you what is left to do on GitHub. You can also let it try again, or stop with Ctrl+C and start the guide again later.
 
 Two cases need more from you:
 
-- **Somebody else has to approve** pull requests in your project, or the rule comes from your organization. The guide then only prepares the branch, and you finish it on GitHub.
+- **Somebody else has to approve** pull requests in your project, GitHub merges them through a queue, or the rule comes from your organization. The guide then only prepares the branch, and you finish it on GitHub.
 - **Your version of the factory does not know the label yet.** The guide asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again. This is needed only once.
 
 The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule and the labels stay on GitHub, and the guide tells you where to delete them.

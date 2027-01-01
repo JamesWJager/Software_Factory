@@ -401,6 +401,8 @@ it("shows what is left when GitHub refuses the merge", async () => {
 	const { text } = await world.walk(...untilPushed);
 	expect(text).toContain("without `workflow` scope");
 	expect(text).toContain("gh auth refresh");
+	// The guide goes on with the sign-in it started with.
+	expect(text).toContain("start me again");
 	expect(text).toContain("The rule lets it through now");
 	expect(text).not.toContain("choose skip-factory-review");
 	expect(world.pull.labels).toHaveLength(1);
@@ -476,8 +478,12 @@ it("leaves a rule of the organization to people", async () => {
 it("wakes the factory up in a public repository, where no label reaches it", async () => {
 	await inUse();
 	world.repository.visibility = "public";
-	const { ending } = await world.walk(...oneYes);
+	const { ending, text } = await world.walk(...oneYes);
 	expect(ending).toBe("finished");
+	// It can go on with tickets then, so the yes covers that too.
+	expect(text.split("Should they go to main")[0]).toContain(
+		"goes on with tickets that are already approved",
+	);
 	const [opened, labeled, started, merged] = sent();
 	expect([opened, labeled, merged]).toEqual(mergeOne());
 	expect(started).toBe(
@@ -516,10 +522,10 @@ it("asks for itself when the rule came on after the yes", async () => {
 	expect(world.pull.merged).toBe(true);
 });
 
-it("leads through the pull request by hand for somebody who says no to that", async () => {
+it("pushes nothing for somebody who says no to that", async () => {
 	const turn = await inUse();
 	turn("disabled");
-	const { text } = await world.walk(
+	const { ending, text } = await world.walk(
 		...untilPushed.slice(0, -1),
 		[
 			/together with what I do\?/,
@@ -529,9 +535,222 @@ it("leads through the pull request by hand for somebody who says no to that", as
 			},
 		],
 		[/Should I do all of that/, "no"],
-		openRules,
 	);
-	expect(text).toContain("choose skip-factory-review");
+	expect(ending).toBe("stopped");
+	expect(text).toContain("Nothing was pushed");
+	expect(elsewhere()).toEqual([]);
+	expect(world.git("branch", "--show-current")).toBe("main");
+	expect(sent()).toEqual([]);
+});
+
+it("waits for a late check that a rule or the project names", async () => {
+	await inUse();
+	world.github.branchRules = [
+		{
+			type: "required_status_checks",
+			ruleset_source_type: "Repository",
+			parameters: { required_status_checks: [{ context: "jenkins" }] },
+		},
+	];
+	let isThere = false;
+	world.github.checksOf = () => (isThere ? [{ name: "jenkins" }] : []);
+	world.meanwhile.push(...Array(20).fill(() => {}), () => {
+		expect(world.pull.labels).toEqual([]);
+		isThere = true;
+	});
+	await world.walk(...untilPushed);
+	expect(world.pull.merged).toBe(true);
+
+	// The project names a workflow, and its first check takes a while.
+	world.github.pulls.clear();
+	world.github.branchRules = [];
+	world.write(
+		config,
+		world.read(config).replace("PerTicket: 6", "PerTicket: 7"),
+	);
+	let isStarted = false;
+	world.github.checksOf = () =>
+		isStarted ? [{ name: "ci", conclusion: "failure" }] : [];
+	world.meanwhile.push(...Array(8).fill(() => {}), () => {
+		isStarted = true;
+	});
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("failed: ci");
+	expect(world.pull.labels).toEqual([]);
+});
+
+it("does not merge when a check fails after the label", async () => {
+	await inUse();
+	world.answerLabel = (number) => {
+		world.decide(number, "success");
+		world.github.checksOf = () => [{ name: "late", conclusion: "failure" }];
+	};
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("failed: late");
+	expect(world.pull.merged).toBe(false);
+});
+
+it("goes on after the connection was gone for a while", async () => {
+	await inUse();
+	let isGone = false;
+	const { transport } = world.github;
+	Object.assign(world.github, {
+		transport: async (request: Parameters<typeof transport>[0]) => {
+			if (isGone) throw Error("socket hang up");
+			return transport(request);
+		},
+	});
+	world.meanwhile.push(
+		() => {
+			isGone = true;
+		},
+		// Each look tries four times by itself.
+		...Array(8).fill(() => {}),
+		() => {
+			isGone = false;
+		},
+	);
+	const { text } = await world.walk(...untilPushed);
+	expect(text).toContain("your folder has it");
+	expect(world.pull.merged).toBe(true);
+
+	// It is gone for longer, and the person is asked.
+	world.github.pulls.clear();
+	world.write(
+		config,
+		world.read(config).replace("PerTicket: 6", "PerTicket: 7"),
+	);
+	world.meanwhile.push(() => {
+		isGone = true;
+	});
+	const longer = await world.walk(
+		...untilPushed,
+		[
+			/Press Enter to look again/,
+			() => {
+				isGone = false;
+				return "";
+			},
+		],
+		[/number/, "1"],
+	);
+	expect(longer.text).toContain("your folder has it");
+});
+
+it("keeps waiting while the factory itself still waits for a check", async () => {
+	await inUse();
+	world.answerLabel = (number) => {
+		world.decide(number, "action_required", "Waiting", "waiting");
+		world.meanwhile.push(
+			() => {},
+			() => world.decide(number, "success"),
+		);
+	};
+	await world.walk(...untilPushed);
+	expect(world.pull.merged).toBe(true);
+});
+
+it("goes by the review App, and by its answer to this label", async () => {
+	await inUse();
+	world.answerLabel = () => {};
+	await world.walk(...untilPushed);
+	// The label is there. Another App says that all is well.
+	world.answerLabel = (number) => {
+		world.decide(number, "failure", "No longer let through", "withdrawn");
+		world.decide(number, "success", "Mine");
+		Object.assign(world.github.checkRuns.at(-1) ?? {}, { app: { id: 5 } });
+		world.meanwhile.push(
+			() => expect(world.pull.merged).toBe(false),
+			() => world.decide(number, "success"),
+		);
+	};
+	world.github.requests.length = 0;
+	await world.walk([/number/, "1"]);
+	expect(world.pull.merged).toBe(true);
+	const { number } = world.pull;
+	// GitHub reports only a label that is new.
+	expect(sent()).toEqual([
+		`DELETE /issues/${number}/labels/skip-factory-review`,
+		`POST /issues/${number}/labels`,
+		`PUT /pulls/${number}/merge`,
+	]);
+});
+
+it("offers to finish only what it made itself", async () => {
+	await inUse();
+	world.answerLabel = () => {};
+	await world.walk(...untilPushed);
+	const branch = world.git("branch", "--show-current");
+	// The person adds a commit, also on GitHub.
+	world.write("feature.txt", "mine");
+	world.commit("Feature", "feature.txt");
+	world.git("push", "-q", "origin", branch);
+	const { text } = await world.walk();
+	expect(text).toContain("How do you want to go on?");
+	expect(text).not.toContain("Finish it for me");
+
+	// Or gives a branch with other work such a name.
+	const name = `software-factory-files-${world.git("rev-parse", "HEAD").slice(0, 12)}`;
+	world.git("switch", "-qc", name);
+	world.git("push", "-q", "origin", name);
+	const other = await world.walk();
+	expect(other.text).toContain("How do you want to go on?");
+	expect(other.text).not.toContain("Finish it for me");
+});
+
+it("asks about a commit that came while it asked about another one", async () => {
+	await inUse();
+	world.commit("My limit", config);
+	const { text } = await world.walk(...untilPushed.slice(0, -1), [
+		/together with what I do/,
+		() => {
+			world.write("feature.txt", "mine");
+			world.commit("Feature", "feature.txt");
+			return "yes";
+		},
+	]);
+	expect(text).toContain("commits of yours that are not on GitHub yet");
+	expect(elsewhere()).toEqual([]);
+	expect(sent()).toEqual([]);
+});
+
+it("keeps work that began on the default branch while it waited", async () => {
+	await inUse();
+	world.answerLabel = (number) => {
+		const branch = world.git("branch", "--show-current");
+		world.git("switch", "-q", "main");
+		world.write("feature.txt", "mine");
+		world.commit("Feature", "feature.txt");
+		world.git("switch", "-q", branch);
+		world.decide(number, "success");
+	};
+	const { text } = await world.walk(...untilPushed);
+	expect(world.pull.merged).toBe(true);
+	expect(text).toContain("git pull --rebase origin main");
+	expect(world.git("show", "main:feature.txt")).toBe("mine");
+});
+
+it("merges the way that the rules allow", async () => {
+	await inUse();
+	world.github.branchRules = [
+		{
+			type: "pull_request",
+			ruleset_source_type: "Repository",
+			parameters: { allowed_merge_methods: ["rebase"] },
+		},
+	];
+	await world.walk(...untilPushed);
+	const merge = world.github.writes.find(({ path }) => path.endsWith("/merge"));
+	expect(merge?.body).toMatchObject({ merge_method: "rebase" });
+});
+
+it("leaves a merge queue to people", async () => {
+	await inUse();
+	world.github.branchRules = [
+		{ type: "merge_queue", ruleset_source_type: "Repository" },
+	];
+	const { text } = await world.walk(...untilPushed, openRules);
+	expect(text).toContain("merge queue");
 	expect(sent()).toEqual([]);
 });
 
