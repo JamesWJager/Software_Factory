@@ -10,16 +10,7 @@
 			"claim:actions-53189695475-1"
 		]
 	},
-	"pending": [
-		{
-			"id": "998012ffb919a986-0",
-			"operation": {
-				"type": "set-state",
-				"state": "in-progress"
-			},
-			"at": "2027-01-01T19:43:33.241Z"
-		}
-	],
+	"pending": [],
 	"authorized": {
 		"grant": "41487184000",
 		"content": "4dc5a0545f15c1f3b231825f14c4cd79baef835663e0c2a8fa49a7fc76fb01ae",
