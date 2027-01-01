@@ -1,0 +1,18 @@
+{
+	"version": 1,
+	"record": {
+		"ticket": 99,
+		"state": "needs-triage",
+		"handled": []
+	},
+	"pending": [
+		{
+			"id": "opened",
+			"operation": {
+				"type": "schedule",
+				"task": "triage"
+			},
+			"at": "2027-01-01T19:42:22.803Z"
+		}
+	]
+}
