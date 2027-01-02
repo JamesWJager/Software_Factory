@@ -177,6 +177,7 @@ function consent(
 		return [
 			`You let the factory merge into ${branch} by itself. Nobody is asked before each merge.`,
 			"It merges its own pull requests, one at a time, once their checks and reviews have passed. What needs a person's approval still waits for it. After each merge it checks the result before it goes on, and it stops when something broke.",
+			"When one changed the same lines as the branch did meanwhile, the agent that wrote it settles that, within the limits of its ticket. That costs like any other correction, with new reviews.",
 			"To stop it, set the switch below to false. To stop allowing it, remove pullRequests.mergeInto. To merge, the factory needs all of this:",
 		];
 	return [

@@ -20,6 +20,8 @@ const placeSchema = z.strictObject({
 			why: z.string(),
 		})
 		.optional(),
+	/** The factory merged it while it lacked commits of the default branch. */
+	mergedBehind: z.literal(true).optional(),
 });
 export type Place = z.infer<typeof placeSchema>;
 /** The one merge that is under way, from its plan until its result is known. */
@@ -31,6 +33,8 @@ const mergingSchema = z.strictObject({
 	head: commit,
 	/** The latest commit of the target branch when the merge was planned. */
 	onto: commit,
+	/** It lacks that commit, which the project allows. */
+	isBehind: z.literal(true).optional(),
 	at: z.iso.datetime(),
 	/** Nothing shows what became of it, so a person has to look. */
 	isStuck: z.literal(true).optional(),
@@ -90,6 +94,8 @@ export type Turn = Place & {
 	/** Nothing about it changes any more, so this is the last look at it. */
 	isOver: boolean;
 	waitsForChecks: boolean;
+	/** An agent has to settle a conflict with the default branch. */
+	hasConflict: boolean;
 };
 /** A merge of which nobody knows yet whether it works. */
 export type UnverifiedMerge = {
@@ -115,20 +121,26 @@ export const isEligible = (turn: Turn): turn is Eligible =>
 	!turn.isOver;
 
 /**
- * All that can be merged, the next one first. A repair goes before the rest.
- * Then whichever was ready first, and of two from the same moment, the lower
- * number. While merges are paused, only repairs have a turn.
+ * A repair goes before the rest. Then whichever was ready first, and of two from
+ * the same moment, the lower number. One that never was ready comes last.
+ */
+export const byTurn = (
+	a: Pick<Turn, "isRepair" | "since" | "pullRequest">,
+	b: Pick<Turn, "isRepair" | "since" | "pullRequest">,
+) =>
+	Number(b.isRepair) - Number(a.isRepair) ||
+	Number(!a.since) - Number(!b.since) ||
+	Date.parse(a.since ?? "0") - Date.parse(b.since ?? "0") ||
+	a.pullRequest - b.pullRequest;
+
+/**
+ * All that can be merged, the next one first. While merges are paused, only repairs have a turn.
  */
 export const inOrder = ({ turns, isPaused }: Order): Eligible[] =>
 	turns
 		.filter(isEligible)
 		.filter(({ isRepair }) => isRepair || !isPaused)
-		.sort(
-			(a, b) =>
-				Number(b.isRepair) - Number(a.isRepair) ||
-				Date.parse(a.since) - Date.parse(b.since) ||
-				a.pullRequest - b.pullRequest,
-		);
+		.sort(byTurn);
 
 /** Earlier merges that this one has to wait for. */
 export const waitsFor = (
@@ -146,7 +158,7 @@ const refusalLasts = 50 * 60_000;
 
 /** Whether the last attempt to merge exactly this said no not long ago. */
 const isRefused = (
-	{ refused, head }: Turn,
+	{ refused, head }: Pick<Turn, "refused" | "head">,
 	{ onto, now }: { onto: string; now: Date },
 ) =>
 	refused !== undefined &&
@@ -163,18 +175,22 @@ export function nextToMerge(
 	order: Order,
 	{
 		retries,
+		behind = [],
 		...moment
 	}: {
 		onto: string;
 		now: Date;
 		/** A ticket for which an earlier refusal does not count any more. */
 		retries?: number | undefined;
+		/** Tickets whose changes have to be brought up to date first. */
+		behind?: number[];
 	},
 ): Eligible | undefined {
 	if (order.merging || order.problems.length) return undefined;
 	return inOrder(order).find(
 		(turn) =>
 			!waitsFor(order, turn).length &&
+			!behind.includes(turn.ticket) &&
 			(turn.ticket === retries || !isRefused(turn, moment)),
 	);
 }

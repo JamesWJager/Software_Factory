@@ -167,9 +167,13 @@ export function ticketPipeline(options: {
 	} = options;
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
-	const { updateNext } = updateSteps(options);
+	const { updateNext, correctConflict } = updateSteps(options);
 	const standing = standingSteps(options);
-	const { mergeNext } = mergeSteps({ ...options, standing });
+	const { mergeNext } = mergeSteps({
+		...options,
+		standing,
+		correctConflict,
+	});
 	const { showOrder } = orderSteps({ ...options, standing });
 	const clearances = clearanceSteps(options);
 

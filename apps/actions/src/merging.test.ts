@@ -154,8 +154,13 @@ it.each([
 		"a rule that wants something else than the settings",
 		(world: World) => protect(world, { strict: true }),
 	],
-])("merges nothing with %s, and names the rule", async (_, change) => {
-	const world = await one();
+	[
+		"a rule that wants less than the settings",
+		(world: World) => protect(world, { strict: false }),
+		{ ...merging.pullRequests, requireUpToDate: true },
+	],
+])("merges nothing with %s, and names the rule", async (_, change, pullRequests = merging.pullRequests) => {
+	const world = await one({ ...merging, pullRequests });
 	change(world);
 	turnOn(world, true);
 	await world.tell("schedule");
@@ -371,8 +376,12 @@ it.each([
 it("says what GitHub refused, lets the others go ahead, and does not keep asking", async () => {
 	const world = await two();
 	const { github, first, second } = world;
-	// Somebody changed the same lines on the default branch.
-	commitToMain(world, { "src/a.ts": "export const a = 9;\n" });
+	const text = "At least 1 approving review is required";
+	github.refuse("PUT", `/pulls/${first.number}/merge`, () => ({
+		status: 405,
+		headers: {},
+		body: { message: text },
+	}));
 	turnOn(world, true);
 	await world.tell("schedule");
 	expect(asked(world).map(({ pullRequest }) => pullRequest)).toEqual([
@@ -380,9 +389,7 @@ it("says what GitHub refused, lets the others go ahead, and does not keep asking
 		second.number,
 	]);
 	expect(first.merged).toBe(false);
-	expect(said(world, first.number)[0]).toContain(
-		'GitHub said "Pull Request is not mergeable"',
-	);
+	expect(said(world, first.number)[0]).toContain(`GitHub said "${text}"`);
 	// The default branch moved on, so once more for the first. Then no more.
 	await world.settle();
 	await world.tell("schedule");

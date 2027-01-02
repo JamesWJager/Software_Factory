@@ -178,6 +178,8 @@ export class FakeGitHub {
 	actionsEnabled = true;
 	/** Whether the repository's settings let a pull request be merged that way. */
 	allowsMergeCommits = true;
+	/** How often GitHub still does not know whether a pull request conflicts. */
+	mergeableAfter = 0;
 	/** The variables on the repository's own page. */
 	readonly variables = new Variables();
 	/** What the organization shares with the repository. */
@@ -786,7 +788,14 @@ export class FakeGitHub {
 			if (!pull) return notFound;
 			const { head, ...rest } = describe(pull);
 			const repo = { full_name: this.repository };
-			return { body: { ...rest, head: { repo, ...head } } };
+			// GitHub works this out in the background, and says `null` until then.
+			const target = this.branch(pull.base.ref);
+			const isKnown =
+				pull.state === "open" && target && this.mergeableAfter-- <= 0;
+			const mergeable = isKnown
+				? combine(target, head.sha ?? "") !== undefined
+				: null;
+			return { body: { ...rest, mergeable, head: { repo, ...head } } };
 		});
 		this.route("GET", "/activity", (_, { path }) => {
 			const query = new URLSearchParams(path.split("?")[1]);
@@ -815,10 +824,20 @@ export class FakeGitHub {
 			sha,
 			...(this.commits.get(sha)?.parents ?? []).flatMap(ancestors),
 		];
+		/** The latest commit that both have, as Git finds it. */
+		const mergeBase = (one: string, other: string) => {
+			const mine = new Set(ancestors(one));
+			const common = ancestors(other).filter((sha) => mine.has(sha));
+			return common.find(
+				(sha) =>
+					!common.some(
+						(later) => later !== sha && ancestors(later).includes(sha),
+					),
+			);
+		};
 		/** Merges file by file. Two changes of one file are a conflict here. */
 		const combine = (ours: string, theirs: string) => {
-			const mine = ancestors(ours);
-			const common = ancestors(theirs).find((sha) => mine.includes(sha));
+			const common = mergeBase(ours, theirs);
 			const files = (sha = "") =>
 				this.trees.get(this.commits.get(sha)?.tree ?? "") ?? new Map();
 			const [old, our, their] = [files(common), files(ours), files(theirs)];
@@ -931,10 +950,7 @@ export class FakeGitHub {
 		});
 		this.route("GET", "/compare/:range", ([range = ""]) => {
 			const [base = "", head = ""] = range.split("...");
-			const mine = ancestors(head);
-			const from = ancestors(this.branch(base) ?? base).find((sha) =>
-				mine.includes(sha),
-			);
+			const from = mergeBase(head, this.branch(base) ?? base);
 			const files = (sha = "") =>
 				this.trees.get(this.commits.get(sha)?.tree ?? "") ?? new Map();
 			const [old, now] = [files(from), files(head)];

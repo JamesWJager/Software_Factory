@@ -1,7 +1,12 @@
-import type { InLine, ticketOrchestrator } from "../../claims/src/index.js";
+import {
+	byTurn,
+	type InLine,
+	type Turn,
+	type ticketOrchestrator,
+} from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { TicketRecord } from "../../lifecycle/src/index.js";
-import { authorize } from "../../policy/src/index.js";
+import { authorize, coversMerging } from "../../policy/src/index.js";
 import { messageOf } from "./handoff.js";
 
 /** Brings the branch of a finished change up to date with the default branch. */
@@ -19,14 +24,33 @@ export type BranchUpdater = {
 /** A change, and the latest commit of the default branch that it lacks. */
 type Behind = InLine & { onto: string };
 
+/** A commit that conflicts with this one of the default branch. */
+type Conflict = Pick<Behind, "ticket" | "head" | "onto" | "pullRequest">;
+
+/** How often a change got the latest default branch, or was given back for it. */
+const countOf = (updates: InLine["updates"]) =>
+	// A person did what GitHub refused.
+	updates.filter(({ refused }) => !refused).length;
+const times = (count: number) => (count === 1 ? "once" : `${count} times`);
+
 const isFinished = ({ state }: InLine) =>
 	state === "ready-to-merge" || state === "needs-approval";
+
+/** Those whose turn to merge comes first, and then all others as they are. */
+const inTurn = (line: InLine[], turnOf: (change: InLine) => Turn | undefined) =>
+	line
+		.map((change) => ({ change, turn: turnOf(change) }))
+		.sort(({ turn: a }, { turn: b }) =>
+			a && b ? byTurn(a, b) : Number(!a) - Number(!b),
+		)
+		.map(({ change }) => change);
 
 /**
  * Keeps finished pull requests up to date, for projects that want this. Every
  * update costs a new round of checks and reviews, and only one pull request can
- * be merged at a time. So the factory updates one and leaves the others behind
- * until that one is merged. Merging stays a decision of people.
+ * be merged at a time. So the factory updates one, the next in the order of
+ * merges where there is one, and leaves the others behind until that one is
+ * merged. Merging is a step of its own.
  */
 export function updateSteps(options: {
 	config: ProjectConfig;
@@ -39,7 +63,15 @@ export function updateSteps(options: {
 	/** Brings the next finished change up to date, if it is behind. */
 	async function updateNext(runId: string): Promise<string | undefined> {
 		if (!requireUpToDate) return undefined;
-		const { line, problems } = await factory.changesInLine();
+		const order = coversMerging(config)
+			? await factory.mergeOrder()
+			: undefined;
+		// What comes of that merge can put everything else behind.
+		if (order?.merging) return undefined;
+		const { line: found, problems } = await factory.changesInLine();
+		const turnOf = ({ ticket }: InLine) =>
+			order?.turns.find((turn) => turn.ticket === ticket);
+		const line = order ? inTurn(found, turnOf) : found;
 		const notes: string[] = [];
 		const left = (ticket: number, message: string) =>
 			void notes.push(`#${ticket} is left out: ${message}`);
@@ -68,7 +100,10 @@ export function updateSteps(options: {
 				if (change.state !== state || ignored.includes(change.ticket)) continue;
 				try {
 					const onto = await pulls.missing(change.head);
+					const turn = turnOf(change);
 					if (onto !== undefined) behind.push({ ...change, onto });
+					// Nobody can merge this one before something about it changes.
+					else if (turn?.refused?.head === change.head) continue;
 					// This one can be merged as it is, which puts the others behind.
 					else if (!(await isGone(change))) return answer();
 				} catch (error) {
@@ -119,13 +154,11 @@ export function updateSteps(options: {
 			);
 			return false;
 		}
-		// A person did what GitHub refused.
-		const { length } = updates.filter(({ refused }) => !refused);
-		if (length < maxUpdates) return true;
+		if (countOf(updates) < maxUpdates) return true;
 		await pulls.commentOnce(
 			pullRequest,
 			`update-limit-${head}`,
-			`The factory brought this pull request up to date ${maxUpdates === 1 ? "once" : `${maxUpdates} times`}, and the default branch moved on each time before somebody merged it. It stops here, because every update costs new reviews. When you are ready to merge, press **Update branch**, or merge the default branch yourself if GitHub shows a conflict. The checks and reviews then run again.`,
+			`The factory brought this pull request up to date ${times(maxUpdates)}, and the default branch moved on each time before it was merged. It stops here, because every update costs new reviews. When you are ready to merge, press **Update branch**, or merge the default branch yourself if GitHub shows a conflict. The checks and reviews then run again.`,
 		);
 		return false;
 	}
@@ -143,24 +176,7 @@ export function updateSteps(options: {
 		const { record } = await factory.read(ticket);
 		if (record?.head !== head) return undefined;
 		const outcome = await pulls.bringUpToDate(record, onto);
-		if (outcome === "conflict") {
-			const why = await whyNoAgent(head);
-			if (why) {
-				await factory.record(ticket, {
-					id: `conflict:${runId}`,
-					type: "escalated",
-					reason: `Pull request ${pullRequest} and the default branch change the same lines, and ${why}. Resolve the conflict on the pull request, and then add \`ready-for-agent\` yourself`,
-				});
-				return `#${ticket} conflicts with the default branch`;
-			}
-			await factory.returnConflict({ ticket, id: `conflict:${runId}`, head });
-			await pulls.commentOnce(
-				pullRequest,
-				`update-conflict-${head}`,
-				`The default branch and this pull request changed the same lines, so GitHub cannot merge them. The agent who wrote the change resolves the conflict with commit ${onto}. The checks and reviews then run again.`,
-			);
-			return `#${ticket} goes back to its author, because it conflicts with the default branch`;
-		}
+		if (outcome === "conflict") return giveBack(change, runId);
 		if (outcome === "refused") {
 			await factory.refuseUpdate(ticket, head);
 			const last = { ...change.updates.at(-1), at: "", head, onto };
@@ -189,6 +205,51 @@ export function updateSteps(options: {
 		return `#${ticket} is brought up to date`;
 	}
 
+	/** Gives a conflict to the author, or to a person where no agent can do it. */
+	async function giveBack(
+		{ ticket, head, onto, pullRequest }: Conflict,
+		runId: string,
+	): Promise<string | undefined> {
+		const id = `conflict:${runId}`;
+		const why = await whyNoAgent(head);
+		if (why) {
+			await factory.record(ticket, {
+				id,
+				type: "escalated",
+				reason: `Pull request ${pullRequest} and the default branch change the same lines, and ${why}. Resolve the conflict on the pull request, and then add \`ready-for-agent\` yourself`,
+			});
+			return `#${ticket} conflicts with the default branch`;
+		}
+		const { kind } = await factory.returnConflict({ ticket, id, head, onto });
+		// Somebody pushed or merged meanwhile.
+		if (kind !== "applied") return undefined;
+		await pulls.commentOnce(
+			pullRequest,
+			`update-conflict-${head}`,
+			`The default branch and this pull request changed the same lines, so GitHub cannot merge them. The agent who wrote the change resolves the conflict with commit ${onto}. The checks and reviews then run again.`,
+		);
+		return `#${ticket} goes back to its author, because it conflicts with the default branch`;
+	}
+
+	/**
+	 * Has a conflict corrected that kept GitHub from merging a change, as often as
+	 * the project lets the factory bring one up to date.
+	 */
+	async function correctConflict(
+		change: Conflict,
+		runId: string,
+	): Promise<string | undefined> {
+		const { ticket, head, pullRequest } = change;
+		const { updates } = await factory.read(ticket);
+		if (countOf(updates) < maxUpdates) return giveBack(change, runId);
+		await pulls.commentOnce(
+			pullRequest,
+			`update-limit-${head}`,
+			`The default branch and this pull request changed the same lines, so GitHub cannot merge them. An agent already settled such a conflict here ${times(maxUpdates)}. The factory stops here, because every time costs an agent and new reviews. Merge the default branch into this pull request yourself and resolve the conflict. The checks and reviews then run again.`,
+		);
+		return `#${ticket} conflicts with the default branch again, and a person has to resolve that`;
+	}
+
 	/** Why no agent can resolve a conflict, before anybody pays for a run. */
 	async function whyNoAgent(head: string) {
 		if (!authorize(config, "implementer", "edit-files").allowed)
@@ -199,5 +260,5 @@ export function updateSteps(options: {
 			: undefined;
 	}
 
-	return { updateNext };
+	return { updateNext, correctConflict };
 }

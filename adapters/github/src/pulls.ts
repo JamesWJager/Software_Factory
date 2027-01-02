@@ -35,6 +35,8 @@ const pullSchema = z.object({
 	body: z.string().nullish(),
 	state: z.enum(["open", "closed"]),
 	merged: z.boolean(),
+	/** False when both sides changed the same lines. Null until GitHub knows. */
+	mergeable: z.boolean().nullish(),
 	merge_commit_sha: sha.nullish(),
 	merged_by: z.object({ login: z.string() }).nullish(),
 	user: z.object({ login: z.string() }).nullish(),
@@ -341,8 +343,32 @@ export function pullRequests(
 		}
 	}
 
+	/** The latest commit of the default branch, if this one does not have it. */
+	async function missing(head: string) {
+		const latest = await readRef(client, `heads/${baseBranch}`);
+		if (latest === undefined) return undefined;
+		const { merge_base_commit: common } = await client.get(
+			`/compare/${latest}...${head}`,
+			comparisonSchema,
+		);
+		return common.sha === latest ? undefined : latest;
+	}
+
 	return {
 		whatBecameOf,
+		missing,
+
+		async conflict({ pullRequest, head }) {
+			// GitHub works it out only once somebody asks.
+			for (let attempt = 0; attempt < 4; attempt++) {
+				if (attempt) await client.wait(1000 * 2 ** attempt);
+				const pull = await client.get(`/pulls/${pullRequest}`, pullSchema);
+				if (pull.head.sha !== head || pull.state !== "open") return undefined;
+				if (typeof pull.mergeable === "boolean")
+					return pull.mergeable ? undefined : missing(head);
+			}
+			return undefined;
+		},
 
 		/**
 		 * The latest commit of the default branch, and whether the project's
@@ -536,17 +562,6 @@ export function pullRequests(
 		},
 
 		latestWith,
-
-		/** The latest commit of the default branch, if this one does not have it. */
-		async missing(head: string) {
-			const latest = await readRef(client, `heads/${baseBranch}`);
-			if (latest === undefined) return undefined;
-			const { merge_base_commit: common } = await client.get(
-				`/compare/${latest}...${head}`,
-				comparisonSchema,
-			);
-			return common.sha === latest ? undefined : latest;
-		},
 
 		/**
 		 * Merges a commit of the default branch into the branch of a ticket. GitHub

@@ -59,6 +59,7 @@ import {
 	change,
 	type Decide,
 	type Decision,
+	hasOpenConflict,
 	known,
 	load,
 	loadLine,
@@ -88,6 +89,7 @@ import type {
 export type { RunDescription } from "./audit.js";
 export type { Answer, Review } from "./documents.js";
 export {
+	byTurn,
 	type Eligible,
 	inOrder,
 	isEligible,
@@ -1763,7 +1765,11 @@ export function ticketOrchestrator(options: {
 			const isBegun = isInterrupted
 				? // One that fails again and again must not keep the others waiting.
 					now().getTime() - Date.parse(last.at) < longestUpdate
-				: updates.length > 0 && inProgress.includes(state);
+				: updates.length > 0 &&
+					inProgress.includes(state) &&
+					// An agent can need long for a conflict. Where the factory merges,
+					// the others go on meanwhile.
+					!(mergeTarget(config) && hasOpenConflict(document));
 			line.push({
 				...{ ticket, state, head, pullRequest, updates },
 				...{ isInterrupted, isBegun },
@@ -1826,29 +1832,44 @@ export function ticketOrchestrator(options: {
 				result: undefined,
 				document: {
 					...current,
-					updates: markLast(current, head, { refused: true }),
+					updates: current.updates?.map((entry, index, { length }) =>
+						index === length - 1 && entry.head === head
+							? { ...entry, refused: true as const }
+							: entry,
+					),
 				},
 			};
 		});
 	}
 
-	/** Gives a commit that conflicts with the default branch to its author. */
+	/**
+	 * Gives a commit that conflicts with this one of the default branch to its
+	 * author. It counts like an update, which it is once the author is done.
+	 */
 	async function returnConflict(input: {
 		ticket: number;
 		id: string;
 		head: string;
+		onto: string;
 	}) {
-		const { ticket, id, head } = input;
+		const { ticket, id, head, onto } = input;
 		const result = await update(ticket, (state) => {
 			const current = known(state, ticket);
 			const next = advance(current, { id, type: "conflicted", head });
 			const message = `Return the conflict of #${ticket}`;
 			if (next.result.kind !== "applied") return { message, ...next };
-			const updates = markLast(current, head, { conflict: true });
+			const { updates = [] } = current;
+			const last = updates.at(-1);
+			const isBegun = last?.head === head;
+			const at = isBegun ? last.at : now().toISOString();
+			const entry = { at, head, onto, conflict: true as const };
 			return {
 				message,
 				result: next.result,
-				document: { ...next.document, updates },
+				document: {
+					...next.document,
+					updates: [...(isBegun ? updates.slice(0, -1) : updates), entry],
+				},
 			};
 		});
 		await carryOut(ticket);
@@ -2298,18 +2319,6 @@ export function ticketOrchestrator(options: {
 		recover,
 	};
 }
-
-/** Says what became of the latest update of a commit. */
-const markLast = (
-	{ updates = [] }: TicketDocument,
-	head: string,
-	outcome: { refused: true } | { conflict: true },
-) =>
-	updates.map((entry, index) =>
-		index === updates.length - 1 && entry.head === head
-			? { ...entry, ...outcome }
-			: entry,
-	);
 
 /** Milliseconds after which an update no longer keeps others waiting. */
 const longestUpdate = 3 * 3_600_000;

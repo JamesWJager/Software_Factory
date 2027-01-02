@@ -173,6 +173,12 @@ export type TicketDocument = z.infer<typeof ticketDocumentSchema> & {
 export type Answer = NonNullable<TicketDocument["answers"]>[number];
 export type Review = NonNullable<TicketDocument["reviews"]>[number];
 
+/** Whether its author still has to settle a conflict of its latest commit. */
+export const hasOpenConflict = ({ record, updates = [] }: TicketDocument) => {
+	const last = updates.at(-1);
+	return last?.conflict === true && last.head === record.head;
+};
+
 const ledgerDocumentSchema = z.strictObject({
 	version: z.literal(1),
 	ledger: ledgerSchema,

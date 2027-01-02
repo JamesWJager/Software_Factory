@@ -6,6 +6,7 @@ import {
 	type Order,
 	type ticketOrchestrator,
 } from "../../claims/src/index.js";
+import type { ProjectConfig } from "../../config/src/index.js";
 import type { TicketRecord } from "../../lifecycle/src/index.js";
 import type { HeldBack, MayStart } from "../../switches/src/index.js";
 import { messageOf } from "./handoff.js";
@@ -13,6 +14,8 @@ import { operationsForMerge, type Standing } from "./standing.js";
 
 /** Merges pull requests of the factory, and finds out what became of it. */
 export type PullRequestMerger = {
+	/** The latest commit of the default branch, if this one does not have it. */
+	missing(head: string): Promise<string | undefined>;
 	/** Why this is not what the factory opened for the ticket, if so. */
 	whyNotOwn(
 		record: TicketRecord,
@@ -27,6 +30,13 @@ export type PullRequestMerger = {
 	whatBecameOf(
 		merging: Pick<Merging, "pullRequest" | "head">,
 	): Promise<MergeResult>;
+	/**
+	 * The latest commit of the default branch, if it and this one changed the
+	 * same lines. Nothing also while the Git host does not say.
+	 */
+	conflict(
+		merging: Pick<Merging, "pullRequest" | "head">,
+	): Promise<string | undefined>;
 };
 
 const minute = 60_000;
@@ -39,12 +49,19 @@ const mostTries = 5;
 
 /** Merges finished pull requests of the factory, one at a time. */
 export function mergeSteps(options: {
+	config: ProjectConfig;
 	factory: ReturnType<typeof ticketOrchestrator>;
 	pulls: PullRequestMerger;
 	standing: Standing;
 	mayStart: MayStart;
+	/** Has somebody settle a conflict, and says what happens with it. */
+	correctConflict(
+		change: Pick<Merging, "ticket" | "pullRequest" | "head" | "onto">,
+		runId: string,
+	): Promise<string | undefined>;
 }) {
-	const { factory, pulls, standing, mayStart } = options;
+	const { factory, pulls, standing, mayStart, correctConflict } = options;
+	const { requireUpToDate = false } = options.config.pullRequests ?? {};
 	const named = ({ pullRequest }: { pullRequest: number }) =>
 		`pull request ${pullRequest}`;
 
@@ -97,6 +114,34 @@ export function mergeSteps(options: {
 		return `Nobody knows what became of the merge of ${named(merging)}: ${found.why}`;
 	}
 
+	/**
+	 * Finds the one that is next. Where the project wants pull requests to be up
+	 * to date, one that is behind waits for that and lets the others go ahead.
+	 */
+	async function findNext(
+		order: Order | undefined,
+		about: { onto: string; retries: number | undefined },
+	) {
+		const behind: number[] = [];
+		for (;;) {
+			const next =
+				order && nextToMerge(order, { ...about, now: new Date(), behind });
+			const isBehind = next !== undefined && (await lacksLatest(next.head));
+			if (!next || !isBehind || !requireUpToDate)
+				return { next, behind, isBehind };
+			behind.push(next.ticket);
+		}
+	}
+	const lacksLatest = (head: string) =>
+		pulls.missing(head).then(
+			(latest) => latest !== undefined,
+			(error) => {
+				// Whatever is wrong with it shows again before it is merged.
+				if (isLasting(error)) return false;
+				throw error;
+			},
+		);
+
 	/** Tries the one that is next. `isDone` says that no other may follow now. */
 	async function tryNext(
 		runId: string,
@@ -104,8 +149,7 @@ export function mergeSteps(options: {
 		retries: number | undefined,
 	): Promise<{ note?: string; isDone: boolean }> {
 		const { latest: onto, hasNewSettings } = await standing.latestTarget();
-		const next =
-			order && nextToMerge(order, { onto, now: new Date(), retries });
+		const { next, behind, isBehind } = await findNext(order, { onto, retries });
 		if (!next) return { isDone: true };
 		if (hasNewSettings)
 			return {
@@ -133,11 +177,11 @@ export function mergeSteps(options: {
 		const merging = await factory.planMerge({
 			// Two jobs of one run can both come here.
 			id: `${runId}.${randomUUID().slice(0, 8)}`,
-			...{ ticket, pullRequest, head, onto, retries },
+			...{ ticket, pullRequest, head, onto, retries, behind, isBehind },
 			target: standing.branch,
 		});
 		if (!merging) return { isDone: false };
-		if (!problem) return merge(merging);
+		if (!problem) return merge(merging, runId);
 		await setAside(merging, problem);
 		throw problem;
 	}
@@ -154,7 +198,7 @@ export function mergeSteps(options: {
 		});
 
 	/** Asks for one planned merge, after a last look at all it rests on. */
-	async function merge(merging: Merging) {
+	async function merge(merging: Merging, runId: string) {
 		const { ticket } = merging;
 		const withdraw = (why: string, heldBy?: HeldBack["found"]) =>
 			factory.settleMerge(merging, {
@@ -205,18 +249,28 @@ export function mergeSteps(options: {
 					note: `GitHub takes no merge at the moment: ${answer.why}`,
 					isDone: true,
 				};
-			case "refused":
-				await factory.settleMerge(
-					merging,
-					{ kind: "refused", why: `GitHub said "${answer.why}"` },
-					look,
-				);
+			case "refused": {
+				// Without an answer it is asked for again later, like any other.
+				const onto = await pulls.conflict(merging).catch(() => undefined);
+				const why =
+					onto === undefined
+						? `GitHub said "${answer.why}"`
+						: `it and \`${standing.branch}\` changed the same lines`;
+				await factory.settleMerge(merging, { kind: "refused", why }, look);
 				// Somebody may have merged or changed it at that very moment.
 				await factory.sync(ticket);
+				const next =
+					onto && (await correctConflict({ ...merging, onto }, runId));
 				return {
-					note: `GitHub did not merge ${named(merging)}: ${answer.why}`,
+					note: [
+						`GitHub did not merge ${named(merging)}: ${answer.why}`,
+						next ?? [],
+					]
+						.flat()
+						.join("\n"),
 					isDone: false,
 				};
+			}
 		}
 	}
 
