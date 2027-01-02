@@ -12,7 +12,15 @@
 			"run:actions-53329644385-1:published"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "cost-8673f5f44018e531",
+			"operation": {
+				"type": "show-cost"
+			},
+			"at": "2027-01-02T17:32:02.010Z"
+		}
+	],
 	"authorized": {
 		"grant": "41563202891",
 		"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
@@ -27,7 +35,29 @@
 			"runId": "actions-53331548296-1/reviewer",
 			"agent": "reviewer",
 			"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
-			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44"
+			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
+			"result": {
+				"at": "2027-01-02T17:32:02.009Z",
+				"summary": "The change adds one comment per commit on a finished pull request that conflicts with the default branch, in projects where people merge and no agent resolves conflicts. From reading the code I found it meets the ticket and nothing that should block the merge, but I could not run it.\n\n**What I checked**\n- The comment is keyed to the commit, so repeated events add no second one and a new finished commit gets its own.\n- Nothing is said while GitHub has no answer, or when the pull request is closed or its commit has moved on.\n- No agent is started. Projects with `requireUpToDate` on, or where the factory merges by itself, are skipped.\n- The new option that includes paused pull requests is used only by this comment.\n- Both documents the ticket names describe the comment.\n\n**What I could not check**\n- `pnpm check` and the new tests: this copy has no installed dependencies and no `pnpm`.\n- Behaviour on real GitHub. This includes the description's warning that a newly pushed conflicting commit may never finish its checks, and so get no comment.",
+				"findings": [
+					{
+						"severity": "minor",
+						"path": "docs/ticket-lifecycle.md",
+						"line": 279,
+						"problem": "The first sentence of the new section can be read as leaving out projects below autonomy level 4. An owner at level 3 could think the comment does not apply to them.",
+						"evidence": "It says \"every project without `pullRequests.mergeInto` at autonomy level 4\". The code (`agentsSettleConflicts` and `mergeTarget`) also comments at every level below 4, with or without `mergeInto`, and a test covers level 3.",
+						"expected": "Say it without the ambiguity, for example: \"every project below autonomy level 4, and at level 4 every project without `pullRequests.mergeInto`\"."
+					},
+					{
+						"severity": "suggestion",
+						"path": "packages/pipeline/src/conflicts.ts",
+						"line": 26,
+						"problem": "A ticket whose records cannot be read is skipped here without a word, so its pull request gets no conflict comment and this step does not say why.",
+						"evidence": "`changesInLine` returns `line` and `problems`, and only `line` is used. `updateNext` reports each of these problems as \"#n is left out\", but it returns early when `requireUpToDate` is off, which is exactly when this step runs.",
+						"expected": "Add the returned `problems` to the notes this step returns."
+					}
+				]
+			}
 		},
 		{
 			"runId": "actions-53331548296-1/security",

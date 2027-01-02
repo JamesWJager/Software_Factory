@@ -316,6 +316,20 @@
 			"instructionsDigest": "d094c89d71d5c6df1cf0812387e6eb78cd01baf41a14c3e7dd7f2606fe9f9559",
 			"promptDigest": "4810830478b20f09ba16f17a646b322b13f2e700ee44a00847d8f8532be14a22",
 			"contentDigest": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44"
+		},
+		{
+			"runId": "actions-53331548296-1/reviewer",
+			"outcome": "succeeded",
+			"usage": {
+				"tokens": 281381,
+				"requests": 7,
+				"aiCost": 0.2853328,
+				"infrastructureCost": 0,
+				"generatedTickets": 0
+			},
+			"estimated": true,
+			"type": "run-ended",
+			"at": "2027-01-02T17:32:02.010Z"
 		}
 	]
 }
