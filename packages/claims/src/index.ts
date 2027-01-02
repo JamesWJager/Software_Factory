@@ -52,8 +52,15 @@ import {
 	auditText,
 	eventEntry,
 	type RunDescription,
+	rulingEntry,
 	switchBehind,
 } from "./audit.js";
+import {
+	afterReview,
+	type Contested,
+	deadlockOf,
+	rulingsThatCount,
+} from "./disputes.js";
 import {
 	type Answer,
 	change,
@@ -66,6 +73,7 @@ import {
 	logged,
 	type Pending,
 	type Review,
+	type Ruling,
 	type Save,
 	type State,
 	shortHash,
@@ -86,7 +94,13 @@ import type {
 } from "./ports.js";
 
 export type { RunDescription } from "./audit.js";
-export { type Answer, conflictOf, type Review } from "./documents.js";
+export { type Contested, decisionOn } from "./disputes.js";
+export {
+	type Answer,
+	conflictOf,
+	type Review,
+	type Ruling,
+} from "./documents.js";
 export {
 	byTurn,
 	type Eligible,
@@ -200,6 +214,7 @@ export const operationOf = {
 	implement: "implementation",
 	rework: "implementation",
 	review: "review",
+	adjudicate: "review",
 } as const satisfies Record<RunTask, PausableOperation>;
 const operationFor = ({ task }: ScheduledWork) =>
 	task in operationOf ? operationOf[task as RunTask] : undefined;
@@ -250,29 +265,6 @@ function forgiven(document: TicketDocument): TicketDocument {
 		...rest,
 		answers: answers.map((answer) => ({ ...answer, outcome: "forgiven" })),
 	};
-}
-
-/** Finds disputes in which a reviewer insists on a place that it named before. */
-function withInsistence(document: TicketDocument, head: string) {
-	const { answers = [], reviews = [] } = document;
-	return answers.map((answer) => {
-		const insists = answer.disputes.some(
-			(dispute) =>
-				isBlocking(dispute) &&
-				reviews.some(
-					(review) =>
-						review.agent === dispute.agent &&
-						review.head === head &&
-						!review.answered &&
-						review.result?.findings.some(
-							(finding) => isBlocking(finding) && finding.path === dispute.path,
-						),
-				),
-		);
-		return answer.head === head && !answer.outcome && insists
-			? { ...answer, outcome: "unresolved" as const }
-			: answer;
-	});
 }
 
 type Verification = NonNullable<TicketDocument["verifications"]>[number];
@@ -870,6 +862,10 @@ export function ticketOrchestrator(options: {
 			reviews: document?.reviews ?? [],
 			verifications: document?.verifications ?? [],
 			answers: (document?.answers ?? []).filter(({ head }) => head),
+			/** What uninvolved agents decided about disputes, if the project lets them. */
+			rulings: document ? rulingsThatCount(config, document) : [],
+			/** Disputed findings that such an agent should decide about now. */
+			deadlock: document ? deadlockOf(config, document, ledger) : [],
 			updates: document?.updates ?? [],
 			/** Who wrote the change that is in the pull request. */
 			lead: document?.delivered?.agent,
@@ -1449,16 +1445,19 @@ export function ticketOrchestrator(options: {
 
 	/**
 	 * Gives reviews of one commit to runs, as many as the budget allows at once.
-	 * An agent that worked on the change is refused, whoever chose it.
+	 * An agent that worked on the change is refused, whoever chose it. With
+	 * `settles`, the run decides about these findings instead, and an agent that
+	 * reviewed the change is refused too.
 	 */
 	async function claimReviews(input: {
 		ticket: number;
 		head: string;
 		runs: { runId: string; agent: string }[];
+		settles?: Contested[];
 		atMost?: RunLimits;
 		holdSeconds?: number;
 	}): Promise<ReviewClaim> {
-		const { ticket, head, runs, atMost = {}, holdSeconds } = input;
+		const { ticket, head, runs, settles, atMost = {}, holdSeconds } = input;
 		const content = await tracker.read(ticket);
 		let waits: ReturnType<typeof whatIsUsedUpForNow>;
 		let hold: Parameters<typeof noteHold> | undefined;
@@ -1484,6 +1483,22 @@ export function ticketOrchestrator(options: {
 			const own = runs.find(({ agent }) => current.workers?.includes(agent));
 			if (own)
 				throw Error(`${own.agent} worked on #${ticket} and cannot review it`);
+			const involved =
+				settles &&
+				runs.find(({ agent }) =>
+					current.reviews?.some((review) => review.agent === agent),
+				);
+			if (involved)
+				throw Error(
+					`${involved.agent} reviewed #${ticket} and cannot settle a dispute about it`,
+				);
+			// Another job can have got a decision since this one looked.
+			if (
+				settles &&
+				JSON.stringify(settles) !==
+					JSON.stringify(deadlockOf(config, current, state.ledger))
+			)
+				return refuse("not-available");
 			if (content.contentDigest !== current.authorized?.content)
 				return refuse(
 					"escalated",
@@ -1551,7 +1566,12 @@ export function ticketOrchestrator(options: {
 				ledger = admission.ledger;
 				admitted.push({ runId, agent, limits: admission.limits });
 			}
-			const done = (current.reviews ?? []).filter((review) => review.result);
+			const isDone = ({ result }: Review | Ruling) => result !== undefined;
+			const begun = admitted.map(({ runId, agent }) => ({
+				runId,
+				agent,
+				head,
+			}));
 			return {
 				message,
 				ledger,
@@ -1564,20 +1584,27 @@ export function ticketOrchestrator(options: {
 				document: logged(
 					{
 						...current,
-						reviews: [
-							...done,
-							...admitted.map(({ runId, agent }) => ({
-								runId,
-								agent,
-								head,
-								content: content.contentDigest,
-							})),
-						],
+						...(settles
+							? {
+									rulings: [
+										...(current.rulings ?? []).filter(isDone),
+										...begun.map((run) => ({ ...run, findings: settles })),
+									],
+								}
+							: {
+									reviews: [
+										...(current.reviews ?? []).filter(isDone),
+										...begun.map((run) => ({
+											...run,
+											content: content.contentDigest,
+										})),
+									],
+								}),
 					},
 					...admitted.map(({ runId }) => ({
 						type: "event" as const,
 						at: request.at,
-						event: "review-claimed",
+						event: settles ? "adjudication-claimed" : "review-claimed",
 						id: `claim:${runId}`,
 						runId,
 						from: current.record.state,
@@ -1608,8 +1635,10 @@ export function ticketOrchestrator(options: {
 		/** A switch was turned off meanwhile, so its result does not count. */
 		stoppedBy?: HeldBack | undefined;
 		result?: Omit<NonNullable<Review["result"]>, "at">;
+		/** What a run decided that settles a dispute, in the order of the findings. */
+		ruling?: Omit<NonNullable<Ruling["result"]>, "at">;
 	}) {
-		const { ticket, result, detail, stoppedBy, ...settlement } = input;
+		const { ticket, result, ruling, detail, stoppedBy, ...settlement } = input;
 		const { runId } = settlement;
 		await saveAnyway(ticket, (state) => {
 			const current = known(state, ticket);
@@ -1633,16 +1662,31 @@ export function ticketOrchestrator(options: {
 					),
 				};
 			const ledger = withEnd(state.ledger, settlement, stoppedBy !== undefined);
+			const at = now().toISOString();
 			const reviews = (current.reviews ?? []).flatMap((review) =>
 				review.runId !== runId
 					? [review]
 					: result
-						? [{ ...review, result: { ...result, at: now().toISOString() } }]
+						? [{ ...review, result: { ...result, at } }]
 						: [],
 			);
-			const document = { ...current, reviews };
+			const asked = current.rulings?.find((other) => other.runId === runId);
+			if (ruling && ruling.decisions.length !== asked?.findings.length)
+				throw Error(`Run ${runId} did not decide what it was asked`);
+			const rulings = current.rulings?.flatMap((other) =>
+				other.runId !== runId
+					? [other]
+					: ruling
+						? [{ ...other, result: { ...ruling, at } }]
+						: [],
+			);
+			const document = logged(
+				{ ...current, reviews, ...(rulings && { rulings }) },
+				...(asked && ruling ? [rulingEntry(asked, ruling, at)] : []),
+			);
 			const isHopeless =
 				!result &&
+				!ruling &&
 				failuresInARow(ledger, ticket, "reviewer", entry.agent) >=
 					patienceWithFailures;
 			const next = {
@@ -1651,7 +1695,7 @@ export function ticketOrchestrator(options: {
 					? advance(document, {
 							id: `run:${runId}:escalated`,
 							type: "escalated",
-							reason: `${patienceWithFailures} reviews in a row${entry.agent === undefined ? "" : ` by ${entry.agent}`} ended without a result. Their logs say why`,
+							reason: `${patienceWithFailures} ${asked ? "attempts to settle a dispute" : "reviews"} in a row${entry.agent === undefined ? "" : ` by ${entry.agent}`} ended without a result. Their logs say why`,
 						}).document
 					: document,
 			};
@@ -1914,8 +1958,10 @@ export function ticketOrchestrator(options: {
 		/** Set when the project's checks decided it, and no reviewer. */
 		failedChecks?: string[];
 		humanApprovalRequired: boolean;
+		/** Why no agent settles a dispute that the project lets them settle. */
+		unsettled?: string | undefined;
 	}) {
-		const { ticket, failedChecks, ...verdict } = input;
+		const { ticket, failedChecks, unsettled, ...verdict } = input;
 		const answer = await update(ticket, (state) => {
 			const current = known(state, ticket);
 			// The delivery that is returned used up an attempt after all.
@@ -1933,19 +1979,19 @@ export function ticketOrchestrator(options: {
 			const message = `Review #${ticket}`;
 			if (next.result.kind !== "applied") return { message, ...next };
 			// More rounds between the same two opinions settle nothing.
-			const answers = withInsistence(next.document, verdict.head);
+			const { answers, deadlock } = afterReview(
+				config,
+				next.document,
+				verdict.head,
+			);
 			const { waiting: _, ...rest } = next.document;
 			const document = {
 				...rest,
 				answers,
 				...(policy !== undefined && { judgedUnder: policy }),
 			};
-			const { length } = answers.filter((a) => a.outcome === "unresolved");
-			const { maxDisagreementRounds: most } = config.budgets;
-			const isUnresolved =
-				document.record.state === "needs-rework" &&
-				most !== undefined &&
-				length >= most;
+			const unresolved =
+				document.record.state === "needs-rework" ? deadlock : undefined;
 			const at = now().toISOString();
 			let operations = failedChecks
 				? count(config, state.operations, {
@@ -1957,7 +2003,7 @@ export function ticketOrchestrator(options: {
 						),
 					})
 				: forget(state.operations, "failedChecks");
-			if (isUnresolved)
+			if (unresolved)
 				operations = count(config, operations, {
 					breaker: "unresolvedDisputes",
 					at,
@@ -1969,11 +2015,15 @@ export function ticketOrchestrator(options: {
 				ledger,
 				operations,
 				result: next.result,
-				document: isUnresolved
+				document: unresolved
 					? advance(document, {
 							id: `${verdict.id}:unresolved`,
 							type: "escalated",
-							reason: `The lead agent and the reviewers still disagree after ${length} round${length === 1 ? "" : "s"}. The pull request has both sides`,
+							reason: [
+								unresolved.why,
+								...(unsettled ? [`${unsettled}.`] : []),
+								"The pull request has both sides",
+							].join(" "),
 						}).document
 					: document,
 			};

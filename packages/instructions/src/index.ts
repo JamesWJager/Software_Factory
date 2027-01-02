@@ -8,16 +8,23 @@ import { agentsSettleConflicts } from "../../policy/src/index.js";
 import { guidanceFor, withoutFrontmatter } from "../../registry/src/index.js";
 import {
 	type Correction,
+	type DecidedFinding,
 	type DisputedFinding,
 	type NumberedFinding,
 	quote,
 	quoteChange,
+	quoteDecisions,
 	quoteDisputes,
 	quoteFailures,
 	quoteFindings,
 } from "./ticket.js";
 
-export type { Correction, DisputedFinding, NumberedFinding } from "./ticket.js";
+export type {
+	Correction,
+	DecidedFinding,
+	DisputedFinding,
+	NumberedFinding,
+} from "./ticket.js";
 
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
@@ -146,6 +153,12 @@ ${rulesForWords}`;
 const rulesForConflicts = `- If the task says that your change conflicts with the default branch, resolve that first: understand what both sides are for, keep both, and leave none of Git's marks. Change nothing else for it. If the default branch already does what your change does, keep only the part that is missing. Git cannot mark every conflict, for example in a file that one side deleted or that is not text. Decide about those too, and name in "kept" each file in conflict that is right the way it is now. Say in your description how you settled each one. You cannot dispute a conflict.
 `;
 
+/** Only where a project lets agents settle disputes. */
+const decidedForAuthors = `- An agent with no part in the change may have decided about a finding. If it says that the finding has to be corrected, correct it. You cannot dispute it again.
+`;
+const decidedForReviewers = `- An agent with no part in the change may have decided that nothing has to be corrected. Do not report that finding again, unless the code it is about changed since, or you can show something that the decision does not take into account.
+`;
+
 const taskRules: Record<RunTask, (config: ProjectConfig) => string> = {
 	implement: (config) => `Your task is to implement one ticket.
 
@@ -160,9 +173,10 @@ ${rulesForChanges(config)}
 ${agentsSettleConflicts(config) ? rulesForConflicts : ""}- Settle every blocking finding: correct what it describes, wherever it occurs. The others are optional.
 - Make every check that failed pass. Find out why it failed, and run it yourself where you can. You cannot dispute a check.
 - If a blocking finding is wrong, leave that part and dispute the finding: give its number and what shows that it is wrong. The reviewers judge it again. A finding that is only inconvenient is not wrong.
-- Answer "completed" with a title and a description of the correction, and with your disputes. In a few sentences, say what you changed for each problem and how you tested it. Answer "disputed" if every blocking finding is wrong and nothing has to change. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
-	review:
-		() => `Your task is to review one proposed change. You did not write it, and nobody else has judged it yet.
+${config.adjudication ? decidedForAuthors : ""}- Answer "completed" with a title and a description of the correction, and with your disputes. In a few sentences, say what you changed for each problem and how you tested it. Answer "disputed" if every blocking finding is wrong and nothing has to change. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
+	review: (
+		config,
+	) => `Your task is to review one proposed change. You did not write it, and nobody else has judged it yet.
 
 - You are in a copy of the project with the change applied. Your changes to files are thrown away.
 - Judge the change against every acceptance criterion of the ticket and the project's documented standards. Read the documents that the project's guidance refers to as they were before the change, for example with "git show <commit>:<path>".
@@ -170,8 +184,19 @@ ${agentsSettleConflicts(config) ? rulesForConflicts : ""}- Settle every blocking
 - Report only problems that the change causes or fails to solve, in your field and beyond it. A preference is a suggestion at most.
 - Each finding names the place, what goes wrong and when, what shows it, and what should happen instead. "critical" is for lost or exposed data and for work that cannot be used, "major" for wrong behavior or a missed criterion. Both keep the change from being merged. "minor" and "suggestion" do not.
 - Findings that the author disputes come with reasons. Judge each again yourself. Repeat one only if it still holds against the reason, and say why.
-${rulesForWords}
+${config.adjudication ? decidedForReviewers : ""}${rulesForWords}
 - Answer "reviewed" with a summary and your findings. Begin the summary with one or two sentences on what the change does and why you trust it or not. Then list, under "**What I checked**" and "**What I could not check**", the few points that matter for that. Stay within 200 words. The factory shows your findings below it and says above it how many there are, so repeat neither. An empty list says that you looked and found nothing.`,
+	adjudicate:
+		() => `Your task is to settle a dispute about one proposed change. Its author says that some findings of its reviewers are wrong, and the reviewers stand by them. You neither wrote the change nor reviewed it.
+
+- You are in a copy of the project with the change applied. Your changes to files are thrown away.
+- Judge each finding by the acceptance criteria of the ticket, by the project's documented standards, and by what you can see in the code yourself. Read the documents that the project's guidance refers to as they were before the change, for example with "git show <commit>:<path>".
+- Who says something, and how often, is no argument. Check what either side claims. Run the project's checks where they help you.
+- "upheld" means that the change causes the problem or fails to solve it, and that it has to be corrected before the change is merged. "dismissed" means that you can show that the finding is wrong, or that neither the ticket nor the standards ask for what it wants.
+- "undecided" means that the ticket and the standards leave it open, or that you could not find out. A person then decides. Choose it instead of a guess, and whenever a dismissed finding could expose data, lose it or weaken a safeguard.
+- You decide about these findings and nothing else. A failed check, a security rule and an approval that a person has to give stay as they are, whatever you answer. Report no findings of your own.
+${rulesForWords}
+- Answer "adjudicated" with a summary and one decision for each finding, by its number. Say in the summary in a few sentences what you looked at and ran, within 100 words. Give each decision a reason that names what it rests on: the criterion, the standard, or what you saw. The factory shows the finding beside it, so do not repeat that.`,
 };
 
 /** A change that somebody has to judge or correct. */
@@ -191,8 +216,15 @@ type ProposedChange = {
 	corrections?: Correction[];
 	/** Earlier findings that its author did not follow. */
 	disputes?: DisputedFinding[];
+	/** What uninvolved agents decided about them. */
+	decisions?: DecidedFinding[];
 };
 
+const verbs = {
+	rework: "Correct",
+	review: "Review",
+	adjudicate: "Decide about each numbered finding in",
+};
 function requestFor(task: RunTask, ticket: number, change?: ProposedChange) {
 	if (task === "implement") return `Implement ticket #${ticket}.`;
 	if (!change) throw Error(`A ${task} needs a change`);
@@ -203,16 +235,16 @@ function requestFor(task: RunTask, ticket: number, change?: ProposedChange) {
 		failures = [],
 		findings = [],
 		disputes = [],
+		decisions = [],
 	} = change;
 	return [
 		quoteChange(change, corrections),
 		...(failures.length ? [quoteFailures(failures)] : []),
 		...(findings.length ? [quoteFindings(findings)] : []),
 		...(disputes.length ? [quoteDisputes(disputes)] : []),
+		...(decisions.length ? [quoteDecisions(decisions)] : []),
 		[
-			task === "review"
-				? `Review the change for ticket #${ticket}.`
-				: `Correct the change for ticket #${ticket}.`,
+			`${verbs[task]} the change for ticket #${ticket}.`,
 			`"git diff ${commit.parse(against)} HEAD" shows it.`,
 			...(conflict === undefined
 				? []

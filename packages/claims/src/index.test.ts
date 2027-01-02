@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	a,
 	b,
@@ -1030,6 +1030,132 @@ it("refuses a review by an agent that worked on the change", async () => {
 	expect(
 		await factory.claimReviews({ ticket: 7, head: a, runs: runs("reviewer") }),
 	).toMatchObject({ claimed: true });
+});
+
+describe("a dispute that no round settles", () => {
+	const problem = {
+		severity: "major",
+		path: "src/a.ts",
+		problem: "It is 2.",
+		evidence: "The file says 2.",
+		expected: "It says 3.",
+	} as const;
+	/** A reviewer repeats a finding that the author disputes. */
+	async function standoff() {
+		const world = setup(
+			"{autonomyLevel: 3, adjudication: true, budgets: {maxDisagreementRounds: 1}}",
+		);
+		const factory = await ready(world);
+		world.pulls.set(9, { head: a, open: true });
+		const ended = { ticket: 7, usage };
+		const review = async (runId: string) => {
+			const runs = [{ runId, agent: "reviewer" }];
+			await factory.claimReviews({ ticket: 7, head: a, runs });
+			await factory.finishReview({
+				...ended,
+				runId,
+				outcome: "succeeded",
+				result: { summary: "x", findings: [problem] },
+			});
+		};
+		await claim(factory);
+		await factory.finish({
+			...ended,
+			runId: "run-1",
+			result: { type: "published", pullRequest: 9, head: a },
+		});
+		await review("review-1");
+		await factory.review({
+			ticket: 7,
+			id: "first",
+			head: a,
+			verdict: "changes-requested",
+			humanApprovalRequired: false,
+		});
+		await claim(factory, "run-2");
+		const { evidence: _, expected: __, ...disputed } = problem;
+		await factory.answer({
+			ticket: 7,
+			runId: "run-2",
+			disputes: [{ ...disputed, agent: "reviewer", reason: "It should be." }],
+		});
+		await factory.finish({
+			...ended,
+			runId: "run-2",
+			result: { type: "disputed" },
+		});
+		expect((await factory.read(7)).deadlock).toEqual([]);
+		await review("review-2");
+		const { deadlock } = await factory.read(7);
+		const settle = (agent: string, runId = "settle-1", settles = deadlock) =>
+			factory.claimReviews({
+				ticket: 7,
+				head: a,
+				runs: [{ runId, agent }],
+				settles,
+			});
+		return { world, factory, deadlock, settle };
+	}
+
+	it("names the finding that the reviewer repeats", async () => {
+		const { deadlock } = await standoff();
+		expect(deadlock).toEqual([
+			{
+				review: "review-2",
+				agent: "reviewer",
+				severity: "major",
+				path: "src/a.ts",
+				problem: "It is 2.",
+			},
+		]);
+	});
+
+	it("refuses a decision by an agent that wrote or reviewed the change", async () => {
+		const { settle } = await standoff();
+		await expect(settle("typescript")).rejects.toThrow("worked on #7");
+		await expect(settle("reviewer")).rejects.toThrow(
+			"reviewer reviewed #7 and cannot settle a dispute about it",
+		);
+		// It is about something else than what is open now.
+		expect(await settle("qa", "settle-1", [])).toMatchObject({
+			claimed: false,
+			reason: "not-available",
+		});
+		expect(await settle("qa")).toMatchObject({ claimed: true });
+		// Two agents must not decide about the same.
+		expect(await settle("architect", "settle-2")).toMatchObject({
+			claimed: false,
+			reason: "not-available",
+		});
+	});
+
+	it("asks again when a run never reports back", async () => {
+		const { world, settle } = await standoff();
+		await settle("qa");
+		world.later(24);
+		world.tasks();
+		const factory = world.start();
+		await factory.recover();
+		expect(world.tasks()).toEqual([[7, "review"]]);
+		expect((await factory.read(7)).deadlock).toHaveLength(1);
+		expect(await settle("architect", "settle-2")).toMatchObject({
+			claimed: true,
+		});
+	});
+
+	it("keeps no decision that does not fit what was asked", async () => {
+		const { factory, settle } = await standoff();
+		await settle("qa");
+		await expect(
+			factory.finishReview({
+				ticket: 7,
+				runId: "settle-1",
+				usage,
+				outcome: "succeeded",
+				ruling: { summary: "x", decisions: [] },
+			}),
+		).rejects.toThrow("did not decide what it was asked");
+	});
 });
 
 it("shares what is left of a budget between simultaneous reviews", async () => {

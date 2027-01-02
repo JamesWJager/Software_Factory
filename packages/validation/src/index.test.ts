@@ -700,6 +700,29 @@ it("accepts findings of a review, but no change", async () => {
 	expect(await validate({ request })).toMatchObject({ status: "rejected" });
 });
 
+it("accepts decisions about a dispute, and no change with them", async () => {
+	const { propose, leave, validate } = setup();
+	const request = { task: "adjudicate", canEdit: false } as const;
+	const decisions = [
+		{ finding: 1, decision: "dismissed", reason: "The ticket asks for it." },
+	];
+	const settled = { status: "adjudicated", summary: "x", decisions };
+	leave({ ...report, hasChange: false, answer: settled });
+	expect(await validate({ request })).toMatchObject(settled);
+	expect(
+		await validate({ request: { task: "review", canEdit: false } }),
+	).toMatchObject({
+		status: "rejected",
+		reason: "The answer belongs to another task",
+	});
+	propose((root) => write(root, "src/a.ts", "b\n"));
+	leave({ ...report, answer: settled });
+	expect(await validate({ request })).toMatchObject({ status: "rejected" });
+	expect(
+		await validate({ request: { ...request, canEdit: true } }),
+	).toMatchObject({ status: "rejected", reason: "The decision left a change" });
+});
+
 it("runs nothing that a change brings along", async () => {
 	const { source, propose, validate } = setup();
 	const proof = join(temporary(), "ran");

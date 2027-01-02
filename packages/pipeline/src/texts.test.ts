@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import type { Finding } from "../../execution/src/index.js";
-import { outcomeOf, renderAnswer, renderReview } from "./texts.js";
+import {
+	outcomeOf,
+	renderAnswer,
+	renderReview,
+	renderRuling,
+} from "./texts.js";
 
 const head = "8d4f2234dd86cc279d717d481111b6482e94f5e6";
 const names: Record<string, string> = {
@@ -124,5 +129,47 @@ The sum starts at 0 now.
 **Why it disagrees:** Only the server imports it.
 
 This is about commit ${head}.`,
+	);
+});
+
+it("tells how a dispute was settled, by whom, and what that leaves as it is", () => {
+	const disputed = { agent: "security", review: "r1", severity: "major" };
+	const text = renderRuling(
+		{
+			agent: "typescript",
+			head,
+			findings: [
+				{ ...disputed, path: "src/b.ts", problem: "Anybody can call it." },
+				{ ...disputed, path: "src/a.ts", line: 3, problem: "It is slow." },
+			] as Parameters<typeof renderRuling>[0]["findings"],
+			result: {
+				at: "2027-01-02T00:00:00Z",
+				summary: "I read both files and ran the tests.",
+				decisions: [
+					{ decision: "upheld", reason: "The route is public." },
+					{ decision: "dismissed", reason: "The ticket sets no limit." },
+				],
+			},
+		},
+		nameOf,
+	);
+	expect(text).toBe(
+		`**The TypeScript Engineer agent decided about a dispute: 1 finding to fix, 1 finding not to fix.** The author of this change and its reviewers could not agree. This agent neither wrote the change nor reviewed it.
+
+I read both files and ran the tests.
+
+**1. Has to be fixed:** \`src/b.ts\`, found by the Security Engineer agent
+
+> Anybody can call it.
+
+**Why:** The route is public.
+
+**2. Does not have to be fixed:** \`src/a.ts:3\`, found by the Security Engineer agent
+
+> It is slow.
+
+**Why:** The ticket sets no limit.
+
+Decided at commit ${head}. Failed checks and approvals by people count as before.`,
 	);
 });

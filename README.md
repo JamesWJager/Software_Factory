@@ -65,6 +65,7 @@ Specialists will combine three sources of guidance:
 - [Keeping one PR up to date at a time](docs/adr/0012-one-update-at-a-time.md)
 - [Why an admin can let a pull request through with a label](docs/adr/0016-clearances.md)
 - [Why the factory merges one pull request at a time, and only where the owner allows it](docs/adr/0017-one-merge-at-a-time.md)
+- [Why an uninvolved agent may settle a dispute, and what stays with a person](docs/adr/0018-uninvolved-agent-settles-disputes.md)
 - [Proposed self-maintenance decision](docs/adr/0013-trusted-predecessor.md)
 - [Stop the factory and start it again](docs/delivery.md#stop-the-factory-and-start-it-again)
 - [Why switches are repository variables](docs/adr/0014-switches-in-repository-variables.md)

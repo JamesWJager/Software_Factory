@@ -8,6 +8,7 @@ import {
 	expertiseFor,
 	type Recommendation,
 	routeTicket,
+	selectAdjudicator,
 	selectReviewers,
 	triageTicket,
 } from "./index.js";
@@ -367,6 +368,32 @@ it("covers a review with agents who did not do the work", () => {
 		[],
 	]);
 	expect(cover(["database"], [], ["database"])).toEqual([[], ["database"]]);
+});
+
+it("has a dispute settled by somebody uninvolved who knows the files", () => {
+	const select = (involved: string[], ...paths: string[]) =>
+		selectAdjudicator({ team: agents, involved, paths });
+	const usual = ["typescript", "reviewer", "security"];
+	expect(select(usual, "db/report.sql")).toBe("database");
+	expect(select(usual, "src/a.ts")).toBe("architect");
+	expect(select(["react", "reviewer", "security"], "src/a.ts")).toBe(
+		"typescript",
+	);
+	expect(select([...usual, "architect"], "src/a.ts")).toBe("general");
+	expect(
+		select(
+			agents.map(({ id }) => id),
+			"src/a.ts",
+		),
+	).toBeUndefined();
+	// Whoever does not review at all cannot judge a dispute either.
+	expect(
+		selectAdjudicator({
+			team: agents.map((agent) => ({ ...agent, tasks: ["implement"] })),
+			involved: [],
+			paths: ["src/a.ts"],
+		}),
+	).toBeUndefined();
 });
 
 describe("reviewers for what a change really contains", () => {

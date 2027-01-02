@@ -456,11 +456,22 @@ const taskBundles = {
 	implement: ["implementation", "review"],
 	rework: ["implementation", "review"],
 	review: ["review", "improvement"],
+	adjudicate: ["review", "improvement"],
 };
+/** What an agent has to do for its team to be given a task. */
+const requiredFor = {
+	implement: "implement",
+	rework: "implement",
+	review: "review",
+	adjudicate: "review",
+} as const satisfies Record<RunTask, string>;
 type RunTask = keyof typeof taskBundles;
-/** Whoever may write a change may also correct it. */
+/**
+ * Whoever may write a change may also correct it, and whoever may review changes
+ * may also settle a dispute about one.
+ */
 export const canDo = ({ tasks }: { tasks: string[] }, task: RunTask) =>
-	tasks.includes(task === "rework" ? "implement" : task);
+	tasks.includes(requiredFor[task]);
 
 /**
  * The folders with everything one agent should read for a task: first the

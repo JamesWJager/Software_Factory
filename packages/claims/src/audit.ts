@@ -3,6 +3,7 @@ import { limitsSchema, settlementSchema } from "../../budget/src/index.js";
 import type { TicketEvent, TicketRecord } from "../../lifecycle/src/index.js";
 import { redact } from "../../secrets/src/index.js";
 import type { HeldBack } from "../../switches/src/index.js";
+import type { Ruling } from "./documents.js";
 
 const text = z.string().min(1);
 const at = z.iso.datetime();
@@ -103,6 +104,26 @@ const entrySchema = z.discriminatedUnion("type", [
 		detail: text.optional(),
 		heldBy: heldBySchema.optional(),
 	}),
+	/** What an agent with no part in a change decided about its disputes. */
+	z.strictObject({
+		type: z.literal("adjudicated"),
+		at,
+		runId: text,
+		agent: text,
+		revision: commit,
+		decisions: z.array(
+			z.strictObject({
+				/** Who found it, in which run of a review. */
+				agent: text,
+				review: text,
+				path: text,
+				line: z.number().int().positive().optional(),
+				problem: text,
+				decision: text,
+				reason: text,
+			}),
+		),
+	}),
 	/** What could not be done, because a switch was off. */
 	z.strictObject({
 		type: z.literal("held-back"),
@@ -131,6 +152,10 @@ const entrySchema = z.discriminatedUnion("type", [
 		/** Of the settings and the team that the decision went by. */
 		policy: text.optional(),
 		reviews: z.array(z.strictObject({ agent: text, runId: text })),
+		/** Runs that settled a dispute about this commit. */
+		adjudications: z
+			.array(z.strictObject({ agent: text, runId: text }))
+			.optional(),
 		isRepair: z.literal(true).optional(),
 		/** It lacked the latest commit of the branch, which the project allows. */
 		isBehind: z.literal(true).optional(),
@@ -160,6 +185,26 @@ export const auditSchema = z.strictObject({
 
 /** Text can come from agents and tickets, so it is shortened and cleaned. */
 export const auditText = (words: string) => redact(words).slice(0, 500);
+
+/** Describes what an uninvolved agent decided, with its reasons. */
+export const rulingEntry = (
+	{ runId, agent, head, findings }: Ruling,
+	{ decisions }: Pick<NonNullable<Ruling["result"]>, "decisions">,
+	at: string,
+): AuditEntry => ({
+	type: "adjudicated",
+	at,
+	runId,
+	agent,
+	revision: head,
+	decisions: findings.flatMap(({ severity: _, problem, ...finding }, index) => {
+		const found = decisions[index];
+		if (!found) return [];
+		const { decision, reason } = found;
+		const texts = { problem: auditText(problem), reason: auditText(reason) };
+		return [{ ...finding, ...texts, decision }];
+	}),
+});
 
 /** Names the switch behind a refusal. An outage has none. */
 export const switchBehind = ({

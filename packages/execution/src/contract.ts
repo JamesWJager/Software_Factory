@@ -6,7 +6,12 @@ const text = z.string().trim().min(1);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
 
 /** The tasks that a run of an agent can have. */
-export const runTaskSchema = z.enum(["implement", "rework", "review"]);
+export const runTaskSchema = z.enum([
+	"implement",
+	"rework",
+	"review",
+	"adjudicate",
+]);
 export type RunTask = z.infer<typeof runTaskSchema>;
 
 /**
@@ -73,6 +78,17 @@ const disputeSchema = z.strictObject({
 });
 export type Dispute = z.infer<typeof disputeSchema>;
 
+/** What can come out of a dispute, from an agent that had no part in it. */
+export const decisionSchema = z.strictObject({
+	/**
+	 * `upheld` means that the finding has to be corrected, and `dismissed` that it
+	 * keeps nothing from being merged. What is `undecided` goes to a person.
+	 */
+	decision: z.enum(["upheld", "dismissed", "undecided"]),
+	reason: text.max(2_000),
+});
+export type Decision = z.infer<typeof decisionSchema>;
+
 const blockedAnswer = z.strictObject({
 	status: z.literal("blocked"),
 	/** The work needs these tickets first. */
@@ -111,6 +127,16 @@ export const answerSchemas = {
 		/** What was checked, how, and what could not be. */
 		summary: text.max(5_000),
 		findings: z.array(findingSchema).max(50),
+	}),
+	adjudicate: z.strictObject({
+		status: z.literal("adjudicated"),
+		/** What the decisions rest on. */
+		summary: text.max(5_000),
+		/** One for each finding, by the number it has in the task. */
+		decisions: z
+			.array(decisionSchema.extend({ finding: z.number().int().positive() }))
+			.min(1)
+			.max(50),
 	}),
 };
 export type AgentAnswer = z.infer<

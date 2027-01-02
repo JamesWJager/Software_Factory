@@ -87,7 +87,7 @@ Set the variable of that kind to `false` in the same place, or add it if it is m
 | While this is `false` | What waits | What goes on |
 | --- | --- | --- |
 | `IMPLEMENTATION_ENABLED` | New code, and corrections after a review, failed checks or a conflict | Triage, reviews, and bringing finished pull requests up to date |
-| `REVIEW_ENABLED` | Reviews by agents, and merges by the factory. A change that needs a review cannot become ready to merge | New code, corrections, and decisions about changes that have all their reviews |
+| `REVIEW_ENABLED` | Reviews by agents, [decisions about disputes](ticket-lifecycle.md#when-the-author-and-a-reviewer-cannot-agree), and merges by the factory. A change that needs a review cannot become ready to merge | New code, corrections, and decisions about changes that have all their reviews |
 | `MERGE_ENABLED` | [Merges by the factory](ticket-lifecycle.md#merges-by-the-factory), repairs included. The comment with [the order of merges](ticket-lifecycle.md#the-order-of-merges) says so | Everything else, also merges by people and the checks after any merge |
 | `TICKET_CREATION_ENABLED` | Nothing. The ticket of a broken merge says what failed. The factory opens no ticket for the repair, also not later | Everything else, and the issue that announces a pause |
 

@@ -11,7 +11,7 @@ import {
 	ledgerSchema,
 } from "../../budget/src/index.js";
 import { checkStates, parseInput } from "../../contracts/src/index.js";
-import { findingSchema } from "../../execution/src/index.js";
+import { decisionSchema, findingSchema } from "../../execution/src/index.js";
 import {
 	plannedOperationSchema,
 	ticketRecordSchema,
@@ -95,8 +95,42 @@ export const ticketDocumentSchema = z.strictObject({
 						.pick({ severity: true, path: true, line: true, problem: true })
 						.extend({ agent: z.string().min(1), reason: z.string().min(1) }),
 				),
-				/** Whether the reviewers insisted, or a human took the ticket since. */
-				outcome: z.enum(["unresolved", "forgiven"]).optional(),
+				/**
+				 * Whether the reviewers insisted, another agent settled that, or a
+				 * human took the ticket since.
+				 */
+				outcome: z.enum(["unresolved", "settled", "forgiven"]).optional(),
+			}),
+		)
+		.optional(),
+	/**
+	 * Decisions about disputed findings by an agent that neither worked on the
+	 * change nor reviewed it, under way or done.
+	 */
+	rulings: z
+		.array(
+			z.strictObject({
+				runId: z.string().min(1),
+				agent: z.string().min(1),
+				head: z.string().regex(/^[a-f0-9]{40}$/),
+				/**
+				 * What it was asked about. Each names the run of its review, and so a
+				 * commit and the words that the review went by. A decision covers
+				 * nothing else.
+				 */
+				findings: z.array(
+					findingSchema
+						.pick({ severity: true, path: true, line: true, problem: true })
+						.extend({ agent: z.string().min(1), review: z.string().min(1) }),
+				),
+				/** In the order of the findings. */
+				result: z
+					.strictObject({
+						at: z.iso.datetime(),
+						summary: z.string(),
+						decisions: z.array(decisionSchema),
+					})
+					.optional(),
 			}),
 		)
 		.optional(),
@@ -175,6 +209,7 @@ export type TicketDocument = z.infer<typeof ticketDocumentSchema> & {
 };
 export type Answer = NonNullable<TicketDocument["answers"]>[number];
 export type Review = NonNullable<TicketDocument["reviews"]>[number];
+export type Ruling = NonNullable<TicketDocument["rulings"]>[number];
 
 /**
  * The commit of the default branch with which this one conflicts, as long as its

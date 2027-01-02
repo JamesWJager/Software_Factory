@@ -194,6 +194,24 @@ Everything from level 3 stays the same. In addition, a comment on each finished 
 
 To go back, choose level 3. The comments then say that people merge. If you choose level 4 again later, each pull request still has its turn from before.
 
+## Let an agent settle disputes
+
+The agent that wrote a change can [dispute a finding](ticket-lifecycle.md#corrections-after-a-review), and the reviewer can stand by it. If they go on like that, a person decides. To let an agent that had no part in the change decide instead, turn this on:
+
+```yaml
+adjudication: true
+budgets:
+  maxDisagreementRounds: 2
+```
+
+It is off unless you choose it, and then nothing changes. With it, [an uninvolved agent steps in](ticket-lifecycle.md#when-the-author-and-a-reviewer-cannot-agree) at the moment when the dispute would go to a person. That is after `maxDisagreementRounds`, or when `maxAttempts` is used up. Without `maxDisagreementRounds`, the attempts alone decide.
+
+- **Cost:** one more run of an agent for each dispute that gets that far, and at most one decision for a ticket until a person hands it back. It counts toward the limits of the ticket, the week and the month like any run. A correction that the decision asks for costs what corrections always cost.
+- **What stays with you:** whatever the agent cannot settle, findings of the security review, failed checks, and every approval that a person has to give.
+- **To stop it:** remove the line, or set it to `false`. Decisions from before then no longer count, and the findings block again. [`REVIEW_ENABLED`](delivery.md#stop-one-kind-of-work) holds these runs back too.
+
+It needs autonomy level 3 or higher, and a team with at least one reviewing agent that is left over. Versions of the factory that do not know this setting refuse a file with it, and cannot read the records of a ticket on which an agent decided. So [upgrade the factory in your project](installation.md#upgrade-to-a-newer-version) first.
+
 ## Let the factory merge by itself
 
 Level 4 alone does not allow this. To allow it, name your default branch:

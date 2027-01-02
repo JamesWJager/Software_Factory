@@ -333,7 +333,14 @@ export function mergeKeeper(options: {
 			if (next?.ticket !== wanted.ticket || next.head !== wanted.head)
 				return { message, result: undefined };
 			const current = known(state, wanted.ticket);
-			const { record, reviews = [], authorized } = current;
+			const { record, reviews = [], rulings = [], authorized } = current;
+			const settledBy = rulings.filter(
+				({ head, result }) => head === wanted.head && result,
+			);
+			const runOf = ({ agent, runId }: { agent: string; runId: string }) => ({
+				agent,
+				runId,
+			});
 			const { isRepair } = next;
 			const { policy } = options;
 			const at = now().toISOString();
@@ -364,7 +371,8 @@ export function mergeKeeper(options: {
 								result &&
 								!answered,
 						)
-						.map(({ agent, runId }) => ({ agent, runId })),
+						.map(runOf),
+					...(settledBy.length && { adjudications: settledBy.map(runOf) }),
 					...(isRepair && { isRepair: true }),
 					...risk,
 				}),
