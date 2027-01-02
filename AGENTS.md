@@ -22,6 +22,18 @@ Read [the glossary](GLOSSARY.md) and the relevant [design documents](README.md#d
 - Test meaningful behavior and failure modes. Use fake providers in ordinary CI. Live AI calls and remote end-to-end suites require explicit opt-in.
 - Report what changed, the checks actually run, their outcomes, and anything left unverified. Never infer success from the plan alone.
 
+## Inside a factory run
+
+Only for agents that the factory started. Everybody else installs as the [README](README.md) says and runs all checks.
+
+- **Reviewing:** GitHub's checks passed on this commit before the review began. Spend the run on reading the change, and run the tests that can confirm a fault you suspect.
+- **Running tests:** the sandbox blocks installs in the project's folder, so use a copy. Repeat the first line after every edit.
+
+```sh
+rsync -aq --delete --no-devices --exclude node_modules --exclude dist ./ "$TMPDIR/project/"
+cd "$TMPDIR/project" && npx --yes pnpm@10.28.2 install --frozen-lockfile --store-dir "$TMPDIR/store"
+```
+
 ## Agent skills
 
 ### Issue tracker

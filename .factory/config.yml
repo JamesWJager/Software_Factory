@@ -27,7 +27,7 @@ complexity:
     files: 1
     lines: 20
   small:
-    files: 5
+    files: 8
     lines: 200
   medium:
     files: 20
