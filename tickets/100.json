@@ -5,14 +5,12 @@
 		"state": "needs-triage",
 		"handled": []
 	},
-	"pending": [
-		{
-			"id": "opened",
-			"operation": {
-				"type": "schedule",
-				"task": "triage"
-			},
-			"at": "2027-01-02T17:08:01.356Z"
-		}
-	]
+	"pending": [],
+	"scheduled": {
+		"operation": {
+			"type": "schedule",
+			"task": "triage"
+		},
+		"at": "2027-01-02T17:08:07.382Z"
+	}
 }
