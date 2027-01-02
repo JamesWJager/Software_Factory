@@ -54,9 +54,9 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - id: factory
-        uses: JamesWJager/Software_Factory/.github/actions/runtime@908f9be62504c40fb637d5102fb301bff06a46b9
+        uses: JamesWJager/Software_Factory/.github/actions/runtime@3fce84f069b3c8689afd0dfb5c2396412557c268
         with:
-          revision: 908f9be62504c40fb637d5102fb301bff06a46b9
+          revision: 3fce84f069b3c8689afd0dfb5c2396412557c268
           entry-point: 1
           stage: decide
           engineering-key: ${{ secrets.FACTORY_ENGINEERING_KEY }}
@@ -74,9 +74,9 @@ jobs:
     environment: factory-agents
     permissions: *a1
     steps:
-      - uses: JamesWJager/Software_Factory/.github/actions/runtime@908f9be62504c40fb637d5102fb301bff06a46b9
+      - uses: JamesWJager/Software_Factory/.github/actions/runtime@3fce84f069b3c8689afd0dfb5c2396412557c268
         with:
-          revision: 908f9be62504c40fb637d5102fb301bff06a46b9
+          revision: 3fce84f069b3c8689afd0dfb5c2396412557c268
           entry-point: 1
           stage: agent
           base: ${{ needs.decide.outputs.base }}
@@ -99,9 +99,9 @@ jobs:
         with:
           ref: ${{ needs.decide.outputs.trusted }}
           persist-credentials: false
-      - uses: JamesWJager/Software_Factory/.github/actions/runtime@908f9be62504c40fb637d5102fb301bff06a46b9
+      - uses: JamesWJager/Software_Factory/.github/actions/runtime@3fce84f069b3c8689afd0dfb5c2396412557c268
         with:
-          revision: 908f9be62504c40fb637d5102fb301bff06a46b9
+          revision: 3fce84f069b3c8689afd0dfb5c2396412557c268
           entry-point: 1
           stage: publish
           base: ${{ needs.decide.outputs.base }}

@@ -6,13 +6,13 @@
       "previous": null
     },
     ".factory/factory.lock": {
-      "digest": "d1fd69df2c094fa0d4ee778c08945c6e334a101d9ba593a32bd7f8997d0e10ae",
+      "digest": "f2a42055695c0552044190e1dd22acebb5170c33be2885016aed27d0830f92ff",
       "previous": null
     },
     ".github/workflows/software-factory.yml": {
-      "digest": "03413b193373db76c081aeda1592169c8676ae5c829070bb98dd0f1207fa5d63",
+      "digest": "eafa35c5732985fa81c874f40ca78e0181b4b4052761ce001a5b94c1fc4a3703",
       "previous": null,
-      "unadjusted": "628350891f619a55bc5ac4c41141d5ac30c4e658f40e51a02b691d6cee97c016"
+      "unadjusted": "10e52b5c7b6a894672acb9bd3d63bcd47a99f687940ec148345e5c70683e61c8"
     }
   }
 }
