@@ -107,6 +107,30 @@ export function coverReview(
 	};
 }
 
+/**
+ * Chooses who settles a dispute: somebody who neither worked on the change nor
+ * reviewed it. Whoever knows about the disputed files comes first, then whoever
+ * looks at how the parts fit. Nobody when everyone is involved.
+ */
+export function selectAdjudicator(options: {
+	team: Candidate[];
+	/** Agents that worked on the change or reviewed it. */
+	involved: string[];
+	/** The files that the dispute is about. */
+	paths: string[];
+}): string | undefined {
+	const { team, involved, paths } = options;
+	const free = team.filter(
+		({ id, tasks }) => tasks.includes("review") && !involved.includes(id),
+	);
+	const able = [...paths.flatMap(expertiseFor), "architect"].flatMap((area) => [
+		// An agent named after the expertise is its owner on the team.
+		...free.filter(({ id }) => id === area),
+		...free.filter(({ capabilities }) => capabilities.includes(area)),
+	]);
+	return (able[0] ?? free[0])?.id;
+}
+
 export type ChangeOverview = {
 	/** Every changed path, with both names of a renamed file. */
 	paths: string[];

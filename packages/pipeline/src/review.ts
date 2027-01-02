@@ -1,8 +1,14 @@
 import { createHash } from "node:crypto";
-import type {
-	Answer,
-	Review,
-	ticketOrchestrator,
+import {
+	type Adjudication,
+	adjudicationsAbout,
+	type Contested,
+	countingReviews,
+	decisionOn,
+	isSameFinding,
+	type Review,
+	type ticketOrchestrator,
+	withoutDismissed,
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { ProjectCheck } from "../../contracts/src/index.js";
@@ -14,6 +20,7 @@ import { canDo } from "../../registry/src/index.js";
 import {
 	type Candidate,
 	type ChangeOverview,
+	selectAdjudicator,
 	selectReviewers,
 } from "../../routing/src/index.js";
 import { HeldBack } from "../../switches/src/index.js";
@@ -32,8 +39,10 @@ import {
 import {
 	code,
 	counted,
+	decisionsOf,
 	type NameOf,
 	outcomeOf,
+	renderAdjudication,
 	renderReview,
 } from "./texts.js";
 
@@ -83,12 +92,40 @@ export type ReviewPublisher = {
 
 type Done = Review & { result: NonNullable<Review["result"]> };
 const isDone = (review: Review): review is Done => review.result !== undefined;
+type Decided = Adjudication & { result: NonNullable<Adjudication["result"]> };
+const isDecided = (adjudication: Adjudication): adjudication is Decided =>
+	adjudication.result !== undefined;
 
-/** The lead agent's words since the pull request was opened, for a prompt. */
-export const storyOf = (answers: Answer[]) => ({
+type Known = Awaited<ReturnType<ReturnType<typeof ticketOrchestrator>["read"]>>;
+
+/** What was said about the change since it was opened, for a prompt. */
+export const storyOf = ({
+	answers,
+	adjudications,
+}: Pick<Known, "answers" | "adjudications">) => ({
 	corrections: answers.flatMap(({ correction }) => correction ?? []),
 	disputes: answers.flatMap(({ disputes }) => disputes),
+	decisions: adjudications.flatMap(({ findings, result }) =>
+		findings.flatMap(({ agent, path, line, problem }, index) => {
+			const found = result?.decisions[index];
+			const place = { path, ...(line !== undefined && { line }) };
+			return found ? [{ agent, ...place, problem, ...found }] : [];
+		}),
+	),
 });
+
+/** What a review found, without what an uninvolved agent dismissed. */
+const openFindings = (
+	review: Review,
+	adjudications: Adjudication[],
+): NumberedFinding[] =>
+	(withoutDismissed(review, adjudications).result?.findings ?? []).map(
+		(finding) => {
+			const found = decisionOn(adjudications, review, finding);
+			const upheld = found?.decision === "upheld" && { upheld: found.reason };
+			return { agent: review.agent, ...finding, ...upheld };
+		},
+	);
 
 /**
  * What reviewers found in a commit, in the order that gives each its number.
@@ -96,20 +133,29 @@ export const storyOf = (answers: Answer[]) => ({
  * by words that changed since do not count.
  */
 export const findingsOf = (
-	reviews: Review[],
+	{
+		reviews,
+		adjudications,
+		authorizedContent,
+	}: Pick<Known, "reviews" | "adjudications" | "authorizedContent">,
 	head: string,
-	content: string | undefined,
 ): NumberedFinding[] =>
-	reviews
-		.filter(isDone)
-		.filter(
-			(review) =>
-				review.head === head && review.content === content && !review.answered,
-		)
-		.flatMap(({ agent, result }) =>
-			result.findings.map((finding) => ({ agent, ...finding })),
-		)
+	countingReviews({ head, content: authorizedContent, reviews })
+		.flatMap((review) => openFindings(review, adjudications))
 		.sort(bySeverity);
+
+/** Findings as their reviews have them, in the order that gives their numbers. */
+const inFull = (settles: Contested[], reviews: Done[]): NumberedFinding[] =>
+	settles.map((contested) => {
+		const { agent } = contested;
+		const finding = reviews
+			.find((review) => review.agent === agent)
+			?.result.findings.find((found) => isSameFinding(found, contested));
+		if (!finding) throw Error(`The review by ${agent} lacks a finding`);
+		return { agent, ...finding };
+	});
+/** More would not fit into what an agent reads. */
+const mostToSettle = 10;
 
 /** The trusted steps around reviews of one commit. */
 export function reviewSteps(options: {
@@ -125,12 +171,30 @@ export function reviewSteps(options: {
 	times: Times;
 	nameOf: NameOf;
 }) {
-	type Known = Awaited<ReturnType<typeof factory.read>>;
 	const { config, team, required, factory, pulls, assemble, times, nameOf } =
 		options;
 
-	const render = ({ agent, head, result }: Done) =>
-		renderReview({ agent, head, ...result }, nameOf);
+	/** Puts what agents said about a change beside it, once. */
+	async function show(
+		pullRequest: number,
+		reviews: Done[],
+		adjudications: Decided[],
+	) {
+		const texts = [
+			...reviews.map(({ agent, head, runId, result }) => ({
+				head,
+				key: runId,
+				text: renderReview({ agent, head, ...result }, nameOf),
+			})),
+			...adjudications.map((adjudication) => ({
+				head: adjudication.head,
+				key: adjudication.runId,
+				text: renderAdjudication(adjudication, nameOf),
+			})),
+		];
+		for (const said of texts)
+			await options.reviews?.publish({ pullRequest, ...said });
+	}
 	const escalate = (ticket: number, id: string, reason: string) =>
 		factory.record(ticket, { id, type: "escalated", reason });
 
@@ -171,6 +235,45 @@ export function reviewSteps(options: {
 			.map(({ agent }) => agent)
 			.filter((id) => !done.some(({ agent }) => agent === id));
 
+	/** Who settles what the author and the reviewers cannot agree on now. */
+	function adjudicatorFor({ deadlock, workers, reviews }: Known): {
+		agent?: string | undefined;
+		/** Why nobody does, if there is something to settle. */
+		unsettled?: string;
+	} {
+		if (!deadlock.length) return {};
+		// Whether a safeguard is needed is not for another agent to decide.
+		const isForPerson = deadlock.some(({ agent }) => {
+			const reviewer = team.find(({ id }) => id === agent);
+			return !reviewer || reviewer.capabilities.includes("security");
+		});
+		if (deadlock.some(({ severity }) => severity === "critical"))
+			return {
+				unsettled:
+					"It is about a critical finding, and only a person can decide about that",
+			};
+		if (deadlock.length > mostToSettle)
+			return {
+				unsettled: `It is about more than ${mostToSettle} findings, which is too much for one agent`,
+			};
+		if (isForPerson)
+			return {
+				unsettled:
+					"It is about a finding of the security review, or of an agent that left the team, and only a person can decide about that",
+			};
+		const agent = selectAdjudicator({
+			team,
+			involved: [...workers, ...reviews.map(({ agent }) => agent)],
+			paths: deadlock.map(({ path }) => path),
+		});
+		return agent === undefined
+			? {
+					unsettled:
+						"Nobody else on the team can settle it, because every agent that reviews has worked on this change or reviewed it",
+				}
+			: { agent };
+	}
+
 	/** Compares what is recorded with the pull request, which can move on. */
 	async function subject(record: TicketRecord) {
 		const { pullRequest, head } = record;
@@ -188,14 +291,19 @@ export function reviewSteps(options: {
 		checks: ChecksVerdict,
 		{ change, reviewers, uncovered }: Plan,
 		done: Done[],
-		answers: Answer[],
-		/** Tells this decision from an earlier one on the same commit. */
-		entry: number,
+		known: Known,
 	): Promise<string> {
+		const { answers } = known;
+		/** Tells this decision from an earlier one on the same commit. */
+		const entry = entryOf(known);
+		const adjudications = adjudicationsAbout(done, known.adjudications).filter(
+			isDecided,
+		);
+		const { unsettled } = adjudicatorFor(known);
 		const { reviews } = options;
 		if (!reviews) throw Error("No App for reviews is configured");
-		const blocking = done.flatMap(({ result }) =>
-			result.findings.filter(isBlocking),
+		const blocking = done.flatMap((review) =>
+			openFindings(review, adjudications).filter(isBlocking),
 		);
 		const isApproved = blocking.length === 0;
 		const { approvedBy, objections } = await reviews.people(pullRequest, head);
@@ -220,16 +328,15 @@ export function reviewSteps(options: {
 			),
 			...objections.map((login) => `${login} asked for changes`),
 		];
-		for (const review of done)
-			await reviews.publish({
-				pullRequest,
-				head,
-				key: review.runId,
-				text: render(review),
-			});
+		await show(pullRequest, done, adjudications);
 		// Names the evidence, so that a repetition is recognized as one.
 		const evidence = `review:${createHash("sha256")
-			.update(JSON.stringify([done.map(({ runId }) => runId).sort(), reasons]))
+			.update(
+				JSON.stringify([
+					[...done, ...adjudications].map(({ runId }) => runId).sort(),
+					reasons,
+				]),
+			)
 			.digest("hex")
 			.slice(0, 16)}`;
 		await reviews.check({
@@ -238,6 +345,8 @@ export function reviewSteps(options: {
 			evidence,
 			decidedAt: [
 				...done.map(({ result }) => result.at),
+				// A later decision also has to replace one that no longer counts.
+				...(known.adjudicatedAt ? [known.adjudicatedAt] : []),
 				...answers.filter((a) => a.head === head).map(({ at }) => at),
 			]
 				.sort()
@@ -254,6 +363,13 @@ export function reviewSteps(options: {
 						?.reasons ?? ["chosen before the team or its settings changed"];
 					return `- **${nameOf(agent)}** ${outcomeOf(result.findings)} (${reasons.join("; ")})`;
 				}),
+				...adjudications.map(
+					({ agent, result }) =>
+						`- **${nameOf(agent)}**, who had no part in this change, decided about a dispute: ${decisionsOf(result.decisions)}`,
+				),
+				...(unsettled
+					? ["", `A person has to settle a dispute. ${unsettled}.`]
+					: []),
 				...(reasons.length
 					? [
 							"",
@@ -269,6 +385,7 @@ export function reviewSteps(options: {
 			head,
 			verdict: isApproved ? "approved" : "changes-requested",
 			humanApprovalRequired: reasons.length > 0,
+			unsettled,
 		});
 		// It may have been approved while the reviews were still running.
 		if (kind === "applied" && isApproved && approvedBy && reasons.length)
@@ -331,7 +448,7 @@ export function reviewSteps(options: {
 		const entry = entryOf(known);
 		return (
 			(await decideByChecks(ticket, change.head, checks, entry)) ??
-			conclude(ticket, change, checks, plan, done, known.answers, entry)
+			conclude(ticket, change, checks, plan, done, known)
 		);
 	}
 
@@ -341,15 +458,7 @@ export function reviewSteps(options: {
 		head: string,
 		content: string | undefined,
 		workers: string[],
-	) =>
-		reviews.filter(
-			(review): review is Done =>
-				review.head === head &&
-				review.content === content &&
-				isDone(review) &&
-				!review.answered &&
-				!workers.includes(review.agent),
-		);
+	) => countingReviews({ head, content, workers, reviews }).filter(isDone);
 
 	/** Starts the reviews a commit still lacks, or decides if it lacks none. */
 	async function begin(
@@ -357,7 +466,7 @@ export function reviewSteps(options: {
 		runId: string,
 	): Promise<{ handoff?: Handoff; note: string }> {
 		const known = await factory.read(ticket);
-		const { record, workers, reviews, answers, authorizedContent } = known;
+		const { record, workers, reviews, authorizedContent } = known;
 		const change = record && (await subject(record));
 		if (!change) {
 			await factory.sync(ticket);
@@ -390,18 +499,48 @@ export function reviewSteps(options: {
 		}
 		const done = finished(reviews, head, authorizedContent, workers);
 		const missing = missingFrom(plan, done);
-		if (!missing.length)
-			return {
-				note: await decide(known, ticket, change, plan, done),
-			};
+		if (missing.length)
+			return startRuns(ticket, runId, known, change, plan, {
+				task: "review",
+				agents: missing,
+			});
+		const { agent } = adjudicatorFor(known);
+		if (agent !== undefined)
+			return startRuns(ticket, runId, known, change, plan, {
+				task: "adjudicate",
+				agents: [agent],
+				settles: known.deadlock,
+				findings: inFull(known.deadlock, done),
+			});
+		return { note: await decide(known, ticket, change, plan, done) };
+	}
 
+	/** Claims runs that judge a commit, and describes them. */
+	async function startRuns(
+		ticket: number,
+		runId: string,
+		known: Known,
+		change: { head: string; title: string; body: string },
+		plan: Plan,
+		work: { agents: string[] } & (
+			| { task: "review"; settles?: undefined; findings?: undefined }
+			| {
+					task: "adjudicate";
+					settles: Contested[];
+					findings: NumberedFinding[];
+			  }
+		),
+	): Promise<{ handoff?: Handoff; note: string }> {
+		const { head } = change;
+		const { task, agents, settles, findings } = work;
 		const claim = await factory.claimReviews({
 			ticket,
 			head,
-			runs: missing.map((agent) => ({
+			runs: agents.map((agent) => ({
 				runId: reviewRunId(runId, agent),
 				agent,
 			})),
+			...(settles && { settles }),
 			atMost: { runtimeSeconds: times.runtimeSeconds },
 			holdSeconds: times.holdSeconds,
 		});
@@ -418,13 +557,14 @@ export function reviewSteps(options: {
 					limits,
 					task: {
 						agent,
-						task: "review",
+						task,
 						ticket: { number: ticket, title, body, contentDigest },
 						change: {
 							against,
 							title: change.title,
 							body: change.body,
-							...storyOf(answers),
+							...(findings && { findings }),
+							...storyOf(known),
 						},
 					},
 					run: { runId, base: head, canEdit: false },
@@ -434,9 +574,12 @@ export function reviewSteps(options: {
 				ticket,
 				handed.map((run) => describeRun(config, run)),
 			);
+			const names = runs.map((r) => r.agent).join(", ");
 			return {
 				handoff: { version: 1, runs: handed },
-				note: `#${ticket} is reviewed by ${runs.map((r) => r.agent).join(", ")}`,
+				note: settles
+					? `A dispute about #${ticket} goes to ${names}`
+					: `#${ticket} is reviewed by ${names}`,
 			};
 		} catch (error) {
 			// Nothing ran, so the ticket must not wait until the claims expire.
@@ -462,7 +605,7 @@ export function reviewSteps(options: {
 			if (!verdict) throw Error(`No verdict for ${request.runId}`);
 			ticket = request.ticket;
 			const { settlement } = verdict;
-			await factory.finishReview({
+			const isComplete = await factory.finishReview({
 				ticket,
 				runId: request.runId,
 				usage: settlement.usage,
@@ -470,17 +613,26 @@ export function reviewSteps(options: {
 				...("reason" in verdict && { detail: verdict.reason }),
 				outcome:
 					verdict.status === "reviewed" ||
+					verdict.status === "adjudicated" ||
 					verdict.status === "infrastructure-failure"
 						? settlement.outcome
 						: "rejected",
 				...(verdict.status === "reviewed" && {
 					result: { summary: verdict.summary, findings: verdict.findings },
 				}),
+				...(verdict.status === "adjudicated" && {
+					adjudication: {
+						summary: verdict.summary,
+						decisions: verdict.decisions,
+					},
+				}),
 			});
 			notes.push(
 				verdict.status === "reviewed"
 					? `${request.agent} reviewed #${ticket}`
-					: `${request.agent} did not review #${ticket}: ${"reason" in verdict ? verdict.reason : verdict.status}`,
+					: verdict.status === "adjudicated" && isComplete
+						? `${request.agent} decided about a dispute on #${ticket}: ${decisionsOf(verdict.decisions)}`
+						: `${request.agent} did not ${request.task} #${ticket}: ${"reason" in verdict ? verdict.reason : verdict.status}`,
 			);
 		}
 		const known = await factory.read(ticket);
@@ -488,14 +640,13 @@ export function reviewSteps(options: {
 		// People should see a finding even if nothing comes of the other reviews.
 		const ended = new Set(runs.map(({ request }) => request.runId));
 		if (record?.pullRequest !== undefined)
-			for (const review of reviews)
-				if (ended.has(review.runId) && isDone(review))
-					await options.reviews?.publish({
-						pullRequest: record.pullRequest,
-						head: review.head,
-						key: review.runId,
-						text: render(review),
-					});
+			await show(
+				record.pullRequest,
+				reviews.filter(isDone).filter(({ runId }) => ended.has(runId)),
+				known.adjudications
+					.filter(isDecided)
+					.filter(({ runId }) => ended.has(runId)),
+			);
 		if (record?.state !== "in-review") return notes.join("\n");
 		const change = await subject(record);
 		if (!change) {
@@ -505,7 +656,10 @@ export function reviewSteps(options: {
 		}
 		const plan = await planFor(change.head, known);
 		const done = finished(reviews, change.head, authorizedContent, workers);
-		if (missingFrom(plan, done).length) {
+		if (
+			missingFrom(plan, done).length ||
+			adjudicatorFor(known).agent !== undefined
+		) {
 			await factory.resume(ticket);
 			return notes.join("\n");
 		}

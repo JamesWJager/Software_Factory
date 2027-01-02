@@ -82,6 +82,12 @@ export const projectConfigSchema = z
 			.prefault({}),
 		/** Whether tickets and pull requests say what the work has cost so far. */
 		showCosts: z.boolean().default(true),
+		/**
+		 * Whether an agent that had no part in a change may settle what its author
+		 * and its reviewers cannot agree on. Otherwise a person does. Not a default,
+		 * so that it stays out of every project's file.
+		 */
+		adjudication: z.boolean().optional(),
 		/** How many problems of a kind pause the operation that causes them. */
 		breakers: z
 			.strictObject({

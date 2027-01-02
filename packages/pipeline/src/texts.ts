@@ -1,7 +1,8 @@
-import type { Answer } from "../../claims/src/index.js";
+import type { Adjudication, Answer } from "../../claims/src/index.js";
 import { joinWithin } from "../../contracts/src/index.js";
 import {
 	bySeverity,
+	type Decision,
 	type Finding,
 	isBlocking,
 	placeOf,
@@ -115,5 +116,57 @@ export function renderAnswer(
 			),
 		],
 		`This is about commit ${head}.`,
+	);
+}
+
+const meanings: Record<Decision["decision"], string> = {
+	upheld: "Has to be fixed",
+	dismissed: "Does not have to be fixed",
+	undecided: "A person has to decide",
+};
+/** What the decisions come to, to go after "decided about a dispute:". */
+export const decisionsOf = (decisions: Pick<Decision, "decision">[]) =>
+	(
+		[
+			["upheld", "to fix"],
+			["dismissed", "not to fix"],
+			["undecided", "left to a person"],
+		] as const
+	)
+		.flatMap(([kind, what]) => {
+			const { length } = decisions.filter(({ decision }) => decision === kind);
+			return length ? [`${counted(length, "finding")} ${what}`] : [];
+		})
+		.join(", ");
+
+/** What settles a dispute between agents, as people read it on the pull request. */
+export function renderAdjudication(
+	{
+		agent,
+		head,
+		findings,
+		result: { summary, decisions },
+	}: Pick<Adjudication, "agent" | "head" | "findings"> & {
+		result: NonNullable<Adjudication["result"]>;
+	},
+	nameOf: NameOf,
+) {
+	return within(
+		[
+			`**The ${nameOf(agent)} agent decided about a dispute: ${decisionsOf(decisions)}.** The author of this change and its reviewers could not agree. This agent neither wrote the change nor reviewed it.`,
+			summary,
+			...findings.flatMap(({ agent: reviewer, problem, ...place }, index) => {
+				const found = decisions[index];
+				if (!found) return [];
+				return [
+					[
+						`**${index + 1}. ${meanings[found.decision]}:** ${describe(place)}, found by the ${nameOf(reviewer)} agent`,
+						problem.replace(/^/gm, "> "),
+						`**Why:** ${found.reason}`,
+					].join("\n\n"),
+				];
+			}),
+		],
+		`Decided at commit ${head}. Failed checks and approvals by people count as before.`,
 	);
 }

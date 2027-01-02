@@ -4,6 +4,7 @@ import type { Settlement } from "../../budget/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import { type Change, printable } from "../../contracts/src/index.js";
 import {
+	type AgentAnswer,
 	answerSchemas,
 	changeFile,
 	type Dispute,
@@ -40,6 +41,12 @@ export type Verdict = {
 	  }
 	/** Nobody has judged the findings. They only have the agreed form. */
 	| { status: "reviewed"; summary: string; findings: Finding[] }
+	/** Nobody has checked yet that they cover exactly what was asked. */
+	| {
+			status: "adjudicated";
+			summary: string;
+			decisions: Extract<AgentAnswer, { status: "adjudicated" }>["decisions"];
+	  }
 	/** The author stands by the change as it is. */
 	| { status: "disputed"; disputes: Dispute[] }
 	/** Other tickets have to come first. */
@@ -122,6 +129,11 @@ export async function validateRun(options: {
 			if (hasChange) throw new Refusal("The review left a change");
 			const { summary, findings } = answer;
 			return { status: "reviewed", settlement, summary, findings };
+		}
+		if (answer.status === "adjudicated") {
+			if (hasChange) throw new Refusal("The decision left a change");
+			const { summary, decisions } = answer;
+			return { status: "adjudicated", settlement, summary, decisions };
 		}
 		if (answer.status === "disputed") {
 			if (hasChange)

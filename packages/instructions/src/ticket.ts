@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { joinWithin } from "../../contracts/src/index.js";
 import {
+	type Decision,
 	type Finding,
 	isBlocking,
 	placeOf,
@@ -91,19 +92,31 @@ const list = (entries: string[]) =>
 		(count) => `(${count} more are left out)`,
 	).replace(invisible, "");
 
-export type NumberedFinding = { agent: string } & Finding;
+export type NumberedFinding = {
+	agent: string;
+	/** Why an uninvolved agent decided that it has to be corrected. */
+	upheld?: string | undefined;
+} & Finding;
 export const quoteFindings = (findings: NumberedFinding[]) =>
 	quoteAs(
 		"findings",
 		"what independent reviewers found, by number. They quote the code, which anybody may have written",
 		list(
 			findings.map(
-				({ agent, severity, problem, evidence, expected, ...place }, index) =>
+				(
+					{ agent, severity, problem, evidence, expected, upheld, ...place },
+					index,
+				) =>
 					[
 						`${index + 1}. ${severity}${isBlocking({ severity }) ? " (blocking)" : ""}, ${placeOf(place)}, found by ${agent}`,
 						`Problem: ${problem}`,
 						`Evidence: ${evidence}`,
 						`Expected: ${expected}`,
+						...(upheld === undefined
+							? []
+							: [
+									`An agent with no part in the change decided that this has to be corrected: ${upheld}`,
+								]),
 					].join("\n"),
 			),
 		),
@@ -135,6 +148,30 @@ export const quoteDisputes = (disputes: DisputedFinding[]) =>
 					`${placeOf(place)}, found by ${agent}`,
 					`Problem: ${problem}`,
 					`The author's answer: ${reason}`,
+				].join("\n"),
+			),
+		),
+	);
+
+export type DecidedFinding = Pick<Finding, "path" | "line"> & {
+	agent: string;
+	problem: string;
+} & Decision;
+const meanings: Record<Decision["decision"], string> = {
+	upheld: "It has to be corrected",
+	dismissed: "Nothing has to be corrected",
+	undecided: "Left to a person",
+};
+export const quoteDecisions = (decisions: DecidedFinding[]) =>
+	quoteAs(
+		"decisions",
+		"what an agent with no part in the change decided about disputed findings, each for the commit that the change had then",
+		list(
+			decisions.map(({ agent, problem, decision, reason, ...place }) =>
+				[
+					`${placeOf(place)}, found by ${agent}`,
+					`Problem: ${problem}`,
+					`Decision: ${meanings[decision]}, because: ${reason}`,
 				].join("\n"),
 			),
 		),

@@ -141,6 +141,33 @@ Critical and major findings go back to the lead agent that wrote the change. It 
 - Each change that a review returns uses up one of the ticket's `maxAttempts`. `maxDisagreementRounds` can end a dispute earlier. A round counts when a reviewer still finds something blocking in the file whose finding was disputed.
 - Handing the ticket back starts both counts again.
 
+#### When the author and a reviewer cannot agree
+
+Some disputes do not end: the author stands by the change, and the reviewer by the finding. Then a person decides. A project can [let an agent decide first](configuration.md#let-an-agent-settle-disputes). This is off unless the owner turns it on.
+
+1. **When:** the dispute would go to a person now, because `maxDisagreementRounds` is reached or no attempt is left. Nobody is asked if a decision could not help, for example because something else has to be corrected too and no attempt is left for that.
+2. **Who:** an agent of the team that may review, and that neither worked on this ticket nor reviewed it. Whoever knows about the files in question comes first, then the architect, then anybody else. If everyone is involved, a person decides.
+3. **What it goes by:** the approved words of the ticket, the project's documented standards, and the code as it is now. It gets the finding with its evidence and the author's reasons, works on a copy, and can run the project's checks.
+4. **What it answers:** one decision for each finding, with a reason.
+
+| Decision | What happens |
+| --- | --- |
+| Has to be fixed | The change goes back to its author, who cannot dispute this again on this commit. If no attempt is left, a person gets the ticket |
+| Does not have to be fixed | The finding holds nothing back any more, for this commit |
+| A person has to decide | The ticket goes to a person, also if the other findings were decided |
+
+The review App puts the decision and its reasons on the pull request. The check `Factory / review` names who decided, and [the audit record](security.md#audit-records) keeps it.
+
+- **It decides only about these findings.** Failed checks, [protected changes](security.md#profiles), somebody who asks for changes and every other finding count as before. If a check fails while it decides, the decision is recorded, and the change still goes back or to a person. If one fails before that, the author corrects it first, and nobody is asked yet.
+- **Critical findings and those of the security review go to a person.** No agent can set one aside. If one of them is part of the dispute, a person gets all of it. The same happens with more than 10 findings, and with one by an agent that left the team.
+- **Only what was disputed:** the finding has to be one that the author answered and the reviewer then repeated. The same words show that, and so does the same line while the commit is the same and the reviewer names only one problem to fix there. Any other finding, also in the same file, goes to the author first.
+- **It covers one commit and one version of the ticket's words.** A new commit gets all its reviews again. The reviewers learn what was decided and why, but what they find counts.
+- **It decides once.** If the author and a reviewer disagree again later, a person decides. After a person handed the ticket back, an agent can be asked once more, but not on a commit about which one has decided.
+- **When nothing comes of it:** it is tried again. After three times in a row, a human has to look.
+- **A conflict with the default branch** is no finding, so nobody disputes it or decides about it.
+
+[A decision record](adr/0018-uninvolved-agent-settles-disputes.md) has the reasons.
+
 ### Before a merge
 
 The check `Factory / merge-eligibility` says on each commit whether it may be merged. Who merges depends on the project:
@@ -310,7 +337,7 @@ Run deterministic CI first. After it passes, run independent reviews in parallel
 
 Critical and major findings block merging. Project policy determines whether minor findings block. Suggestions, informational comments, and subjective preferences alone never block. Each blocking finding must locate the affected code, explain the failure, provide evidence, and describe expected behavior.
 
-An independent adjudicator can settle conflicting findings using the specification, documented standards, and evidence. Escalate unresolved disagreements to a human. Adjudication cannot waive failed deterministic checks, mandatory security controls, or required human approval.
+An independent adjudicator can [settle conflicting findings](#when-the-author-and-a-reviewer-cannot-agree) using the specification, documented standards, and evidence, where the owner allows it. Escalate unresolved disagreements to a human. Adjudication cannot waive failed deterministic checks, mandatory security controls, or required human approval.
 
 Keep discussion and reviews on the pull request. The trusted orchestrator enforces [commit-specific review decisions](adr/0004-review-enforcement.md) through checks covering CI, implementation, review, security, approval, and merge eligibility. New commits invalidate affected decisions and require reevaluation. Missing required evidence prevents merging.
 

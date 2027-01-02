@@ -2,7 +2,9 @@ import { pauseOf } from "../../breakers/src/index.js";
 import type { TicketEvent, Transition } from "../../lifecycle/src/index.js";
 import { type HeldBack, unlessHeldBack } from "../../switches/src/index.js";
 import { auditText, type MergeOutcome, switchBehind } from "./audit.js";
+import { adjudicationsAbout, countingReviews } from "./disputes.js";
 import {
+	type Adjudication,
 	change,
 	conflictOf,
 	known,
@@ -65,6 +67,8 @@ export function mergeKeeper(options: {
 	isCovered: boolean;
 	/** Whether the owner also lets the factory merge. */
 	mergesItself: boolean;
+	/** What uninvolved agents decided about disputes, as far as it counts. */
+	decisionsIn(document: TicketDocument): Adjudication[];
 	update: Save;
 	/** Saves without asking whether the factory may work. */
 	saveAnyway: Save;
@@ -333,7 +337,20 @@ export function mergeKeeper(options: {
 			if (next?.ticket !== wanted.ticket || next.head !== wanted.head)
 				return { message, result: undefined };
 			const current = known(state, wanted.ticket);
-			const { record, reviews = [], authorized } = current;
+			const { record, authorized } = current;
+			const reviews = countingReviews({
+				head: wanted.head,
+				content: authorized?.content,
+				reviews: current.reviews,
+			}).filter(({ result }) => result);
+			const settledBy = adjudicationsAbout(
+				reviews,
+				options.decisionsIn(current),
+			);
+			const runOf = ({ agent, runId }: { agent: string; runId: string }) => ({
+				agent,
+				runId,
+			});
 			const { isRepair } = next;
 			const { policy } = options;
 			const at = now().toISOString();
@@ -356,15 +373,8 @@ export function mergeKeeper(options: {
 					...(record.approvedBy && { approvedBy: record.approvedBy }),
 					...(authorized && { contentDigest: authorized.content }),
 					...(policy && { policy }),
-					reviews: reviews
-						.filter(
-							({ head, content, answered, result }) =>
-								head === wanted.head &&
-								content === authorized?.content &&
-								result &&
-								!answered,
-						)
-						.map(({ agent, runId }) => ({ agent, runId })),
+					reviews: reviews.map(runOf),
+					...(settledBy.length && { adjudications: settledBy.map(runOf) }),
 					...(isRepair && { isRepair: true }),
 					...risk,
 				}),

@@ -76,6 +76,22 @@ it("returns a change with a blocking finding and shows it on the pull request", 
 	expect(body).not.toMatch(/#3|@owner/);
 });
 
+it("keeps what reviewers found when GitHub does not show the ticket", async () => {
+	const world = await published([reviewed(), reviewed()]);
+	const work = world.nextWork();
+	await work.decide();
+	await work.agent();
+	world.github.refuse("GET", "/issues/7", () => ({
+		status: 410,
+		headers: {},
+		body: { message: "This issue was deleted" },
+	}));
+	await expect(work.publish()).rejects.toThrow();
+	expect(world.records(7).reviews).toHaveLength(2);
+	for (const review of world.records(7).reviews)
+		expect(review).toHaveProperty("result");
+});
+
 it("lets minor findings pass", async () => {
 	const minor = { ...finding, severity: "minor" };
 	const world = await published([reviewed(minor), reviewed()]);

@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { limitsSchema, settlementSchema } from "../../budget/src/index.js";
+import { decisionSchema } from "../../execution/src/index.js";
 import type { TicketEvent, TicketRecord } from "../../lifecycle/src/index.js";
 import { redact } from "../../secrets/src/index.js";
 import type { HeldBack } from "../../switches/src/index.js";
+import type { Adjudication } from "./documents.js";
 
 const text = z.string().min(1);
 const at = z.iso.datetime();
@@ -103,6 +105,27 @@ const entrySchema = z.discriminatedUnion("type", [
 		detail: text.optional(),
 		heldBy: heldBySchema.optional(),
 	}),
+	/** What an agent with no part in a change decided about its disputes. */
+	z.strictObject({
+		type: z.literal("adjudicated"),
+		at,
+		runId: text,
+		agent: text,
+		revision: commit,
+		decisions: z.array(
+			z.strictObject({
+				/** Who found it. */
+				agent: text,
+				path: text,
+				line: z.number().int().positive().optional(),
+				problem: text,
+				decision: decisionSchema.shape.decision,
+				reason: text,
+			}),
+		),
+		/** What the agent says that it looked at. */
+		summary: text,
+	}),
 	/** What could not be done, because a switch was off. */
 	z.strictObject({
 		type: z.literal("held-back"),
@@ -131,6 +154,10 @@ const entrySchema = z.discriminatedUnion("type", [
 		/** Of the settings and the team that the decision went by. */
 		policy: text.optional(),
 		reviews: z.array(z.strictObject({ agent: text, runId: text })),
+		/** Runs that settled a dispute about this commit. */
+		adjudications: z
+			.array(z.strictObject({ agent: text, runId: text }))
+			.optional(),
 		isRepair: z.literal(true).optional(),
 		/** It lacked the latest commit of the branch, which the project allows. */
 		isBehind: z.literal(true).optional(),
@@ -159,7 +186,33 @@ export const auditSchema = z.strictObject({
 });
 
 /** Text can come from agents and tickets, so it is shortened and cleaned. */
-export const auditText = (words: string) => redact(words).slice(0, 500);
+export const auditText = (words: string) => shortened(words, 500);
+const shortened = (words: string, most: number) => redact(words).slice(0, most);
+
+/** Describes what an uninvolved agent decided, with its reasons. */
+export const adjudicationEntry = (
+	{ runId, agent, head, findings }: Adjudication,
+	{ summary, decisions }: Omit<NonNullable<Adjudication["result"]>, "at">,
+	at: string,
+): AuditEntry => ({
+	type: "adjudicated",
+	at,
+	runId,
+	agent,
+	revision: head,
+	decisions: findings.flatMap(({ severity: _, problem, ...finding }, index) => {
+		const found = decisions[index];
+		if (!found) return [];
+		const { decision, reason } = found;
+		// Nobody else keeps the reasons, so they stay whole.
+		const texts = {
+			problem: shortened(problem, 2_000),
+			reason: shortened(reason, 2_000),
+		};
+		return [{ ...finding, ...texts, decision }];
+	}),
+	summary: shortened(summary, 5_000),
+});
 
 /** Names the switch behind a refusal. An outage has none. */
 export const switchBehind = ({

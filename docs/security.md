@@ -126,6 +126,16 @@ Runtime is a limit the runtime can enforce. Tokens, requests and costs depend on
 
 `maxDisagreementRounds` limits how often an author can dispute what reviewers keep finding. A cap that is not configured is not enforced.
 
+### Disputes between agents
+
+Where the owner [allows it](configuration.md#let-an-agent-settle-disputes), an agent that had no part in a change can decide [that a disputed finding does not block it](ticket-lifecycle.md#when-the-author-and-a-reviewer-cannot-agree). That gives away a look by a person, so it is off by default, and it stays narrow:
+
+- The factory chooses the agent by rules. Neither side can, and an agent that worked on the ticket or reviewed it is refused.
+- It can only set aside findings that the author disputed and the reviewer then repeated, with the same words, or for the same line of the same commit. A new finding elsewhere in the file blocks like any other. One that replaces the disputed finding on exactly that line cannot be told apart, so the agent is told to leave it to a person. The decision changes nothing about failed checks, missing reviews, protected changes, or people who ask for changes.
+- Critical findings are never given to it, whoever made them. Reviewers use that word for lost or exposed data and for work that cannot be used. Findings of the security review are not given to it either.
+- The factory goes by how severe a finding is called and by who made it, because it cannot judge what a finding is about. If another reviewer calls a security problem only major, the agent is told to leave it to a person when in doubt, but nothing enforces that.
+- It reads words that either side wrote, and the code of the change. Both can try to talk it into something, as with any review. What it may do is limited by the points above, not by its judgment.
+
 ### Pauses
 
 The factory counts problems across all tickets. When there are too many of one kind, it pauses what they affect and leaves the rest running. The project [sets the numbers](configuration.md#set-the-circuit-breakers).
@@ -135,7 +145,7 @@ The factory counts problems across all tickets. When there are too many of one k
 | `failedImplementations` | Runs in a row that delivered no usable change | Implementation |
 | `failedChecks` | Changes in a row that failed the project's checks | Implementation |
 | `outages` | Runs in a row that ended without a result | Implementation and reviews |
-| `unresolvedDisputes` | Disputes that ended at `maxDisagreementRounds` | Implementation |
+| `unresolvedDisputes` | Disputes that ended at `maxDisagreementRounds`, or that began after [an agent had settled one](#disputes-between-agents) | Implementation |
 | `failedVerifications` | Merges in a row that failed on the development branch | Merges |
 | `createdTickets` | Tickets that the factory opened | Tickets of its own |
 | `dailyAiCost` | What runs cost that ended in the last 24 hours | Implementation and reviews |
@@ -172,9 +182,10 @@ The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git r
 
 - `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided. For a merge that the factory made, it names the engineering App. `via` names the App that passed on an authorization for that person.
 - `run-started`: the agent, task, provider, model, permissions, limits, who authorized the work (`initiator`, and `initiatedVia` when an App passed it on), and the commits and digests of everything the agent was given. Without `model`, the provider chose.
+- `adjudicated`: what an agent with no part in the change [decided about a dispute](#disputes-between-agents). It has the run, the agent, the commit, and for each finding who made it, the decision and the reason.
 - `run-ended`: the outcome, a short reason, and what the run used. `estimated` marks costs that nobody billed. A run that reported after it was given up has a second one. `heldBy` names the switch that stopped a run.
 - `held-back`: an `operation` that a switch stopped, such as `review` or `open-corrective-ticket`, and `heldBy`, which has the switch, its value and when it last changed. While `FACTORY_ENABLED` is off, the factory writes no such entry, because it writes nothing. Nor does it for a switch that it could not read.
-- `merge-planned`: why a change qualified, saved before the factory asks for [its merge](ticket-lifecycle.md#merges-by-the-factory). It has the commit, the branch and its latest commit at that moment, the method, who authorized the work (`initiator`), who approved exactly this commit, the reviews that counted, and digests of the approved words and of the settings. `isBehind` says that the commit lacked the latest one of the branch, which [the project allows](configuration.md#choose-whether-pull-requests-must-be-up-to-date).
+- `merge-planned`: why a change qualified, saved before the factory asks for [its merge](ticket-lifecycle.md#merges-by-the-factory). It has the commit, the branch and its latest commit at that moment, the method, who authorized the work (`initiator`), who approved exactly this commit, the reviews that counted, the runs that settled a dispute about it (`adjudications`), and digests of the approved words and of the settings. `isBehind` says that the commit lacked the latest one of the branch, which [the project allows](configuration.md#choose-whether-pull-requests-must-be-up-to-date).
 - `merge-ended`: what became of it, under the same `id`. `outcome` is `merged`, `withdrawn` (something changed first, so the factory did not ask), `refused`, `not-merged` (the answer got lost, and nothing was merged), `unknown` (a person has to look) or `settled-by-person`. A merge has `mergeCommit`, `by` and the checks that had passed.
 
 A [clearance](#clearances) has no ticket, so it is not in these files. The check on its commit names the admin, and GitHub keeps the history of the label.

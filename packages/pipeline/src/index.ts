@@ -1,6 +1,7 @@
 import {
 	type Answer,
 	conflictOf,
+	judges,
 	operationOf,
 	type PullRequests,
 	type RunResult,
@@ -240,7 +241,7 @@ export function ticketPipeline(options: {
 			return { note: `The pull request for #${ticket} changed meanwhile` };
 		}
 		const { head, title, body } = change;
-		const findings = findingsOf(words.reviews, head, words.authorizedContent);
+		const findings = findingsOf(words, head);
 		const canReview = authorize(config, "reviewer", "recommend-approval");
 		const failures = await review.failuresOn(head);
 		const conflict = conflictOf(words.updates, head);
@@ -280,7 +281,7 @@ export function ticketPipeline(options: {
 					body,
 					failures,
 					findings,
-					...storyOf(words.answers),
+					...storyOf(words),
 				},
 			},
 		});
@@ -644,7 +645,7 @@ export function ticketPipeline(options: {
 		try {
 			await mayWork();
 			return await withFollowUps(
-				await (run.request.task === "review"
+				await (judges(run.request.task)
 					? review.end(handoff, verdicts)
 					: publishChange(run, verdict)),
 				run.request.runId,
@@ -681,7 +682,7 @@ export function ticketPipeline(options: {
 		for (const [index, { request }] of runs.entries()) {
 			const { ticket, runId, task } = request;
 			const run = { detail: by.message, ...endOf(index), runId };
-			if (task === "review")
+			if (judges(task))
 				await factory.finishReview({ ticket, ...run, stoppedBy: by });
 			else await factory.stop(ticket, run, by);
 		}
@@ -713,7 +714,8 @@ export function ticketPipeline(options: {
 				reason,
 			);
 
-		const { record, reviews, authorizedContent } = await factory.read(ticket);
+		const known = await factory.read(ticket);
+		const { record, authorizedContent } = known;
 		if (record?.runId !== runId) {
 			await finish({ type: "released" });
 			return `${runId} no longer holds #${ticket}, so nothing was published`;
@@ -730,12 +732,13 @@ export function ticketPipeline(options: {
 			});
 			return `#${ticket}: ${reason}`;
 		}
-		const findings = findingsOf(reviews, base, authorizedContent);
+		const findings = findingsOf(known, base);
 		/** What the run says about findings. A number without one says nothing. */
 		const disputed = (disputes: Dispute[]) =>
 			disputes.flatMap(({ finding, reason }) => {
 				const found = findings[finding - 1];
-				if (!found) return [];
+				// What an uninvolved agent decided is not open to dispute any more.
+				if (!found || found.upheld !== undefined) return [];
 				const { agent, severity, path, line, problem } = found;
 				const place = { path, ...(line !== undefined && { line }) };
 				return [{ agent, severity, ...place, problem, reason }];
@@ -797,7 +800,10 @@ export function ticketPipeline(options: {
 				const open = findings.filter(
 					(finding, index) =>
 						isBlocking(finding) &&
-						!verdict.disputes.some((dispute) => dispute.finding === index + 1),
+						(finding.upheld !== undefined ||
+							!verdict.disputes.some(
+								(dispute) => dispute.finding === index + 1,
+							)),
 				);
 				const said: Said = { disputes: disputed(verdict.disputes) };
 				if (
@@ -806,7 +812,9 @@ export function ticketPipeline(options: {
 					record.pullRequest === undefined
 				) {
 					await explain(
-						`${author} changed nothing and did not answer what the reviewers found.`,
+						open.some(({ upheld }) => upheld !== undefined)
+							? `${author} changed nothing, although an agent with no part in the change had decided that something has to be corrected.`
+							: `${author} changed nothing and did not answer what the reviewers found.`,
 					);
 					await finish({ type: "failed" });
 					return `The run for #${ticket} answered nothing that was asked`;
@@ -847,6 +855,7 @@ export function ticketPipeline(options: {
 				await finish({ type: "failed" });
 				return `The run for #${ticket} was rejected: ${verdict.reason}`;
 			case "reviewed":
+			case "adjudicated":
 				throw Error(`${runId} answered another task`);
 			case "infrastructure-failure":
 				await explain(`${author} ended without a result: ${verdict.reason}`);

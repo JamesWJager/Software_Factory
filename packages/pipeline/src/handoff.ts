@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { RunLimits } from "../../budget/src/index.js";
-import type { RunDescription } from "../../claims/src/index.js";
+import { judges, type RunDescription } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import {
 	type ExecutionRequest,
@@ -84,7 +84,7 @@ export function describeRun(
 ): RunDescription {
 	const { runId, base, model, limits } = request;
 	const { agent, task, ticket, ...instructions } = provenance;
-	const role = task === "review" ? "reviewer" : "implementer";
+	const role = judges(task) ? "reviewer" : "implementer";
 	return {
 		runId,
 		agent,

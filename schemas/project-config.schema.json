@@ -146,6 +146,9 @@
       "default": true,
       "type": "boolean"
     },
+    "adjudication": {
+      "type": "boolean"
+    },
     "breakers": {
       "default": {},
       "type": "object",

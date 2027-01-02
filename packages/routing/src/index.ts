@@ -58,6 +58,7 @@ export {
 	type ChangeOverview,
 	coverReview,
 	reviewNeeds,
+	selectAdjudicator,
 	selectReviewers,
 } from "./reviewers.js";
 export {
