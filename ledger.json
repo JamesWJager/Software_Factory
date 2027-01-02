@@ -97,6 +97,18 @@
 					"estimated": true,
 					"at": "2027-01-01T19:54:30.461Z"
 				}
+			},
+			{
+				"runId": "actions-53329644385-1",
+				"ticket": 100,
+				"role": "implementer",
+				"agent": "general",
+				"at": "2027-01-02T17:09:15.976Z",
+				"until": "2027-01-02T19:59:15.976Z",
+				"limits": {
+					"runtimeSeconds": 4500,
+					"aiCost": 5
+				}
 			}
 		]
 	}

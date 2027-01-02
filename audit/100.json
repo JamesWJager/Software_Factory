@@ -10,6 +10,15 @@
 			"by": "JamesWJager",
 			"from": "needs-triage",
 			"to": "ready-for-agent"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-02T17:09:15.821Z",
+			"event": "claimed",
+			"id": "claim:actions-53329644385-1",
+			"runId": "actions-53329644385-1",
+			"from": "ready-for-agent",
+			"to": "in-progress"
 		}
 	]
 }
