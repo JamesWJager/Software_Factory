@@ -133,6 +133,10 @@ A control that pauses an affected operation when a configured pattern of failure
 A control with which a person stops one kind of the factory's operations until someone turns it on again. Unlike a **Circuit Breaker**, it never changes by itself.
 _Avoid_: Flag, toggle.
 
+**Order of Merges**:
+The turns of the pull requests that are ready to merge, by the moment each of them first became ready.
+_Avoid_: Merge queue, which is a feature of GitHub.
+
 ## Installation
 
 **Team**:

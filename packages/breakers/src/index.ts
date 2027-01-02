@@ -7,7 +7,10 @@ const operationSchema = z.enum([
 	"implementation",
 	/** Starting an agent that reviews. */
 	"review",
-	/** Telling people that they can merge a pull request. */
+	/**
+	 * Merging a pull request. A pause also stops telling people that they can. A
+	 * switch is only about merges by the factory.
+	 */
 	"merge",
 	/** Opening tickets of the factory's own. */
 	"ticket-creation",

@@ -13,7 +13,9 @@ import { readCompatibility } from "../../../../packages/distribution/src/index.j
 import {
 	configPath,
 	hasOwnConfig,
+	previewMerging,
 	readProjectFile,
+	renderMerging,
 } from "../../../../packages/installation/src/index.js";
 import {
 	askChoices,
@@ -105,6 +107,7 @@ const levels = {
 	1: "It only plans. It does not work on tickets",
 	2: "It works on tickets. Nobody reviews its changes but you",
 	3: "It works on tickets and reviews the changes. You merge",
+	4: "It works on tickets, reviews the changes and shows the order in which it would merge them. You still merge",
 };
 const dollars = (amount: number | undefined) =>
 	amount === undefined ? "No limit" : `$${amount}`;
@@ -145,7 +148,7 @@ const rows: Row[] = [
 		setting: "autonomy-level",
 		label: "What it does",
 		value: ({ autonomyLevel: level }) => `${levels[level]} (level ${level})`,
-		example: "Type 1, 2 or 3.",
+		example: "Type 1, 2, 3 or 4.",
 	},
 	{
 		setting: "max-cost-per-ticket",
@@ -300,6 +303,15 @@ export async function settleChoices(
 		const isOwn = choices.isOwn();
 		walk.show(describe(choices.config, !isOwn));
 		walk.say();
+		const merging = previewMerging({
+			config: choices.config,
+			projectRoot: project.root,
+			targetBranch: project.branch,
+		});
+		if (merging) {
+			walk.show(renderMerging(merging));
+			walk.say();
+		}
 		const { budgets } = choices.config;
 		if (!budgets.maxCostPerTicket)
 			walk.warn("Without a ticket limit, one ticket could cost a lot.");

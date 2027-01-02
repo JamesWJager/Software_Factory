@@ -48,7 +48,7 @@ export const projectConfigSchema = z
 			.enum(["sandbox", "personal", "team", "enterprise"])
 			.default("team"),
 		autonomyLevel: z
-			.union([z.literal(1), z.literal(2), z.literal(3)])
+			.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
 			.default(1),
 		execution: z
 			.strictObject({

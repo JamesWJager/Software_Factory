@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { MergeGate } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { ProjectCheck } from "../../contracts/src/index.js";
+import { coversMerging } from "../../policy/src/index.js";
 
 /** What the project's checks mean together. */
 export type ChecksVerdict = {
@@ -64,9 +65,11 @@ export function judgeChecks(
 /** The check that a branch rule requires, for what was decided about a commit. */
 export function gateCheck(
 	{ state, approvedBy, isPaused }: MergeGate,
-	/** Whether a pull request may not be merged while it is behind. */
-	mustBeUpToDate = false,
+	config: Pick<ProjectConfig, "autonomyLevel" | "pullRequests">,
 ) {
+	const { autonomyLevel, pullRequests } = config;
+	/** Whether a pull request may not be merged while it is behind. */
+	const mustBeUpToDate = pullRequests?.requireUpToDate ?? false;
 	if (isPaused && state === "ready-to-merge")
 		return {
 			conclusion: "action_required" as const,
@@ -79,7 +82,11 @@ export function gateCheck(
 			return {
 				conclusion: "success" as const,
 				title: "A human can merge this",
-				summary: `The project's checks passed, every required review is in, and nothing blocking is open.${approvedBy === undefined ? "" : ` ${approvedBy} approved this commit.`}${mustBeUpToDate ? " If it is behind the default branch, the factory brings one pull request at a time up to date, and the checks and reviews then run again." : ""}`,
+				summary: `The project's checks passed, every required review is in, and nothing blocking is open.${approvedBy === undefined ? "" : ` ${approvedBy} approved this commit.`}${mustBeUpToDate ? " If it is behind the default branch, the factory brings one pull request at a time up to date, and the checks and reviews then run again." : ""} ${
+					coversMerging(config)
+						? "A comment on the pull request says when its turn is. The factory only shows that for now, so a person merges it."
+						: `The project is at autonomy level ${autonomyLevel}, which leaves the merge to people.`
+				}`,
 			};
 		case "needs-approval":
 			return {

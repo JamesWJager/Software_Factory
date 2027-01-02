@@ -45,7 +45,7 @@ export const settings = {
 	},
 	"autonomy-level": {
 		question:
-			"Autonomy level (1 plans only, 2 also implements, 3 also reviews)",
+			"Autonomy level (1 plans only, 2 also implements, 3 also reviews, 4 also shows the order in which it would merge, but merges nothing yet)",
 		path: ["autonomyLevel"],
 		parse: Number,
 	},

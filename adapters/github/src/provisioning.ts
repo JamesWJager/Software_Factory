@@ -16,6 +16,7 @@ import {
 } from "../../../packages/installation/src/index.js";
 import type { GitHubClient } from "./client.js";
 import { GitHubError } from "./http.js";
+import { requirementsOf, ruleSchema } from "./rules.js";
 
 const repositorySchema = z.object({
 	full_name: z.string(),
@@ -50,25 +51,7 @@ const rulesetSchema = z.object({
 		})
 		.partial()
 		.nullish(),
-	rules: z
-		.array(
-			z.object({
-				type: z.string(),
-				parameters: z
-					.object({
-						strict_required_status_checks_policy: z.boolean(),
-						required_status_checks: z.array(
-							z.object({
-								context: z.string(),
-								integration_id: z.number().nullish(),
-							}),
-						),
-					})
-					.partial()
-					.optional(),
-			}),
-		)
-		.optional(),
+	rules: z.array(ruleSchema).optional(),
 });
 
 /** Refusals that say something about this repository, not about the network. */
@@ -175,21 +158,9 @@ async function readRuleset(
 		include.some((pattern) => names.includes(pattern)) &&
 		// A pattern could match the branch, so only plain names are harmless.
 		!exclude.some((name) => names.includes(name) || /[*?[]/.test(name));
-	const required = (isCovered ? (rules ?? []) : []).flatMap(
-		({ type, parameters }) =>
-			type === "required_status_checks" && parameters ? [parameters] : [],
-	);
 	return {
 		isActive: enforcement === "active",
-		requiresUpToDate: required.some(
-			({ strict_required_status_checks_policy: strict }) => strict,
-		),
-		requiredChecks: required.flatMap(({ required_status_checks: checks }) =>
-			(checks ?? []).map((check) => ({
-				name: check.context,
-				appId: check.integration_id ?? undefined,
-			})),
-		),
+		...requirementsOf(isCovered ? (rules ?? []) : []),
 	};
 }
 

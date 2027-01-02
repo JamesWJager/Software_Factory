@@ -20,6 +20,8 @@ export {
 	mergeCheck,
 	mergeDecision,
 	type ProjectCheck,
+	rulesetName,
+	upToDateRule,
 } from "./checks.js";
 export { loggable, printable } from "./printable.js";
 export { joinWithin } from "./text.js";

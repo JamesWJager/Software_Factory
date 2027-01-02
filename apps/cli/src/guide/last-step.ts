@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { authorizingLabel } from "../../../../adapters/github/src/issues.js";
 import { readResources } from "../../../../adapters/github/src/provisioning.js";
+import type { PausableOperation } from "../../../../packages/breakers/src/index.js";
 import {
 	type ProjectConfig,
 	parseProjectConfig,
@@ -9,7 +10,6 @@ import { mergeCheck } from "../../../../packages/contracts/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
 import {
 	masterSwitch,
-	type SwitchedOperation,
 	switches,
 } from "../../../../packages/switches/src/index.js";
 import { chooseTicket } from "./first-ticket.js";
@@ -139,7 +139,7 @@ async function findStandstill(walk: Walk, project: Project) {
 async function findPause(
 	walk: Walk,
 	project: Project,
-	needed: readonly SwitchedOperation[],
+	needed: readonly PausableOperation[],
 	effect: string,
 ) {
 	for (const { name, operation, off } of switches) {
@@ -221,7 +221,7 @@ export async function takeLastStep(
 			"You chose that the factory only plans, so it works on no ticket.",
 		);
 		return [
-			"If it should work on tickets, go through the setup again and choose level 2 or 3 in step 1.",
+			"If it should work on tickets, go through the setup again and choose level 2 or higher in step 1.",
 		];
 	}
 	const standstill = await findStandstill(walk, project);

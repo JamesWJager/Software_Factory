@@ -29,7 +29,9 @@ import {
 	planInstallation,
 	planProvisioning,
 	planRemoval,
+	previewMerging,
 	removeInstallation,
+	renderMerging,
 	renderPlan,
 	renderProject,
 	renderProvisioning,
@@ -45,6 +47,7 @@ import {
 } from "../../../packages/onboarding/src/index.js";
 import {
 	approvalCategories,
+	coversMerging,
 	effectivePermissions,
 } from "../../../packages/policy/src/index.js";
 import {
@@ -125,6 +128,12 @@ function planSetup(
 			`Mode ${JSON.stringify(expectedMode)} does not fit: this project is ${plan.mode} (one of ${modes.join(", ")})`,
 		);
 	return { input, plan };
+}
+
+/** Says what level 4 depends on, when somebody chose it. */
+function showMerging(input: Parameters<typeof previewMerging>[0]) {
+	const merging = previewMerging(input);
+	if (merging) console.log(`\n${renderMerging(merging)}`);
 }
 
 /** Reads one line per question, so answers can also be piped in. */
@@ -237,6 +246,7 @@ async function setupWithPerson(
 				});
 		const { input, plan } = planSetup(root, choices, expectedMode);
 		console.log(`\n${renderPlan(plan)}`);
+		showMerging({ config: choices, projectRoot: root });
 		if (plan.conflicts.length) {
 			process.exitCode = 2;
 			return;
@@ -362,9 +372,17 @@ const commands: Record<
 				options: { ...planOptions, json: flag },
 			});
 			const root = positionals[0] ?? process.cwd();
-			const { plan } = planSetup(root, chosen(root, values), values.mode);
-			if (values.json) print(plan);
-			else console.log(renderPlan(plan));
+			const config = chosen(root, values);
+			const { plan } = planSetup(root, config, values.mode);
+			if (values.json)
+				print({
+					...plan,
+					merging: previewMerging({ config, projectRoot: root }),
+				});
+			else {
+				console.log(renderPlan(plan));
+				showMerging({ config, projectRoot: root });
+			}
 			if (plan.conflicts.length) process.exitCode = 2;
 		},
 	},
@@ -390,6 +408,7 @@ const commands: Record<
 			else {
 				const { input, plan } = planSetup(root, supplied, values.mode);
 				console.log(renderPlan(plan));
+				showMerging({ config: supplied, projectRoot: root });
 				if (plan.conflicts.length) process.exitCode = 2;
 				else if (values.approve === undefined) {
 					console.log(
@@ -436,9 +455,8 @@ const commands: Record<
 				allowPositionals: true,
 				options: { repository: text, approve: text, json: flag },
 			});
-			const config = loadProjectConfig(
-				join(positionals[0] ?? process.cwd(), configPath),
-			);
+			const root = positionals[0] ?? process.cwd();
+			const config = loadProjectConfig(join(root, configPath));
 			const { repository, approve } = values;
 			if (repository === undefined)
 				throw Error("Name the repository with --repository <owner/name>");
@@ -459,9 +477,17 @@ const commands: Record<
 							refused: [],
 						}
 					: await provision({ client, config, approval: approve });
-			if (values.json) print({ ...plan, refused });
+			const merging = coversMerging(config)
+				? previewMerging({
+						config,
+						projectRoot: root,
+						current: await readResources(client),
+					})
+				: undefined;
+			if (values.json) print({ ...plan, refused, merging });
 			else {
 				console.log(renderProvisioning(plan));
+				if (merging) console.log(`\n${renderMerging(merging)}`);
 				for (const { kind, name, reason } of refused)
 					console.log(`GitHub refused ${kind} ${name}: ${reason}`);
 			}
@@ -497,34 +523,34 @@ const commands: Record<
 				throw Error("--authorize only applies to --live");
 			const ticket = readJson(ticketPath);
 			const config = loadProjectConfig(join(root, configPath));
-			print(
-				await simulate({
-					config,
-					team: resolveProjectTeam(factoryRoot(), root, config),
-					checks: discoverRepository(root).testCommands.map((t) => t.command),
-					ticket,
-					...(values.scenario !== undefined && {
-						scenario: readJson(values.scenario),
-					}),
-					...(values.assessment !== undefined && {
-						assessment: {
-							kind: "supplied",
-							value: readJson(values.assessment),
-						},
-					}),
-					...(values.live && {
-						assessment: {
-							kind: "live",
-							authorization: { ticket: Number(values.authorize) },
-							assess: () => {
-								throw Error(
-									"This version has no provider for live assessments",
-								);
-							},
-						},
-					}),
+			const report = await simulate({
+				config,
+				team: resolveProjectTeam(factoryRoot(), root, config),
+				checks: discoverRepository(root).testCommands.map((t) => t.command),
+				ticket,
+				...(values.scenario !== undefined && {
+					scenario: readJson(values.scenario),
 				}),
-			);
+				...(values.assessment !== undefined && {
+					assessment: {
+						kind: "supplied",
+						value: readJson(values.assessment),
+					},
+				}),
+				...(values.live && {
+					assessment: {
+						kind: "live",
+						authorization: { ticket: Number(values.authorize) },
+						assess: () => {
+							throw Error("This version has no provider for live assessments");
+						},
+					},
+				}),
+			});
+			print({
+				...report,
+				merging: previewMerging({ config, projectRoot: root }),
+			});
 		},
 	},
 	uninstall: {

@@ -462,7 +462,7 @@ it("starts no ticket at level 1, and says where to change that", async () => {
 	world.git("push", "-q", "origin", "main");
 	const { text } = await world.walk(comeBack);
 	expect(text).toContain("works on no ticket");
-	expect(text).toContain("choose level 2 or 3");
+	expect(text).toContain("choose level 2 or higher");
 	expect(text).not.toContain("give a ticket the label");
 });
 

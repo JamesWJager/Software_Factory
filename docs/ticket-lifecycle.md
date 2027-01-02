@@ -156,6 +156,27 @@ The check `Factory / merge-eligibility` says on each commit whether a human can 
 - **How to approve:** approve the pull request in a review on GitHub, as a person with write access. That covers exactly the commit you looked at. After an update from the default branch, GitHub can go on showing an earlier approval, but the factory asks for a new one. The factory notices within an hour, or at once when somebody comments on the pull request.
 - **Taking it back:** if a check runs again and fails, somebody withdraws the approval or asks for changes, or the approved words of the ticket or the project's settings change, the result changes to failure and the ticket goes back. The factory notices this in the same way, so look at the project's own checks too before you merge.
 
+### The order of merges
+
+At [autonomy level 4](configuration.md#see-the-order-of-merges), the factory shows which pull request it would merge next. **It merges nothing yet.** Once a pull request has passed its checks and reviews for the first time, one comment on it says when its turn is and what it waits for, such as:
+
+> **This pull request is number 2 in line to merge.**
+>
+> The order now: pull request 12, then pull request 15. Whichever was ready first goes first, one at a time.
+>
+> It also waits for this:
+>
+> - **Branch rule:** no active rule for `main` requires the check `Factory / merge-eligibility` from the review App. Turn on the ruleset "Software Factory" in the settings of the repository, or run setup again if it is missing.
+
+- **The order:** whichever was ready to merge first goes first. If two became ready at the same moment, the lower number of the pull request does. A pull request keeps that moment when its checks run again, or when it gets a new commit. Until it is ready again, it lets the others go ahead.
+- **What it can wait for:** a person's approval, the project's checks, another look by the factory, a correction, a person who has to take over its ticket, a [pause](security.md#pauses), another merge that is not verified yet, the [switch `MERGE_ENABLED`](delivery.md#stop-one-kind-of-work), and a branch rule that is missing or does not fit. The comment names all that apply. While merges are paused, only the repair keeps its turn.
+- **After a merge:** the others wait until the checks on the default branch have ended. If nothing shows whether the result works, they wait until somebody has looked at it and closed its ticket.
+- **What it does not look at yet:** whether the pull request is behind the default branch or conflicts with it. With [`requireUpToDate`](#keeping-pull-requests-up-to-date), the factory may therefore update another pull request than the one that is next here.
+- **When it changes:** the comment is brought up to date each time the factory starts, which is at least once an hour. GitHub tells nobody about such a change. If GitHub does not let the factory read the switch, it counts as off and the comment says so.
+- **At a lower level:** no comment appears. The check `Factory / merge-eligibility` says that the level leaves the merge to people.
+
+The order is in `line.json`, beside the factory's [other records](adr/0009-state-on-a-git-reference.md).
+
 ### Pull requests by people
 
 The factory reviews only what its agents wrote. When the merge rule is on, it therefore holds back a pull request that you opened yourself. As an admin of the repository, you can let it through and leave the rule on:

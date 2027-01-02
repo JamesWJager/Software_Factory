@@ -65,7 +65,7 @@ Start with no permissions. The orchestrator grants only operations allowed by pr
 | Planner | Read source, propose tickets |
 | Release agent | Read source, run tests, propose tickets and deployments |
 
-The [autonomy level](../README.md#autonomy) decides which roles receive these grants. Planners work from level 1, implementers from level 2, and reviewers from level 3. Release agents start at level 5, which project configuration cannot select yet. A role below its level, an unknown role, and an unlisted operation are all denied. Run `permissions [path]` from the CLI to see what a configuration grants.
+The [autonomy level](../README.md#autonomy) decides which roles receive these grants. Planners work from level 1, implementers from level 2, and reviewers from level 3. Level 4 gives no role more: no agent ever merges. It lets the factory itself [show the order](ticket-lifecycle.md#the-order-of-merges) in which it would merge, and it merges nothing yet. Release agents start at level 5, which project configuration cannot select yet. A role below its level, an unknown role, and an unlisted operation are all denied. Run `permissions [path]` from the CLI to see what a configuration grants.
 
 Every agent run, including review and investigation, gets a fresh disposable environment. Keep writable workspaces separate, restrict network access where supported, and transfer only explicitly selected artifacts. Treat all outputs as untrusted. [How a run works](#one-run-of-an-agent) describes what the runtime does so far. Separate trusted jobs validate proposed operations, revisions, and artifacts before performing GitHub writes, approvals, merges, deployments, or rollbacks. They never execute agent-supplied code with privileged credentials.
 

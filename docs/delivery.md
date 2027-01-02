@@ -52,7 +52,7 @@ Within the configured autonomy level, investigate the cause, create deduplicated
 
 ## Emergency controls
 
-An owner stops the factory, or one kind of its work, with a switch. Each switch is a [GitHub repository variable](adr/0014-switches-in-repository-variables.md). `FACTORY_ENABLED`, `IMPLEMENTATION_ENABLED`, `REVIEW_ENABLED` and `TICKET_CREATION_ENABLED` work. The others are planned. A project whose pinned version is older than that has to disable the workflow in GitHub Actions instead.
+An owner stops the factory, or one kind of its work, with a switch. Each switch is a [GitHub repository variable](adr/0014-switches-in-repository-variables.md). `FACTORY_ENABLED`, `IMPLEMENTATION_ENABLED`, `REVIEW_ENABLED`, `MERGE_ENABLED` and `TICKET_CREATION_ENABLED` work. The others are planned. A project whose pinned version is older than that has to disable the workflow in GitHub Actions instead.
 
 Recheck applicable controls immediately before consequential operations. Turning off forward deployments leaves investigation, development, review, and separately authorized automatic rollback available. Turning off the master switch blocks both forward deployments and automatic rollback. Neither switch grants authority on its own. A disabled mandatory review blocks progression.
 
@@ -88,6 +88,7 @@ Set the variable of that kind to `false` in the same place, or add it if it is m
 | --- | --- | --- |
 | `IMPLEMENTATION_ENABLED` | New code, and corrections after a review, failed checks or a conflict | Triage, reviews, and bringing finished pull requests up to date |
 | `REVIEW_ENABLED` | Reviews by agents. A change that needs one cannot become ready to merge | New code, corrections, and decisions about changes that have all their reviews |
+| `MERGE_ENABLED` | Merges by the factory. It makes none yet, so for now this only shows in [the order of merges](ticket-lifecycle.md#the-order-of-merges) at level 4 | Everything else, also merges by people and the checks after them |
 | `TICKET_CREATION_ENABLED` | Nothing. The ticket of a broken merge says what failed. The factory opens no ticket for the repair, also not later | Everything else, and the issue that announces a pause |
 
 - **What you see:** a ticket whose work waits gets a comment that names the switch and its value, once for each change of the switch. The log of a job that held something back says so too. Such a job is red when the value is neither `true` nor `false`, or cannot be read. If it also starts an agent for other work, it stays green, because a red one would stop that agent.
@@ -106,6 +107,6 @@ Set the variable of that kind to `false` in the same place, or add it if it is m
 
 - **Work under way:** a switch takes effect before the next operation. It does not interrupt an agent. Cancel the workflow run to stop one early. Except for the master switch, what an agent delivers after a switch was turned off is still published.
 - **Master switch:** while it is off, the factory starts nothing and writes nothing to issues, pull requests or checks. In its own records it may only finish what already happened: an operation that GitHub had accepted, or the end of a run with its cost. An agent whose run was already handed over still starts, because its job cannot read a switch. Checks from before stay on their commits and can be out of date, so look before you merge. Once the switch is on again, the factory first compares its records with GitHub and catches up, for example with merges to verify.
-- **Merges:** `MERGE_ENABLED` covers merges by the factory, including those of repairs. People can still merge, and the factory still verifies the result.
+- **Merges:** `MERGE_ENABLED` covers merges by the factory, including those of repairs. People can still merge, and the factory still verifies the result. Below autonomy level 4 the factory does not ask for this switch.
 - **Tickets:** while `TICKET_CREATION_ENABLED` is off, a failed merge is recorded on its own ticket. The issue that announces a pause still opens, because a person ends the pause there.
 - **Pauses:** switches and [pauses](security.md#pauses) are independent. Turning a switch on ends no pause, and ending a pause turns no switch on.

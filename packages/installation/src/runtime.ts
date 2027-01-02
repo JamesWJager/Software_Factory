@@ -46,7 +46,7 @@ export function verifyRuntime(input: {
 		const { engineering, review } = config.identities;
 		if (engineering && !review && config.autonomyLevel >= 3)
 			problems.push(
-				"Autonomy level 3 lets the factory review, which needs identities.review",
+				`Autonomy level ${config.autonomyLevel} lets the factory review, which needs identities.review`,
 			);
 		const problem = assessWorkflow(factoryRoot, projectRoot, config, revision);
 		if (problem) problems.push(problem);

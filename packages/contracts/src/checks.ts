@@ -22,6 +22,10 @@ export type ProjectCheck = {
 export const mergeDecision = "merge-eligibility";
 /** The one check a branch rule has to require. It passes last. */
 export const mergeCheck = checkName(mergeDecision);
+/** The ruleset on GitHub that requires it. */
+export const rulesetName = "Software Factory";
+/** What GitHub calls the part of a rule about the latest default branch. */
+export const upToDateRule = "Require branches to be up to date before merging";
 /**
  * The label with which an admin gives a pull request that is not the factory's a
  * clearance: it can be merged although the factory did not review it.

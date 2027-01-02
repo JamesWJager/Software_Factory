@@ -1,5 +1,10 @@
 import type { ProjectConfig } from "../../config/src/index.js";
-import { clearingLabel, mergeCheck } from "../../contracts/src/index.js";
+import {
+	clearingLabel,
+	mergeCheck,
+	rulesetName,
+	upToDateRule,
+} from "../../contracts/src/index.js";
 import {
 	agentEnvironment,
 	credentialsOf,
@@ -7,10 +12,10 @@ import {
 	workflowPath,
 } from "../../distribution/src/index.js";
 import { type TicketState, ticketStates } from "../../lifecycle/src/index.js";
+import { type BranchRule, problemWith } from "../../policy/src/index.js";
 import { switches } from "../../switches/src/index.js";
 import { digest } from "./files.js";
 
-export const rulesetName = "Software Factory";
 /** What is left to do for a ruleset that is as it should be. */
 export const turnRulesetOn = `Turn on this ruleset once the factory works on a test ticket. It then also holds back pull requests by people. An admin can let each one through with the label ${clearingLabel}`;
 
@@ -66,13 +71,9 @@ export type CurrentResources = {
 	ruleset:
 		| "missing"
 		| "not-offered"
-		| {
+		| ({
 				isActive: boolean;
-				/** What it requires on the default branch, and from which App. */
-				requiredChecks: { name: string; appId: number | undefined }[];
-				/** Whether a branch must contain the latest commit first. */
-				requiresUpToDate: boolean;
-		  };
+		  } & BranchRule);
 	/** Names of its variables. Nothing when GitHub did not let us read them. */
 	variables: string[] | undefined;
 	actionsEnabled: boolean;
@@ -316,8 +317,6 @@ function planEnvironment(
 		: { ...change, action: "manual", step: limit };
 }
 
-const upToDateRule = "Require branches to be up to date before merging";
-
 function planRuleset(
 	{ identities, pullRequests }: ProjectConfig,
 	current: CurrentResources | undefined,
@@ -352,17 +351,14 @@ function planRuleset(
 			}. It starts turned off`,
 			settings: rulesetSettings(mergeCheck, appId, requireUpToDate),
 		};
-	if (
-		!ruleset.requiredChecks.some(
-			(check) => check.name === mergeCheck && check.appId === appId,
-		)
-	)
+	const problem = problemWith(ruleset, { identities, pullRequests });
+	if (problem === "unprotected")
 		return manual(
 			`Make this ruleset require "${mergeCheck}" from the App ${appId} on ${current.defaultBranch}, or rename it and run this again`,
 		);
-	if (ruleset.requiresUpToDate !== requireUpToDate)
+	if (problem)
 		return manual(
-			requireUpToDate
+			problem === "too-loose"
 				? `Turn on "${upToDateRule}" in this ruleset, because pullRequests.requireUpToDate is on. Without it, GitHub also lets people merge a pull request that is behind`
 				: `Turn off "${upToDateRule}" in this ruleset, or set pullRequests.requireUpToDate to true. Now GitHub blocks every pull request that is behind, and nobody brings it up to date`,
 		);

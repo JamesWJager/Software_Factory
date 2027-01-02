@@ -16,6 +16,8 @@ Leave out `authorizedBy` to see an unauthorized ticket stop. Add `blockedBy: [3]
 
 The real rules decide everything: [routing](ticket-lifecycle.md#scope-and-scheduling), [budgets](security.md#budgets-and-circuit-breakers) and [state changes](ticket-lifecycle.md#how-an-event-moves-a-ticket). The providers are fake, and so are the people: approvals and the merge always happen. The report covers the team, reviewers, checks, limits of the first run, each transition with its plan, what people have to do, and where the ticket ends up. Reviewers are a projection. The actual change decides who has to review it. `uncoveredExpertise` lists what nobody else on the team can review.
 
+From [autonomy level 4](configuration.md#see-the-order-of-merges), `merging` names what automatic merging will need: the target branch, the access, the branch rule and the switch. `deployments` lists workflows that a merge can start and that look like a deployment, and `unreadable` those that the command could not read. `mergesNow` is `false`, because the factory merges nothing yet.
+
 ## Try a harder path
 
 The fake providers succeed unless a scenario says otherwise. Pass one with `--scenario <file>`:

@@ -1,3 +1,4 @@
+export { rulesetName } from "../../contracts/src/index.js";
 export { applyInstallation } from "./apply.js";
 export { diagnose } from "./diagnose.js";
 export { digest, readProjectFile } from "./files.js";
@@ -8,6 +9,11 @@ export {
 	lockPath,
 	manifestPath,
 } from "./manifest.js";
+export {
+	type MergingPreview,
+	previewMerging,
+	renderMerging,
+} from "./merging.js";
 export * from "./plan.js";
 export { planRemoval, removeInstallation, renderRemoval } from "./remove.js";
 export {
@@ -19,7 +25,6 @@ export {
 	type NewResource,
 	planProvisioning,
 	renderProvisioning,
-	rulesetName,
 	switchAccess,
 	turnRulesetOn,
 } from "./resources.js";

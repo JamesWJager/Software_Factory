@@ -17,6 +17,7 @@ import {
 	ticketRecordSchema,
 } from "../../lifecycle/src/index.js";
 import { type AuditEntry, auditSchema } from "./audit.js";
+import { lineSchema, type Place } from "./line.js";
 import type { Snapshot, StateStore } from "./ports.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -170,6 +171,8 @@ const operationsDocumentSchema = operationsSchema.extend({
 const operationsDocument = (operations: Operations) =>
 	operationsDocumentSchema.parse({ version: 1, ...operations });
 const operationsPath = "operations.json";
+/** A file of its own, so that finding who is next takes no look at each ticket. */
+const linePath = "line.json";
 const auditPath = (ticket: number) => `audit/${ticket}.json`;
 const ticketPath = (ticket: number) => `tickets/${ticket}.json`;
 export const ticketsIn = (snapshot: Snapshot) =>
@@ -197,6 +200,14 @@ export async function loadOperations(snapshot: Snapshot): Promise<Operations> {
 		"operations document",
 	);
 	return operations;
+}
+
+/** Reads the turns of pull requests. Only what shows them needs this file. */
+export async function loadPlaces(snapshot: Snapshot): Promise<Place[]> {
+	const found = await snapshot.read(linePath);
+	return found === undefined
+		? []
+		: parseInput(lineSchema, found, "merge order document").places;
 }
 
 /** Reads one ticket and the budget ledger as they were at the same moment. */
@@ -239,7 +250,10 @@ async function withTrail(
 	});
 }
 
-export type Decision<T> = { result: T; message: string } & Partial<State>;
+export type Decision<T> = { result: T; message: string } & Partial<State> & {
+		/** The turns of all pull requests, if one of them changed. */
+		places?: Place[] | undefined;
+	};
 
 /**
  * Reads, decides and saves as one step. When somebody else saved in between,
@@ -293,6 +307,8 @@ export const change = <T>(
 		}
 		if (next.operations && next.operations !== state.operations)
 			changes[operationsPath] = operationsDocument(next.operations);
+		if (next.places)
+			changes[linePath] = lineSchema.parse({ version: 1, places: next.places });
 		if (next.ledger && next.ledger !== state.ledger)
 			changes[ledgerPath] = { version: 1, ledger: next.ledger };
 		return { result, message, changes };

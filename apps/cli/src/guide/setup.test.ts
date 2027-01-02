@@ -161,6 +161,20 @@ it("changes one choice, and explains itself to somebody who answers in words", a
 	);
 });
 
+it("says what level 4 would need, as soon as somebody chooses it", async () => {
+	const { text } = await world.walk(
+		[/use these choices/, "1"],
+		[/What it does\. .*4 also shows the order.*\[3\]/, "4"],
+		[/use these choices/, ""],
+	);
+	const [before = "", after = ""] = text.split("These are your choices now:");
+	expect(before).not.toContain("Automatic merging");
+	expect(after).toContain("You still merge (level 4)");
+	expect(after).toContain("It merges nothing yet");
+	expect(after).toMatch(/Target branch: main$/m);
+	expect(after).toMatch(/Switch: MERGE_ENABLED/);
+});
+
 it("offers a limit for each period, and lets the week start on any day", async () => {
 	const { text } = await world.walk(
 		[/use these choices/, "3"],
@@ -1048,6 +1062,7 @@ it("puts the missing switches on the page where their owner finds them", async (
 		FACTORY_ENABLED: "true",
 		IMPLEMENTATION_ENABLED: "true",
 		REVIEW_ENABLED: "false",
+		MERGE_ENABLED: "true",
 		TICKET_CREATION_ENABLED: "true",
 	});
 });
