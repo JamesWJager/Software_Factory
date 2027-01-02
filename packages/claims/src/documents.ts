@@ -17,6 +17,7 @@ import {
 	ticketRecordSchema,
 } from "../../lifecycle/src/index.js";
 import { type AuditEntry, auditSchema } from "./audit.js";
+import { lineSchema, type Place } from "./line.js";
 import type { Snapshot, StateStore } from "./ports.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -170,6 +171,8 @@ const operationsDocumentSchema = operationsSchema.extend({
 const operationsDocument = (operations: Operations) =>
 	operationsDocumentSchema.parse({ version: 1, ...operations });
 const operationsPath = "operations.json";
+/** A file of its own, so that finding who is next takes no look at each ticket. */
+const linePath = "line.json";
 const auditPath = (ticket: number) => `audit/${ticket}.json`;
 const ticketPath = (ticket: number) => `tickets/${ticket}.json`;
 export const ticketsIn = (snapshot: Snapshot) =>
@@ -185,6 +188,8 @@ export type State = {
 	document: TicketDocument | undefined;
 	ledger: Ledger;
 	operations: Operations;
+	/** Pull requests that the factory would merge, or is about to. */
+	places: Place[];
 };
 
 /** Reads what is paused, and what could lead to a pause. */
@@ -199,12 +204,20 @@ export async function loadOperations(snapshot: Snapshot): Promise<Operations> {
 	return operations;
 }
 
+export async function loadPlaces(snapshot: Snapshot): Promise<Place[]> {
+	const found = await snapshot.read(linePath);
+	return found === undefined
+		? []
+		: parseInput(lineSchema, found, "merge order document").places;
+}
+
 /** Reads one ticket and the budget ledger as they were at the same moment. */
 export async function load(snapshot: Snapshot, ticket: number): Promise<State> {
-	const [document, ledger, operations] = await Promise.all([
+	const [document, ledger, operations, places] = await Promise.all([
 		snapshot.read(ticketPath(ticket)),
 		snapshot.read(ledgerPath),
 		loadOperations(snapshot),
+		loadPlaces(snapshot),
 	]);
 	const parsed =
 		document === undefined
@@ -214,6 +227,7 @@ export async function load(snapshot: Snapshot, ticket: number): Promise<State> {
 		throw Error("Invalid ticket document: it belongs to another ticket");
 	return {
 		operations,
+		places,
 		document: parsed,
 		ledger:
 			ledger === undefined
@@ -293,6 +307,8 @@ export const change = <T>(
 		}
 		if (next.operations && next.operations !== state.operations)
 			changes[operationsPath] = operationsDocument(next.operations);
+		if (next.places && next.places !== state.places)
+			changes[linePath] = lineSchema.parse({ version: 1, places: next.places });
 		if (next.ledger && next.ledger !== state.ledger)
 			changes[ledgerPath] = { version: 1, ledger: next.ledger };
 		return { result, message, changes };

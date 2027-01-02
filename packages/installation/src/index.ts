@@ -8,6 +8,11 @@ export {
 	lockPath,
 	manifestPath,
 } from "./manifest.js";
+export {
+	type MergingPreview,
+	previewMerging,
+	renderMerging,
+} from "./merging.js";
 export * from "./plan.js";
 export { planRemoval, removeInstallation, renderRemoval } from "./remove.js";
 export {

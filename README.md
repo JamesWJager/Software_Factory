@@ -47,7 +47,7 @@ Specialists will combine three sources of guidance:
 
 ## Autonomy
 
-[Current configuration](docs/configuration.md) supports levels 1–3 and defaults to level 1. Levels 4–6 are planned. Owners explicitly enable further automation. Protected changes always require human approval.
+[Current configuration](docs/configuration.md) supports levels 1–4 and defaults to level 1. At level 4, the factory so far only [shows the order](docs/ticket-lifecycle.md#the-order-of-merges) in which it would merge. Levels 5 and 6 are planned. Owners explicitly enable further automation. Protected changes always require human approval.
 
 | Level | Additional capability |
 | --- | --- |

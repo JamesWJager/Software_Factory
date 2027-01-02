@@ -1,12 +1,10 @@
 import type { PausableOperation } from "../../breakers/src/index.js";
 
-/** What a switch of its own stops. Merges get one once the factory merges. */
-export type SwitchedOperation = Exclude<PausableOperation, "merge">;
 type Switch = {
 	/** The repository variable. */
 	name: string;
 	/** The kind of work it stops. Without one, it stops everything. */
-	operation?: SwitchedOperation;
+	operation?: PausableOperation;
 	/** The same in words, for somebody who decides whether to use it. */
 	stops: string;
 	/** What people read first while it is off. */
@@ -43,6 +41,14 @@ export const switches: readonly [Switch, ...Switch[]] = [
 		meanwhile: `Changes that need one wait until you set it to "true". ${goesOn}`,
 	},
 	{
+		name: "MERGE_ENABLED",
+		operation: "merge",
+		stops: "automatic merges, which need autonomy level 4",
+		off: "The factory merges nothing by itself",
+		meanwhile:
+			'That stays so until you set it to "true". People can still merge, and the factory still checks the result.',
+	},
+	{
 		name: "TICKET_CREATION_ENABLED",
 		operation: "ticket-creation",
 		stops: "the factory from opening tickets of its own",
@@ -53,6 +59,13 @@ export const switches: readonly [Switch, ...Switch[]] = [
 ];
 /** The repository variable that stops everything the factory does on GitHub. */
 export const masterSwitch = switches[0].name;
+
+/** The switch that stops one kind of work. */
+export function switchFor(operation: PausableOperation) {
+	const found = switches.find((about) => about.operation === operation);
+	if (!found) throw Error(`There is no switch for ${operation}`);
+	return found;
+}
 
 export type SwitchValue = { value: string; changedAt: Date };
 
@@ -92,7 +105,7 @@ export type MayWork = () => Promise<Date | undefined>;
  * last changed its switch. A no stops nothing else, so this does not fail.
  */
 export type MayStart = (
-	operation: SwitchedOperation,
+	operation: PausableOperation,
 ) => Promise<{ refusal?: HeldBack; changedAt?: Date | undefined }>;
 
 /** What a switch says, for people. Its value can be anything. */

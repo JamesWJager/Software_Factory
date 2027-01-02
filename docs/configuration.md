@@ -3,8 +3,8 @@
 Use `.factory/config.yml` in a consumer project. The smallest valid document is
 `{}`. Defaults are version 1, the bundled fullstack-typescript team, team security
 profile, assisted autonomy (level 1), Claude Code, and three unsuccessful attempts.
-The MVP supports levels 1–3 only; all merges remain human operations. Configuration
-validation does not grant any permissions or activate automation.
+Levels 1–4 are supported. All merges remain human operations, also at
+[level 4](#see-the-order-of-merges). Configuration validation does not grant any permissions or activate automation.
 
 Editor schema: [project-config.schema.json](../schemas/project-config.schema.json).
 Regenerate it with `pnpm build` then
@@ -181,6 +181,29 @@ Leave it off when you merge a few changes a day that rarely touch each other. Tu
 When it is on, the factory [updates finished pull requests by itself](ticket-lifecycle.md#keeping-pull-requests-up-to-date), one at a time. `maxUpdates` sets how often it does so for one ticket before it leaves the button to you. The default is 3.
 
 The ruleset on GitHub has to say the same. [Provisioning](installation.md#provision-github) creates it to match, and tells you what to change when it exists already.
+
+## See the order of merges
+
+Level 4 is for projects that want the factory to merge by itself. For now it only shows what it would do, so you can try it without risk. **It merges nothing, whatever your settings are.**
+
+```yaml
+autonomyLevel: 4
+```
+
+Everything from level 3 stays the same. In addition, a comment on each finished pull request says [when its turn is and what it waits for](ticket-lifecycle.md#the-order-of-merges). No project gets this level by itself. You choose it here or in step 1 of [the guide](installation.md#set-up-with-the-guide).
+
+When you choose it, the guide, `setup`, `plan`, `provision` and [`simulate`](simulation.md) name what automatic merging will need:
+
+| What | Needed |
+| --- | --- |
+| Target branch | The default branch of the repository. There is no other choice |
+| Access | The engineering App's write access to Contents, which it already has |
+| Branch rule | A ruleset that is on and requires `Factory / merge-eligibility` from the review App, as [provisioning](installation.md#provision-github) proposes it. What it says about being up to date has to match [your setting](#choose-whether-pull-requests-must-be-up-to-date). The older kind of branch protection does not count |
+| Switch | [`MERGE_ENABLED`](delivery.md#stop-one-kind-of-work) is `true` or does not exist |
+
+They also warn you when a merge can start a deployment, and list the workflows in question. The factory goes by names and commands such as `deploy`, by environments, and by whether a workflow runs after a push to the default branch or after another workflow. It cannot see a service outside GitHub that deploys by itself.
+
+Versions of the factory from before level 4 refuse a file with `autonomyLevel: 4`, and do no work with it. So [upgrade the factory in your project](installation.md#upgrade-to-a-newer-version) first. To go back, choose level 3. The comments then say that people merge.
 
 ## Show what tickets cost
 

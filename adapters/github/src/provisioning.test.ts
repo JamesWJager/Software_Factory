@@ -50,6 +50,7 @@ it("previews without changing anything", async () => {
 		"variable FACTORY_ENABLED": "create",
 		"variable IMPLEMENTATION_ENABLED": "create",
 		"variable REVIEW_ENABLED": "create",
+		"variable MERGE_ENABLED": "create",
 		"variable TICKET_CREATION_ENABLED": "create",
 		[`workflow ${workflow}`]: "manual",
 		"secret FACTORY_ENGINEERING_KEY": "manual",
@@ -112,6 +113,7 @@ it("creates the switches that are missing, and never changes one", async () => {
 		FACTORY_ENABLED: "true",
 		IMPLEMENTATION_ENABLED: "true",
 		REVIEW_ENABLED: "false",
+		MERGE_ENABLED: "true",
 		TICKET_CREATION_ENABLED: "flase",
 		OTHER: "1",
 	});
@@ -162,7 +164,7 @@ it.each([
 					kind === "variable" ? [step] : [],
 				)
 			: refused.map(({ reason }) => reason);
-	expect(said).toHaveLength(4);
+	expect(said).toHaveLength(5);
 	for (const text of said) expect(text).toContain("write access to Variables");
 	expect(github.environments.size).toBe(2);
 	expect(github.rulesets).toHaveLength(1);

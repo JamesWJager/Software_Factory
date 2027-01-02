@@ -96,7 +96,7 @@ identities:
 });
 
 it.each([
-	"autonomyLevel: 4",
+	"autonomyLevel: 5",
 	"autonomyLevel: '2'",
 	"securityProfile: unknown",
 	"budgets: {maxAttempts: 0}",

@@ -13,7 +13,7 @@ import {
 	type ScheduledWork,
 	type TicketRecord,
 } from "../../lifecycle/src/index.js";
-import { authorize } from "../../policy/src/index.js";
+import { authorize, coversMerging } from "../../policy/src/index.js";
 import { canDo } from "../../registry/src/index.js";
 import {
 	type Candidate,
@@ -40,6 +40,7 @@ import {
 	nothingUsed,
 	type Times,
 } from "./handoff.js";
+import { orderSteps, type RuleReader } from "./order.js";
 import {
 	type ChangeReader,
 	findingsOf,
@@ -84,6 +85,7 @@ export type FactoryEvent =
 export type { Proposals } from "./clearance.js";
 export { gateCheck, judgeChecks } from "./gate.js";
 export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
+export type { RuleReader } from "./order.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader &
@@ -91,6 +93,11 @@ type Publisher = ChangeReader &
 	BranchUpdater & {
 		ticketOf(pullRequest: number): Promise<number | undefined>;
 		foreignBranch(record: TicketRecord): Promise<string | undefined>;
+		commentInPlace(
+			pullRequest: number,
+			key: string,
+			text: string,
+		): Promise<void>;
 		publish(input: {
 			record: TicketRecord;
 			runId: string;
@@ -124,6 +131,7 @@ export function ticketPipeline(options: {
 		Pick<TicketTracker, "commentOnce">;
 	pulls: Publisher;
 	proposals: Proposals;
+	rule: RuleReader;
 	reviews: ReviewPublisher | undefined;
 	/** Agents that review every change. */
 	required: string[];
@@ -154,6 +162,7 @@ export function ticketPipeline(options: {
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
 	const { updateNext } = updateSteps(options);
+	const { showOrder } = orderSteps(options);
 	const clearances = clearanceSteps(options);
 
 	/** Decides on a ticket by rules alone, for the words it has now. */
@@ -517,13 +526,20 @@ export function ticketPipeline(options: {
 		const update = await updateNext(runId).catch(
 			(error) => `No pull request was brought up to date: ${messageOf(error)}`,
 		);
+		// A project at a lower level can only have something left over from before.
+		const order =
+			coversMerging(config) || event?.kind === "recover"
+				? await showOrder().catch(
+						(error) => `The order of merges is not shown: ${messageOf(error)}`,
+					)
+				: undefined;
 		const cleared =
 			event?.kind === "clearance" || event?.kind === "recover"
 				? undefined
 				: await clearances
 						.refresh(event?.kind === "pull-request" ? event : {})
 						.catch(messageOf);
-		return [note, update, cleared]
+		return [note, update, order, cleared]
 			.filter((part) => part !== undefined)
 			.join("\n");
 	}

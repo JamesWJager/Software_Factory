@@ -20,6 +20,7 @@ import { gateReader } from "../../../adapters/github/src/gate.js";
 import { issueTracker } from "../../../adapters/github/src/issues.js";
 import { pullRequests } from "../../../adapters/github/src/pulls.js";
 import { reviewPublisher } from "../../../adapters/github/src/reviews.js";
+import { ruleReader } from "../../../adapters/github/src/rules.js";
 import { stateStore } from "../../../adapters/github/src/state.js";
 import { readVariable } from "../../../adapters/github/src/variables.js";
 import {
@@ -213,6 +214,7 @@ async function prepare(
 			factory: [changes.login, ...(reviews ? [reviews.login] : [])],
 			baseBranch,
 		}),
+		rule: ruleReader(changes.client, baseBranch),
 		results: {
 			// Only verification needs this access, so only it can fail for want of it.
 			async checks(...about) {
@@ -261,10 +263,7 @@ async function reviewsBy(connect: Connect, config: ProjectConfig) {
 				name: mergeDecision,
 				evidence,
 				decidedAt,
-				...gateCheck(
-					{ head, evidence, decidedAt, ...decision },
-					config.pullRequests?.requireUpToDate,
-				),
+				...gateCheck({ head, evidence, decidedAt, ...decision }, config),
 			}),
 		async read(pullRequest, head) {
 			const { allowMerge } = judgeChecks(config, await checks(head));

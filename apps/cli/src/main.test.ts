@@ -164,7 +164,7 @@ it.concurrent("shows which Apps may pass on an authorization", async () => {
 });
 
 it.concurrent.each([
-	["invalid", "autonomyLevel: 4"],
+	["invalid", "autonomyLevel: 5"],
 	["missing", undefined],
 ])("prints no permissions for an %s configuration", async (name, source) => {
 	const file = join(workspace, `${name}-policy.yml`);
@@ -475,7 +475,7 @@ it.concurrent("previews GitHub settings with the owner's token and changes nothi
 	mkdirSync(join(project, ".factory"), { recursive: true });
 	writeFileSync(
 		join(project, ".factory/config.yml"),
-		"identities: {engineering: {appId: 11}, review: {appId: 22}}",
+		"autonomyLevel: 4\nidentities: {engineering: {appId: 11}, review: {appId: 22}}",
 	);
 	// Stands in for GitHub: a repository without any settings.
 	const preload = join(workspace, "github.mjs");
@@ -510,6 +510,9 @@ it.concurrent("previews GitHub settings with the owner's token and changes nothi
 	expect(preview.status).toBe(3);
 	expect(preview.stdout).toContain("environment factory-trusted");
 	expect(preview.stdout).toContain("files that setup wrote to trunk");
+	expect(preview.stdout).toMatch(
+		/Target branch: trunk\n.*\n {2}Branch rule: .*It is missing/,
+	);
 	expect(preview.stdout).toMatch(/provision again with --approve [a-f0-9]{64}/);
 	expect(preview.stdout).not.toContain("ghp_owner");
 });
@@ -628,4 +631,49 @@ it.concurrent("guides only a person at a terminal", async () => {
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain("it needs a terminal");
 	expect(readdirSync(project)).toEqual(["package.json"]);
+});
+
+it.concurrent("says what level 4 needs before anybody relies on it", async () => {
+	const { project, run } = setupProject("merging");
+	mkdirSync(join(project, ".github/workflows"), { recursive: true });
+	writeFileSync(
+		join(project, ".github/workflows/ship.yml"),
+		"name: Ship\non: push\njobs: {go: {steps: [{run: ./deploy.sh}]}}\n",
+	);
+	const level = ["--autonomy-level", "4"];
+	const warning =
+		/Deployments: A merge into the default branch can start one.*\.github\/workflows\/ship\.yml/;
+	const preview = await run(["setup", ...level]);
+	expect(preview.stdout).toMatch(warning);
+	expect(preview.stdout).toContain("It merges nothing yet");
+	expect((await run(["plan", ...level])).stdout).toMatch(warning);
+	const planned = JSON.parse((await run(["plan", ...level, "--json"])).stdout);
+	expect(planned.merging).toMatchObject({
+		mergesNow: false,
+		switch: expect.stringContaining("MERGE_ENABLED"),
+	});
+	expect((await run(["plan", "--autonomy-level", "3"])).stdout).not.toContain(
+		"Automatic merging",
+	);
+
+	await run(["setup", ...level, "--approve", digestOf(preview.stdout) ?? ""]);
+	const file = join(workspace, "merging.json");
+	writeFileSync(
+		file,
+		JSON.stringify({
+			number: 7,
+			title: "Show the empty state",
+			body: "Change `src/list.tsx`.\n\n## Acceptance criteria\n- [ ] It says so",
+			author: "reporter",
+			authorizedBy: "owner",
+		}),
+	);
+	expect(JSON.parse((await run(["simulate", file])).stdout)).toMatchObject({
+		humanActions: expect.arrayContaining(["Merge the pull request"]),
+		merging: {
+			mergesNow: false,
+			deployments: [".github/workflows/ship.yml"],
+			branchRule: expect.stringContaining("Software Factory"),
+		},
+	});
 });
