@@ -1826,9 +1826,15 @@ export function ticketOrchestrator(options: {
 	 * Every open change that can be merged, as far as pauses go. A ticket whose
 	 * records cannot be read is left out, and `problems` says so.
 	 */
-	const changesInLine = async (snapshot?: Snapshot) =>
-		lineIn(snapshot ?? (await store.snapshot()));
-	async function lineIn(snapshot: Snapshot) {
+	const changesInLine = async ({
+		snapshot,
+		includingPaused,
+	}: {
+		snapshot?: Snapshot;
+		/** Also those that cannot be merged by the factory while it is paused. */
+		includingPaused?: boolean;
+	} = {}) => lineIn(snapshot ?? (await store.snapshot()), includingPaused);
+	async function lineIn(snapshot: Snapshot, includingPaused = false) {
 		const isPaused = pauseOf(await loadOperations(snapshot), "merge");
 		// Nobody knows when an agent starts, or how often it has to. Where the
 		// factory merges, the others go on meanwhile.
@@ -1846,7 +1852,7 @@ export function ticketOrchestrator(options: {
 			if (state === "completed") continue;
 			const { updates = [], isRepair } = document;
 			// While the default branch is broken, only its repair can be merged.
-			if (isPaused && !isRepair) continue;
+			if (isPaused && !isRepair && !includingPaused) continue;
 			const last = updates.at(-1);
 			const isInterrupted =
 				finished.includes(state) &&
@@ -1882,7 +1888,7 @@ export function ticketOrchestrator(options: {
 			const current = known(state, ticket);
 			const { updates = [], record } = current;
 			const message = `Bring #${ticket} up to date`;
-			const { line } = await changesInLine(base);
+			const { line } = await changesInLine({ snapshot: base });
 			if (
 				record.head !== head ||
 				!finished.includes(record.state) ||

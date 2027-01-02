@@ -32,6 +32,7 @@ import {
 } from "../../switches/src/index.js";
 import type { Verdict } from "../../validation/src/index.js";
 import { clearanceSteps, type Occasion, type Proposals } from "./clearance.js";
+import { conflictSteps } from "./conflicts.js";
 import {
 	type Assemble,
 	attemptOf,
@@ -178,6 +179,10 @@ export function ticketPipeline(options: {
 	});
 	const { showOrder } = orderSteps({ ...options, standing });
 	const clearances = clearanceSteps(options);
+	const { tellConflicts } = conflictSteps({
+		...options,
+		branch: standing.branch,
+	});
 
 	/** Decides on a ticket by rules alone, for the words it has now. */
 	async function triage(ticket: number, runId: string): Promise<string> {
@@ -571,7 +576,10 @@ export function ticketPipeline(options: {
 				: await clearances
 						.refresh(event?.kind === "pull-request" ? event : {})
 						.catch(messageOf);
-		return [note, update, merged, order, cleared]
+		const conflicts = await tellConflicts().catch(
+			(error) => `Conflicts were not looked for: ${messageOf(error)}`,
+		);
+		return [note, update, merged, order, cleared, conflicts]
 			.filter((part) => part !== undefined)
 			.join("\n");
 	}
