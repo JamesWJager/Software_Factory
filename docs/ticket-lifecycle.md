@@ -214,7 +214,7 @@ Neither keeps the others waiting for good. The factory never overwrites a branch
 
 | | `requireUpToDate: false`, the default | `requireUpToDate: true` |
 | --- | --- | --- |
-| **It is behind** | The factory merges it as it is. The comment says that it was behind, and so does the record of the merge. Problems between the two can show only afterwards, when the factory checks the result on the default branch | The factory [brings one at a time up to date](#keeping-pull-requests-up-to-date), in the order of merges. The checks, reviews and any approval start again, and only then is it merged |
+| **It is behind** | The factory merges it as it is. The comment says that it was behind, and so does the record of the merge. If GitHub did not answer that question, only the log of the job says so. Problems between the two can show only afterwards, when the factory checks the result on the default branch | The factory [brings one at a time up to date](#keeping-pull-requests-up-to-date), in the order of merges. The checks, reviews and any approval start again, and only then is it merged |
 | **It conflicts** | When its turn comes and GitHub shows that both sides changed the same lines, it goes back to the agent that wrote it | The same, when the factory brings it up to date |
 
 - **While the agent works:** the others go on. The resolution then goes through the checks and reviews like any correction, and a protected change needs a new approval. The pull request keeps its place, so it is next again once it is ready.

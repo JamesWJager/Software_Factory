@@ -167,7 +167,7 @@ export function orderSteps(options: {
 			? [
 					{
 						what: "Merge",
-						why: `the factory could not merge this commit: ${refused.why.replace(/\s+/g, " ")}. The others go ahead meanwhile. The factory tries again when something happens on this pull request or its ticket, when \`${branch}\` gets a new commit, or after about an hour. You can also merge it yourself, if GitHub lets you.`,
+						why: `the factory could not merge this commit: ${refused.why.replace(/\s+/g, " ")}. The others go ahead meanwhile. The factory tries again when something happens on this pull request or its ticket, when \`${branch}\` gets a new commit, or after about an hour once no other is left. You can also merge it yourself, if GitHub lets you.`,
 					},
 				]
 			: [];

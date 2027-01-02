@@ -81,6 +81,10 @@ it("gives a conflict to the agent that wrote the change, and merges the others m
 	expect(world.labels(7)).toEqual(["needs-rework"]);
 	expect(world.head()).toBe(old);
 	expect(second.merged).toBe(true);
+	expect(world.checks("merge-eligibility").at(-1)).toMatchObject({
+		head_sha: old,
+		output: { summary: expect.stringContaining("conflicts with the default") },
+	});
 	expect(comments(world, first.number)).toContain(
 		`The agent who wrote the change resolves the conflict with commit ${main}`,
 	);

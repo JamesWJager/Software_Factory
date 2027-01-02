@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import type { MergeGate } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
 import type { ProjectCheck } from "../../contracts/src/index.js";
-import { coversMerging, mergesInto } from "../../policy/src/index.js";
+import {
+	agentsSettleConflicts,
+	coversMerging,
+	mergesInto,
+} from "../../policy/src/index.js";
 
 /** What the project's checks mean together. */
 export type ChecksVerdict = {
@@ -106,7 +110,7 @@ export function gateCheck(
 			return {
 				conclusion: "failure" as const,
 				title: "Something has to be corrected",
-				summary: mustBeUpToDate
+				summary: agentsSettleConflicts(config)
 					? "A check of the project failed, a review found a problem, or it conflicts with the default branch."
 					: "A check of the project failed, or a review found a problem.",
 			};
