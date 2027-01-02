@@ -5,6 +5,7 @@ import {
 	type Contested,
 	countingReviews,
 	decisionOn,
+	isSameFinding,
 	type Review,
 	type ticketOrchestrator,
 	withoutDismissed,
@@ -145,16 +146,11 @@ export const findingsOf = (
 
 /** Findings as their reviews have them, in the order that gives their numbers. */
 const inFull = (settles: Contested[], reviews: Done[]): NumberedFinding[] =>
-	settles.map(({ agent, severity, path, line, problem }) => {
+	settles.map((contested) => {
+		const { agent } = contested;
 		const finding = reviews
 			.find((review) => review.agent === agent)
-			?.result.findings.find(
-				(found) =>
-					found.severity === severity &&
-					found.path === path &&
-					found.line === line &&
-					found.problem === problem,
-			);
+			?.result.findings.find((found) => isSameFinding(found, contested));
 		if (!finding) throw Error(`The review by ${agent} lacks a finding`);
 		return { agent, ...finding };
 	});
@@ -348,7 +344,9 @@ export function reviewSteps(options: {
 			name: "review",
 			evidence,
 			decidedAt: [
-				...[...done, ...adjudications].map(({ result }) => result.at),
+				...done.map(({ result }) => result.at),
+				// A later decision also has to replace one that no longer counts.
+				...(known.adjudicatedAt ? [known.adjudicatedAt] : []),
 				...answers.filter((a) => a.head === head).map(({ at }) => at),
 			]
 				.sort()
@@ -598,68 +596,43 @@ export function reviewSteps(options: {
 		}
 	}
 
-	/** Checks that a run decided about every finding it was asked about, once. */
-	function adjudicationFrom(known: Known, runId: string, verdict: Verdict) {
-		if (verdict.status !== "adjudicated") return undefined;
-		const { summary, decisions } = verdict;
-		// Nothing is asked any more if the words of the ticket changed meanwhile.
-		const asked = known.adjudications.find(
-			(adjudication) => adjudication.runId === runId,
-		);
-		const inOrder = (asked?.findings ?? []).flatMap((_, index) =>
-			decisions
-				.filter(({ finding }) => finding === index + 1)
-				.map(({ decision, reason }) => ({ decision, reason })),
-		);
-		return inOrder.length &&
-			inOrder.length === asked?.findings.length &&
-			inOrder.length === decisions.length &&
-			new Set(decisions.map(({ finding }) => finding)).size === inOrder.length
-			? { summary, decisions: inOrder }
-			: undefined;
-	}
-
 	/** Records what trusted checks made of the reviews, and goes on from there. */
 	async function end({ runs }: Handoff, verdicts: Verdict[]): Promise<string> {
 		const notes: string[] = [];
-		const [{ request: first } = {}] = runs;
-		if (!first) throw Error("A request needs a run");
-		const { ticket } = first;
-		const before = await factory.read(ticket);
+		let ticket = 0;
 		for (const [index, { request }] of runs.entries()) {
 			const verdict = verdicts[index];
 			if (!verdict) throw Error(`No verdict for ${request.runId}`);
+			ticket = request.ticket;
 			const { settlement } = verdict;
-			const adjudication = adjudicationFrom(before, request.runId, verdict);
-			const useless =
-				verdict.status === "adjudicated" && !adjudication
-					? "It did not decide about each finding once, or its decision is not wanted any more"
-					: "reason" in verdict
-						? verdict.reason
-						: undefined;
-			await factory.finishReview({
+			const isComplete = await factory.finishReview({
 				ticket,
 				runId: request.runId,
 				usage: settlement.usage,
 				...(settlement.estimated && { estimated: true }),
-				...(useless !== undefined && { detail: useless }),
+				...("reason" in verdict && { detail: verdict.reason }),
 				outcome:
 					verdict.status === "reviewed" ||
-					adjudication ||
+					verdict.status === "adjudicated" ||
 					verdict.status === "infrastructure-failure"
 						? settlement.outcome
 						: "rejected",
 				...(verdict.status === "reviewed" && {
 					result: { summary: verdict.summary, findings: verdict.findings },
 				}),
-				...(adjudication && { adjudication }),
+				...(verdict.status === "adjudicated" && {
+					adjudication: {
+						summary: verdict.summary,
+						decisions: verdict.decisions,
+					},
+				}),
 			});
 			notes.push(
-				adjudication
-					? `${request.agent} decided about a dispute on #${ticket}: ${decisionsOf(adjudication.decisions)}`
-					: verdict.status === "reviewed"
-						? `${request.agent} reviewed #${ticket}`
-						: `${request.agent} did not ${request.task} #${ticket}: ${useless ?? verdict.status}`,
+				verdict.status === "reviewed"
+					? `${request.agent} reviewed #${ticket}`
+					: verdict.status === "adjudicated" && isComplete
+						? `${request.agent} decided about a dispute on #${ticket}: ${decisionsOf(verdict.decisions)}`
+						: `${request.agent} did not ${request.task} #${ticket}: ${"reason" in verdict ? verdict.reason : verdict.status}`,
 			);
 		}
 		const known = await factory.read(ticket);

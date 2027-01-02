@@ -186,8 +186,8 @@ export const auditSchema = z.strictObject({
 });
 
 /** Text can come from agents and tickets, so it is shortened and cleaned. */
-export const auditText = (words: string, most = 500) =>
-	redact(words).slice(0, most);
+export const auditText = (words: string) => shortened(words, 500);
+const shortened = (words: string, most: number) => redact(words).slice(0, most);
 
 /** Describes what an uninvolved agent decided, with its reasons. */
 export const adjudicationEntry = (
@@ -206,12 +206,12 @@ export const adjudicationEntry = (
 		const { decision, reason } = found;
 		// Nobody else keeps the reasons, so they stay whole.
 		const texts = {
-			problem: auditText(problem, 2_000),
-			reason: auditText(reason, 2_000),
+			problem: shortened(problem, 2_000),
+			reason: shortened(reason, 2_000),
 		};
 		return [{ ...finding, ...texts, decision }];
 	}),
-	summary: auditText(summary, 5_000),
+	summary: shortened(summary, 5_000),
 });
 
 /** Names the switch behind a refusal. An outage has none. */

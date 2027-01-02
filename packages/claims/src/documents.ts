@@ -96,10 +96,10 @@ export const ticketDocumentSchema = z.strictObject({
 						.extend({ agent: z.string().min(1), reason: z.string().min(1) }),
 				),
 				/**
-				 * Whether the reviewers insisted, another agent settled that, or a
-				 * human took the ticket since.
+				 * Whether the reviewers insisted. It is forgiven once a human took the
+				 * ticket, or another agent settled it.
 				 */
-				outcome: z.enum(["unresolved", "settled", "forgiven"]).optional(),
+				outcome: z.enum(["unresolved", "forgiven"]).optional(),
 			}),
 		)
 		.optional(),
@@ -129,6 +129,8 @@ export const ticketDocumentSchema = z.strictObject({
 						decisions: z.array(decisionSchema),
 					})
 					.optional(),
+				/** A human took the ticket since, so another one may be asked. */
+				forgiven: z.literal(true).optional(),
 			}),
 		)
 		.optional(),

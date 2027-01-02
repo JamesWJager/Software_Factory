@@ -1143,17 +1143,30 @@ describe("a dispute that no round settles", () => {
 	});
 
 	it("keeps no decision that does not fit what was asked", async () => {
-		const { factory, settle } = await standoff();
+		const { world, factory, settle } = await standoff();
 		await settle("qa");
-		await expect(
+		const good = { decision: "dismissed", reason: "It is fine." } as const;
+		const end = (runId: string, ...findings: number[]) =>
 			factory.finishReview({
 				ticket: 7,
-				runId: "settle-1",
+				runId,
 				usage,
 				outcome: "succeeded",
-				adjudication: { summary: "x", decisions: [] },
-			}),
-		).rejects.toThrow("did not decide what it was asked");
+				adjudication: {
+					summary: "x",
+					decisions: findings.map((finding) => ({ ...good, finding })),
+				},
+			});
+		expect(await end("settle-1", 2)).toBe(false);
+		expect((await factory.read(7)).adjudications).toEqual([]);
+		expect(
+			world.github.recorded("ledger.json").ledger.runs.at(-1),
+		).toMatchObject({ runId: "settle-1", settled: { outcome: "rejected" } });
+		await settle("qa", "settle-2");
+		expect(await end("settle-2", 1)).toBe(true);
+		expect((await factory.read(7)).adjudications).toMatchObject([
+			{ agent: "qa", result: { decisions: [good] } },
+		]);
 	});
 });
 

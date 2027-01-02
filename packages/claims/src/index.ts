@@ -27,7 +27,11 @@ import {
 	ticketUsage,
 } from "../../budget/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
-import { isBlocking, type RunTask } from "../../execution/src/index.js";
+import {
+	type Decision as FindingDecision,
+	isBlocking,
+	type RunTask,
+} from "../../execution/src/index.js";
 import {
 	newTicket,
 	nextWork,
@@ -60,6 +64,7 @@ import {
 	afterReview,
 	type Contested,
 	deadlockOf,
+	inOrder,
 	withoutDismissed,
 } from "./disputes.js";
 import {
@@ -100,6 +105,7 @@ export {
 	type Contested,
 	countingReviews,
 	decisionOn,
+	isSameFinding,
 	withoutDismissed,
 } from "./disputes.js";
 export {
@@ -274,7 +280,13 @@ function forgiven(document: TicketDocument): TicketDocument {
 	const { updates: _, adjudications, ...rest } = document;
 	return {
 		...rest,
-		...(adjudications && !isNewStart && { adjudications }),
+		...(adjudications &&
+			!isNewStart && {
+				adjudications: adjudications.map((other) => ({
+					...other,
+					forgiven: true as const,
+				})),
+			}),
 		answers: answers.map((answer) => ({ ...answer, outcome: "forgiven" })),
 	};
 }
@@ -876,6 +888,10 @@ export function ticketOrchestrator(options: {
 			answers: (document?.answers ?? []).filter(({ head }) => head),
 			/** What uninvolved agents decided about disputes, if the project lets them. */
 			adjudications: document ? adjudicationsThatCount(config, document) : [],
+			/** When such an agent decided last, whether or not that still counts. */
+			adjudicatedAt: document?.adjudications
+				?.flatMap(({ result }) => result?.at ?? [])
+				.at(-1),
 			/** Disputed findings that such an agent should decide about now. */
 			deadlock: document ? deadlockOf(config, document, ledger) : [],
 			updates: document?.updates ?? [],
@@ -1633,7 +1649,9 @@ export function ticketOrchestrator(options: {
 
 	/**
 	 * Ends one review. Without a result, another run has to do it again. A result
-	 * for a commit that is no longer the latest is kept, but decides nothing.
+	 * for a commit that is no longer the latest is kept, but decides nothing. The
+	 * same is true for what a run decided about a dispute. Answers false when that
+	 * does not cover exactly what it was asked.
 	 */
 	async function finishReview(input: {
 		ticket: number;
@@ -1646,13 +1664,15 @@ export function ticketOrchestrator(options: {
 		/** A switch was turned off meanwhile, so its result does not count. */
 		stoppedBy?: HeldBack | undefined;
 		result?: Omit<NonNullable<Review["result"]>, "at">;
-		/** What a run decided that settles a dispute, in the order of the findings. */
-		adjudication?: Omit<NonNullable<Adjudication["result"]>, "at">;
-	}) {
-		const { ticket, result, adjudication, detail, stoppedBy, ...settlement } =
-			input;
-		const { runId } = settlement;
-		await saveAnyway(ticket, (state) => {
+		/** What a run decided about a dispute, by the numbers of the findings. */
+		adjudication?: {
+			summary: string;
+			decisions: (FindingDecision & { finding: number })[];
+		};
+	}): Promise<boolean> {
+		const { ticket, result, adjudication, stoppedBy, ...ended } = input;
+		const { runId } = ended;
+		const isComplete = await saveAnyway(ticket, (state) => {
 			const current = known(state, ticket);
 			const message = `Finish review of #${ticket}`;
 			const entry = runIn(state, runId);
@@ -1662,19 +1682,34 @@ export function ticketOrchestrator(options: {
 			if (entry.settled)
 				return {
 					message,
-					result: undefined,
+					result: true,
 					...reportedLate(
 						state,
 						{},
 						{
 							runId,
-							usage: settlement.usage,
-							...(settlement.estimated && { estimated: true }),
+							usage: ended.usage,
+							...(ended.estimated && { estimated: true }),
 						},
 					),
 				};
+			const asked = current.adjudications?.find(
+				(other) => other.runId === runId,
+			);
+			const decisions =
+				adjudication && inOrder(asked?.findings ?? [], adjudication.decisions);
+			const isUseless = adjudication !== undefined && !decisions;
+			const { detail, ...settlement } = {
+				...ended,
+				...(isUseless && {
+					outcome: "rejected" as const,
+					detail: "It did not decide about each finding once",
+				}),
+			};
 			const ledger = withEnd(state.ledger, settlement, stoppedBy !== undefined);
 			const at = now().toISOString();
+			const decided = adjudication &&
+				decisions && { at, summary: adjudication.summary, decisions };
 			const reviews = (current.reviews ?? []).flatMap((review) =>
 				review.runId !== runId
 					? [review]
@@ -1682,30 +1717,20 @@ export function ticketOrchestrator(options: {
 						? [{ ...review, result: { ...result, at } }]
 						: [],
 			);
-			const asked = current.adjudications?.find(
-				(other) => other.runId === runId,
-			);
-			if (
-				adjudication &&
-				adjudication.decisions.length !== asked?.findings.length
-			)
-				throw Error(`Run ${runId} did not decide what it was asked`);
 			const adjudications = current.adjudications?.flatMap((other) =>
 				other.runId !== runId
 					? [other]
-					: adjudication
-						? [{ ...other, result: { ...adjudication, at } }]
+					: decided
+						? [{ ...other, result: decided }]
 						: [],
 			);
 			const document = logged(
 				{ ...current, reviews, ...(adjudications && { adjudications }) },
-				...(asked && adjudication
-					? [adjudicationEntry(asked, adjudication, at)]
-					: []),
+				...(asked && decided ? [adjudicationEntry(asked, decided, at)] : []),
 			);
 			const isHopeless =
 				!result &&
-				!adjudication &&
+				!decided &&
 				failuresInARow(ledger, ticket, "reviewer", entry.agent) >=
 					patienceWithFailures;
 			const next = {
@@ -1720,11 +1745,12 @@ export function ticketOrchestrator(options: {
 			};
 			return {
 				message,
-				result: undefined,
+				result: !isUseless,
 				...concluded(state, next, { ...settlement, detail }, stoppedBy),
 			};
 		});
 		await carryOutUnlessHeld(ticket);
+		return isComplete;
 	}
 
 	/**

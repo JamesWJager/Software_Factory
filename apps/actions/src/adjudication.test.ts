@@ -467,6 +467,7 @@ it("no longer counts a decision once the project turns this off", async () => {
 	await world.settle("needs-rework");
 	expect(world.labels()).toEqual(["needs-rework"]);
 	expect(world.checks("merge-eligibility").at(-1)?.conclusion).toBe("failure");
+	expect(world.checks("review").at(-1)?.conclusion).toBe("failure");
 });
 
 it("says what was decided once, also when publishing is repeated", async () => {
@@ -618,4 +619,94 @@ it("does not say that an agent settled what a reviewer withdrew", async () => {
 	const [planned] = audited(world, 7);
 	expect(planned).toMatchObject({ type: "merge-planned" });
 	expect(planned).not.toHaveProperty("adjudications");
+});
+
+it("takes an open decision to a person, also when a check fails meanwhile", async () => {
+	const world = await published([...standoff, decided("undecided")], patient);
+	const work = await until(world, "adjudicate");
+	await work.agent();
+	world.github.checksOf = () => [{ id: 5, name: "ci", conclusion: "failure" }];
+	await work.publish();
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.github.said(7).at(-1)).toContain("could not settle it either");
+});
+
+it("does not take another finding on the same line for the disputed one", async () => {
+	const beside = { ...finding, problem: "It loses an entry." };
+	const world = await published(
+		[
+			reviewed(finding, beside),
+			reviewed(),
+			partly(1),
+			reviewed(finding, beside),
+			reviewed(),
+			decided("dismissed"),
+		],
+		patient,
+	);
+	const work = await until(world, "adjudicate");
+	expect(work.request().runs[0].request.prompt).not.toContain(
+		"It loses an entry.",
+	);
+	await work.agent();
+	await work.publish();
+	expect(world.labels()).toEqual(["needs-rework"]);
+});
+
+it("recognizes a finding that the reviewer words differently on the same commit", async () => {
+	const world = await published(
+		[
+			reviewed(finding),
+			reviewed(),
+			disputed(1),
+			reviewed({ ...finding, problem: "It still says 2." }),
+			decided("dismissed"),
+		],
+		settling,
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("decides once, also when somebody pushes before the decision counts", async () => {
+	const world = await published(
+		[
+			...standoff,
+			decided("dismissed"),
+			reviewed(finding),
+			reviewed(),
+			disputed(1),
+			reviewed(finding),
+		],
+		patient,
+	);
+	const work = await until(world, "adjudicate");
+	await work.agent();
+	world.push();
+	await work.publish();
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.github.said(7).at(-1)).toContain("disagree again");
+});
+
+it("may be asked again after a person had the ticket", async () => {
+	const world = await published(
+		[
+			...standoff,
+			decided("undecided"),
+			corrected(),
+			reviewed(finding),
+			reviewed(),
+			disputed(1),
+			reviewed(finding),
+			decided("dismissed"),
+		],
+		patient,
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	await world.run(world.authorize());
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
 });

@@ -46,84 +46,107 @@ const reviewsFor = (
 	head: string,
 ) => countingReviews({ head, content: authorized?.content, workers, reviews });
 
-type Disputed = Answer["disputes"][number];
-/** Enough to count a round: the reviewer names a file again. */
-const isSameFile = (dispute: Disputed, finding: Finding) =>
-	dispute.path === finding.path;
-/**
- * What a decision needs, because it can set a finding aside. A new finding in
- * the same file has to go to the author first.
- */
-const isSameFinding = (dispute: Disputed, finding: Finding) =>
-	isSameFile(dispute, finding) &&
-	(dispute.problem === finding.problem ||
-		(dispute.line !== undefined && dispute.line === finding.line));
+/** Whether two reviews, or a review and a decision, mean the same finding. */
+type Identity = Pick<Finding, "severity" | "path" | "line" | "problem">;
+export const isSameFinding = (a: Identity, b: Identity) =>
+	a.severity === b.severity &&
+	a.path === b.path &&
+	a.line === b.line &&
+	a.problem === b.problem;
 
-/** Blocking findings on a commit that answer to a dispute of its author. */
-function repeatedOn(
-	head: string,
-	answers: Answer[],
-	reviews: Review[],
-	isSame: typeof isSameFinding,
-): Contested[] {
-	const disputes = answers
-		.filter((answer) => answer.head === head && !answer.outcome)
-		.flatMap(({ disputes }) => disputes.filter(isBlocking));
-	return reviews
-		.filter((review) => review.head === head && !review.answered)
-		.flatMap(({ agent, result }) =>
-			(result?.findings ?? [])
-				.filter(
-					(finding) =>
-						isBlocking(finding) &&
-						disputes.some(
-							(dispute) => dispute.agent === agent && isSame(dispute, finding),
-						),
-				)
-				.map(({ severity, path, line, problem }) => ({
-					agent,
-					severity,
-					path,
-					...(line !== undefined && { line }),
-					problem,
-				})),
-		);
-}
-/** Each finding once, also when a review names it twice. */
-const contestedOn = (head: string, answers: Answer[], reviews: Review[]) => [
-	...new Map(
-		repeatedOn(head, answers, reviews, isSameFinding).map((finding) => [
-			JSON.stringify(finding),
-			finding,
-		]),
-	).values(),
-];
+const blockingIn = ({ result }: Review) =>
+	(result?.findings ?? []).filter(isBlocking);
+/** Disputes that nobody has an answer to yet. */
+const openDisputes = (head: string, { disputes, ...answer }: Answer) =>
+	answer.head === head && !answer.outcome ? disputes.filter(isBlocking) : [];
 
-/** Finds disputes in which a reviewer insists on a place that it named before. */
+/** Finds disputes in which a reviewer insists on a file that it named before. */
 const withInsistence = (answers: Answer[], reviews: Review[], head: string) =>
 	answers.map((answer) =>
-		repeatedOn(head, [answer], reviews, isSameFile).length
+		openDisputes(head, answer).some((dispute) =>
+			reviews.some(
+				(review) =>
+					review.agent === dispute.agent &&
+					review.head === head &&
+					!review.answered &&
+					blockingIn(review).some(({ path }) => path === dispute.path),
+			),
+		)
 			? { ...answer, outcome: "unresolved" as const }
 			: answer,
 	);
+
+/**
+ * Blocking findings that the author disputes and the reviewer repeats. A decision
+ * can set them aside, so the same file is not enough: a new finding has to go to
+ * the author first. The same words are, and so is the line if the commit is the
+ * same and the reviewer names nothing else there.
+ */
+function contestedOn(
+	head: string,
+	answers: Answer[],
+	reviews: Review[],
+): Contested[] {
+	const isContested = (finding: Finding, { agent }: Review, all: Finding[]) =>
+		answers.some((answer) =>
+			openDisputes(head, answer).some(
+				(dispute) =>
+					dispute.agent === agent &&
+					dispute.path === finding.path &&
+					(dispute.problem === finding.problem ||
+						(!answer.correction &&
+							dispute.line !== undefined &&
+							dispute.line === finding.line &&
+							all.filter(
+								({ path, line }) =>
+									path === finding.path && line === finding.line,
+							).length === 1)),
+			),
+		);
+	return reviews.flatMap((review) =>
+		blockingIn(review)
+			.filter((finding, index, all) => {
+				const isFirst =
+					all.findIndex((other) => isSameFinding(other, finding)) === index;
+				return isFirst && isContested(finding, review, all);
+			})
+			.map(({ severity, path, line, problem }) => ({
+				agent: review.agent,
+				severity,
+				path,
+				...(line !== undefined && { line }),
+				problem,
+			})),
+	);
+}
+
 const isUnresolved = ({ outcome }: Answer) => outcome === "unresolved";
-const isSettled = ({ outcome }: Answer) => outcome === "settled";
+/** Whether an agent has decided on this ticket since a person had it last. */
+const hasDecided = ({ adjudications = [] }: TicketDocument) =>
+	adjudications.some(({ result, forgiven }) => result && !forgiven);
+
+/** What a run decided, in the order of the findings, if it covers each once. */
+export function inOrder(
+	findings: Contested[],
+	decisions: (Decision & { finding: number })[],
+): Decision[] | undefined {
+	const sorted = [...decisions].sort((a, b) => a.finding - b.finding);
+	return sorted.length === findings.length &&
+		sorted.every(({ finding }, index) => finding === index + 1)
+		? sorted.map(({ decision, reason }) => ({ decision, reason }))
+		: undefined;
+}
 
 /** What an uninvolved agent decided about exactly this finding of a review. */
 export function decisionOn(
 	adjudications: Adjudication[],
 	{ agent, head, content }: Pick<Review, "agent" | "head" | "content">,
-	finding: Pick<Finding, "severity" | "path" | "line" | "problem">,
+	finding: Identity,
 ): Decision | undefined {
 	for (const { findings, result, ...about } of adjudications) {
 		if (about.head !== head || about.content !== content) continue;
 		const index = findings.findIndex(
-			(other) =>
-				other.agent === agent &&
-				other.severity === finding.severity &&
-				other.path === finding.path &&
-				other.line === finding.line &&
-				other.problem === finding.problem,
+			(other) => other.agent === agent && isSameFinding(other, finding),
 		);
 		const decision = result?.decisions[index];
 		if (decision) return decision;
@@ -194,7 +217,7 @@ export function deadlockOf(
 	const adjudications = adjudicationsThatCount(config, document);
 	if (
 		!contested.length ||
-		answers.some(isSettled) ||
+		hasDecided(document) ||
 		adjudicationsAbout(counting, adjudications).length
 	)
 		return [];
@@ -205,19 +228,13 @@ export function deadlockOf(
 	const { maxAttempts, maxDisagreementRounds: most } = config.budgets;
 	if (attempts >= maxAttempts) {
 		// Anything else to correct would need an attempt that nobody has.
-		const isAll = counting.every(({ agent, result }) =>
-			result?.findings
-				.filter(isBlocking)
-				.every(({ severity, path, line, problem }) =>
-					contested.some(
-						(other) =>
-							other.agent === agent &&
-							other.severity === severity &&
-							other.path === path &&
-							other.line === line &&
-							other.problem === problem,
-					),
+		const isAll = counting.every((review) =>
+			blockingIn(review).every((finding) =>
+				contested.some(
+					(other) =>
+						other.agent === review.agent && isSameFinding(other, finding),
 				),
+			),
 		);
 		return isAll ? contested : [];
 	}
@@ -258,13 +275,16 @@ export function afterReview(
 		return {
 			answers: before.map((answer) =>
 				isUnresolved(answer) || contestedOn(head, [answer], counting).length
-					? { ...answer, outcome: "settled" }
+					? { ...answer, outcome: "forgiven" }
 					: answer,
 			),
 		};
+	const isUndecided = decisions.some(
+		(found) => found?.decision === "undecided",
+	);
 	// The change goes back whatever comes of the dispute, which nobody was asked
 	// to settle yet. Its next commit gets new reviews.
-	if (isByChecks && contested.length && config.adjudication)
+	if (isByChecks && contested.length && config.adjudication && !isUndecided)
 		return { answers: before };
 	const answers = withInsistence(
 		before,
@@ -273,14 +293,13 @@ export function afterReview(
 	);
 	const { length: rounds } = answers.filter(isUnresolved);
 	const { maxDisagreementRounds: most } = config.budgets;
-	if (rounds && before.some(isSettled))
+	if (rounds && config.adjudication && !isUndecided && hasDecided(document))
 		return {
 			answers,
 			handover:
 				"The lead agent and the reviewers disagree again, although an agent with no part in the change had settled an earlier dispute.",
 		};
-	if (most === undefined || rounds < most) return { answers };
-	const isUndecided = decisions.some(Boolean);
+	if (!isUndecided && (most === undefined || rounds < most)) return { answers };
 	return {
 		answers,
 		handover: `The lead agent and the reviewers still disagree after ${rounds} round${rounds === 1 ? "" : "s"}.${isUndecided ? " An agent with no part in the change could not settle it either." : ""}`,
