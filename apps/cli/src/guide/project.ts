@@ -31,6 +31,10 @@ export const reasonOf = (
 		.split(/\s*\n\s*/)
 		.join(" ");
 
+/** For a problem on GitHub's side, or one that only its words explain. */
+export const tryLater =
+	"Fix what it says, if that is in your hands. Otherwise wait a minute.";
+
 /** Git in one folder. */
 export function gitIn(machine: Machine, cwd: string) {
 	const run = (...args: string[]) => machine.run("git", args, { cwd });
@@ -91,7 +95,8 @@ async function findFolder(walk: Walk, given: string | undefined) {
 	for (;;) {
 		answer ??= cleanPath(
 			await walk.ask(
-				"Which folder is your project in? Type its path, or drag the folder into this window:",
+				"Which folder is your project in?",
+				"Type its path, or drag the folder into this window. Then press Enter.",
 			),
 			machine,
 		);
@@ -122,8 +127,8 @@ async function readToken({ machine }: Walk): Promise<Problem | Secret> {
 		return {
 			text: "This needs the GitHub CLI, a small program by GitHub. It saves your keys on GitHub, encrypted.",
 			steps: [
-				"Install it.",
-				"Then close this window, open a new one and start the guide again, so that the new program is found.",
+				"Install it from the page.",
+				"Close this window, open a new one and start the guide again there, so that the new program is found.",
 			],
 			page: "https://cli.github.com",
 		};
@@ -210,11 +215,20 @@ export async function findProject(
 		if (!name)
 			return stdout.trim()
 				? {
-						text: "The remote called origin does not name a repository on github.com that I recognize. Give it the full address.",
+						text: "The remote called origin does not name a repository on github.com that I recognize.",
+						steps: [
+							"Give it the full address with the command below. Put in the owner and the name.",
+						],
 						commands: [remote("set-url")],
 					}
 				: {
-						text: "This project has no connection to a repository on github.com yet. Create one there, connect it, and push your project to it.",
+						text: "This project has no connection to a repository on github.com yet.",
+						place: "on GitHub's website and in another terminal window",
+						steps: [
+							"Create a repository on GitHub.",
+							"Connect your project to it with the command below. Put in its owner and name.",
+							"Push your project to it.",
+						],
 						commands: [remote("add")],
 					};
 		const push = await git.run("config", "--get-all", "remote.origin.pushurl");
@@ -267,7 +281,11 @@ export async function findProject(
 					text: `GitHub shows no repository ${name} to the account you are signed in with. Check the name, or sign in with the right account.`,
 					commands: [signIn],
 				};
-			return { text: `GitHub did not answer as expected. ${error.message}.` };
+			return {
+				text: `GitHub did not answer as expected. ${error.message}.`,
+				steps: [tryLater],
+				place: "before I try again",
+			};
 		}
 	});
 	if (!result) throw Error("No project");
@@ -327,7 +345,12 @@ export async function checkFactory(
 		"To get the latest version, stop here with Ctrl+C and run this in the factory's folder. Then start again.",
 	);
 	walk.show(`git switch ${main}\ngit pull\npnpm install --frozen-lockfile`);
-	if (!(await walk.confirm("Do you want to go on with the version you have?")))
+	if (
+		!(await walk.confirm("Do you want to go on with the version you have?", {
+			yes: "set the project up with this version",
+			no: "stop here, so that I can get the latest version first",
+		}))
+	)
 		walk.stop("Get the latest version, then start again.");
 }
 
@@ -448,7 +471,11 @@ export async function checkFolder(walk: Walk, project: Project) {
 			await fetchBranch(project);
 		} catch (error) {
 			return {
-				text: `${error instanceof Error ? error.message : error} If the repository is still empty, push your project first.`,
+				text: `${error instanceof Error ? error.message : error}`,
+				steps: [
+					"If the repository on GitHub is still empty, push your project to it first.",
+					"Otherwise fix what Git says above.",
+				],
 			};
 		}
 		const current = await currentBranch(project);
@@ -462,7 +489,8 @@ export async function checkFolder(walk: Walk, project: Project) {
 		const foreign = (await changedFiles(project)).filter(isForeign);
 		if (foreign.length)
 			return {
-				text: `Your project has changes that are not in a commit: ${shorten(foreign)}. Commit and push them first, or undo them. Then they stay apart from the factory's files.`,
+				text: `Your project has changes that are not in a commit: ${shorten(foreign)}. They have to stay apart from the factory's files.`,
+				steps: ["Commit and push these changes, or undo them."],
 			};
 		const { ahead, behind } = await distance(project);
 		if (ahead) {
@@ -481,7 +509,12 @@ export async function checkFolder(walk: Walk, project: Project) {
 			walk.warn(
 				`Your folder is ${behind} ${behind === 1 ? "commit" : "commits"} behind GitHub.`,
 			);
-			if (!(await walk.confirm("Should I bring it up to date with git pull?")))
+			if (
+				!(await walk.confirm("Should I bring it up to date with git pull?", {
+					yes: "get what is new on GitHub into your folder",
+					no: "change nothing, and stop the guide here",
+				}))
+			)
 				walk.stop("The guide needs an up-to-date folder.");
 			const pulled = await git.run(
 				"merge",
@@ -490,7 +523,10 @@ export async function checkFolder(walk: Walk, project: Project) {
 				`origin/${branch}`,
 			);
 			if (pulled.code !== 0)
-				return { text: `Git could not do that. It said: ${reasonOf(pulled)}` };
+				return {
+					text: `Git could not do that. It said: ${reasonOf(pulled)}`,
+					steps: ["Fix what Git says above."],
+				};
 		}
 		return undefined;
 	});

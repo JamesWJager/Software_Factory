@@ -57,7 +57,10 @@ type Neighbor = {
 	/** The App behind each comment, or nothing for a person's own. */
 	comments?: (AppRef | null)[];
 };
-/** What the person answers to the question that fits. */
+/**
+ * What the person answers to the question that fits. For a list, it is how the
+ * option begins, or nothing for the one that Enter takes.
+ */
 export type Answer = [
 	question: RegExp,
 	answer: string | ((world: GuideWorld) => string),
@@ -102,10 +105,12 @@ export class GuideWorld {
 	factoryChanges = "";
 	/** The commits of the factory's folder, the first one first. */
 	factoryCommits = [factoryRevision];
+	/** What a file of the factory said in the commits before its revision. */
+	readonly earlierFiles = new Map<string, string>();
 	credential: Awaited<ReturnType<Machine["checkCredential"]>> = "works";
 	runConclusion = "success";
-	/** Whether the guide just dropped what was typed before its question. */
-	isTypedDropped = false;
+	/** The log of a failed run, as the GitHub CLI shows it. */
+	failureLog = "";
 	/** What happens elsewhere each time the guide waits, one thing at a time. */
 	readonly meanwhile: (() => void)[] = [];
 	/** How the factory answers an admin's label. By default it lets it through. */
@@ -517,7 +522,6 @@ export class GuideWorld {
 				id: this.runs.length + 1,
 				status: "completed",
 				conclusion: this.runConclusion,
-				html_url: "https://github.com/acme/shop/actions/runs/7",
 			});
 			if (this.repository.visibility === "public") this.#noticeLabels();
 			return answer(undefined, 204);
@@ -552,8 +556,13 @@ export class GuideWorld {
 			return ended(place(args[1]) <= place(args[2]) ? 0 : 1);
 		if (command === "log")
 			return ended(place(args[2]) < 0 ? 128 : 0, "2027-03-01\n");
-		const [, path = ""] = args[0]?.split(":") ?? [];
-		return ended(0, readFileSync(join(this.factoryRoot, path), "utf8"));
+		const [commit, path = ""] = args[0]?.split(":") ?? [];
+		const earlier =
+			commit === factoryRevision ? undefined : this.earlierFiles.get(path);
+		return ended(
+			0,
+			earlier ?? readFileSync(join(this.factoryRoot, path), "utf8"),
+		);
 	}
 
 	readonly machine: Machine = {
@@ -570,6 +579,7 @@ export class GuideWorld {
 			if (command === "gh") {
 				if (!this.hasGh) return ended(undefined);
 				if (args[0] === "--version") return ended(0, "gh version 2");
+				if (args[0] === "run") return ended(0, this.failureLog);
 				if (args[0] === "auth")
 					return this.isSignedIn
 						? ended(0, "gho_ownertoken0123456789\n")
@@ -608,36 +618,53 @@ export class GuideWorld {
 		const show = (text = "") => {
 			this.shown.push(text);
 		};
-		const ask = async (question: string) => {
-			show(question);
-			const isSerious =
-				/create this ticket|factory start on|turn the rule|work on them|start it\?|the merge\?/.test(
-					question,
-				) || this.shown.slice(-5).some((text) => /^Finish it/.test(text));
-			if (isSerious && !this.isTypedDropped)
-				throw Error(`Something typed earlier could answer: ${question}`);
-			this.isTypedDropped = false;
-			const next = answers.shift();
-			if (!next) throw new Stopped();
-			if (!next[0].test(question))
+		const next = (question: string) => {
+			const answer = answers.shift();
+			if (!answer) throw new Stopped();
+			if (!answer[0].test(question))
 				throw Error(
-					`Expected ${next[0]}, but was asked:\n${this.shown.slice(-6).join("\n")}`,
+					`Expected ${answer[0]}, but was asked:\n${this.shown.slice(-6).join("\n")}`,
 				);
-			return typeof next[1] === "string" ? next[1] : next[1](this);
+			return typeof answer[1] === "string" ? answer[1] : answer[1](this);
+		};
+		const ask = async (question: string, hint?: string) => {
+			show(question);
+			if (hint) show(hint);
+			return next(question);
 		};
 		const terminal: Terminal = {
 			heading: show,
 			say: show,
-			steps: (texts) => texts.forEach(show),
+			todo: ({ place, steps }) => {
+				show(`Your turn, ${place}`);
+				steps.forEach(show);
+			},
 			list: (texts) => texts.forEach(show),
 			show,
 			done: (text) => show(`✓ ${text}`),
 			warn: (text) => show(`! ${text}`),
+			choose: async ({ question, options, start = 0 }) => {
+				show(question);
+				for (const { label, about } of options) {
+					show(label);
+					if (about) show(about);
+				}
+				if (/^(yes|finish)\b/i.test(options[start]?.label ?? ""))
+					throw Error(`Enter alone would say yes to: ${question}`);
+				const answer = next(question);
+				if (!answer) return start;
+				const fitting = options.flatMap(({ label }, index) =>
+					label.toLowerCase().startsWith(answer.toLowerCase()) ? [index] : [],
+				);
+				const [found, ...others] = fitting;
+				if (found === undefined || others.length)
+					throw Error(
+						`"${answer}" fits ${fitting.length} options:\n${options.map(({ label }) => label).join("\n")}`,
+					);
+				return found;
+			},
 			ask,
 			askSecret: ask,
-			dropTyped: async () => {
-				this.isTypedDropped = true;
-			},
 		};
 		let ending: "finished" | "stopped" = "finished";
 		await guide({
@@ -664,32 +691,45 @@ export const installed = [
 	".factory/installation.json",
 	workflow,
 ];
-export const suggested: Answer = [/use these choices/, ""];
+export const suggested: Answer = [/Do these choices fit/, ""];
 export const github: Answer = [/create this on GitHub/, "yes"];
+/** Opens the page of something to do, and comes back when it is done. */
+export const openPage: Answer = [/come back here/, "open"];
+export const isDone: Answer = [/come back here/, "I have"];
+/** An App that the person has already, by its ID. */
+export const ownApp = (
+	role: "engineering" | "review",
+	id: number,
+): Answer[] => [
+	[new RegExp(`Which App should be your ${role} App`), "Use another App"],
+	[new RegExp(`App ID of the ${role} App`), String(id)],
+];
 /** A new App: form, ID, key file, and its deletion. */
 export const newApp = (
 	id: number,
 	role: "engineering" | "review",
 	key: { privateKey: string },
 ): Answer[] => [
-	[/already have an? \w+ App/, ""],
-	[/open it in your browser/, ""],
-	[/Type the App ID/, String(id)],
-	[/\.pem file/, (world) => world.saveKey(role, key)],
+	[new RegExp(`Which App should be your ${role} App`), "Make a new one"],
+	openPage,
+	isDone,
+	[/What is the App ID/, String(id)],
+	[/key file of/, (world) => world.saveKey(role, key)],
 	[/delete .*pem/, "yes"],
 ];
 export const engineering = newApp(11, "engineering", engineeringKey);
 export const review = newApp(22, "review", reviewKey);
 export const claude: Answer[] = [
-	[/number/, "1"],
-	[/open it in your browser/, ""],
+	[/How do you want to pay/, "With an API key"],
+	openPage,
+	isDone,
 	[/Paste it here/, claudeKey],
 ];
 export const files: Answer = [/Should I do that/, "yes"];
 export const rule: Answer = [/create this on GitHub/, "yes"];
 export const test: Answer = [/Should I start it/, "yes"];
 /** Leaves the first ticket for another day. */
-export const later: Answer = [/number/, "3"];
+export const later: Answer = [/What do you want to do/, "Not now"];
 export const everything = [
 	suggested,
 	github,
@@ -703,12 +743,17 @@ export const everything = [
 ];
 /** All of the setup but its last step. */
 export const beforeLastStep = everything.slice(0, everything.indexOf(later));
-/** Picks an entry of a menu. */
-export const pick = (number: number): Answer => [/number/, String(number)];
+/** Picks an entry of a menu by how it begins. */
+export const pick = (label: string): Answer => [
+	/What do you want to do|How do you want to go on|What should I do/,
+	label,
+];
+/** Goes through the setup again, after one that is done. */
+export const again = pick("Go through the setup");
 /** Goes straight to the last step, after a setup that is done. */
-export const comeBack = pick(3);
+export const comeBack = pick("Go on with the last step");
 export const keepSaved: Answer[] = [
-	[/keep both/, ""],
-	[/keep both/, ""],
-	[/keep it/, ""],
+	[/keep this App/, ""],
+	[/keep this App/, ""],
+	[/keep this key/, ""],
 ];

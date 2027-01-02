@@ -60,11 +60,13 @@ import { simulate } from "../../../packages/simulation/src/index.js";
 import { guide } from "./guide/index.js";
 import { machine } from "./guide/machine.js";
 import { gitIn, repositoryOf, requireUnchanged } from "./guide/project.js";
-import { createTerminal, Stopped } from "./guide/terminal.js";
+import { Stopped } from "./guide/terminal.js";
+import { createWalk } from "./guide/walk.js";
 import {
 	applyUpgrade,
 	planUpgrade,
 	type UpgradeInput,
+	type UpgradePlan,
 } from "./upgrade/plan.js";
 import { renderLines, renderUpgrade } from "./upgrade/render.js";
 import { findMove, requirePublished } from "./upgrade/versions.js";
@@ -197,23 +199,41 @@ async function upgrade(
 		process.exitCode = 3;
 		return;
 	}
+	if (await approveUpgrade(plan)) return write(plan.digest);
+	console.log("\nNothing was written.");
+	process.exitCode = 3;
+}
+
+/** Asks for the one yes. A person at a terminal gets the same list as in the guide. */
+async function approveUpgrade(plan: UpgradePlan) {
+	const question =
+		"Should I write these files to your project now? Nothing goes to GitHub yet.";
+	const details = () => renderLines(plan);
+	if (process.stdin.isTTY && process.stdout.isTTY) {
+		const { createTerminal } = await import("./guide/screen.js");
+		return createWalk(createTerminal(), machine)
+			.approve(question, {
+				yes: "write them",
+				no: "write nothing",
+				details,
+			})
+			.catch((error) => {
+				if (!(error instanceof Stopped)) throw error;
+				return false;
+			});
+	}
 	const { ask, close } = prompter();
 	try {
 		for (;;) {
 			const answer = (
 				await ask(
-					"\nShould I write these files to your project now? Nothing goes to GitHub yet. Type yes or no, or show to see every changed line: ",
+					`\n${question} Type yes or no, or show to see every changed line: `,
 				)
 			)
 				.trim()
 				.toLowerCase();
-			if (answer === "show") console.log(`\n${renderLines(plan)}`);
-			else if (answer === "yes") return await write(plan.digest);
-			else if (answer === "no") {
-				console.log("\nNothing was written.");
-				process.exitCode = 3;
-				return;
-			}
+			if (answer === "show") console.log(`\n${details()}`);
+			else if (["yes", "no"].includes(answer)) return answer === "yes";
 		}
 	} finally {
 		close();
@@ -280,6 +300,8 @@ const commands: Record<
 				throw Error(
 					"The guide talks with a person, so it needs a terminal. For scripts, use setup, provision, doctor and uninstall",
 				);
+			// Only here, so that the jobs on GitHub Actions never load its library.
+			const { createTerminal } = await import("./guide/screen.js");
 			try {
 				await guide({
 					terminal: createTerminal(),

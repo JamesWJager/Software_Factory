@@ -30,6 +30,7 @@ import {
 } from "../../../../packages/policy/src/index.js";
 import { resolveProjectTeam } from "../../../../packages/registry/src/index.js";
 import type { Project } from "./project.js";
+import type { Option } from "./terminal.js";
 import type { Walk } from "./walk.js";
 
 type Answers = Partial<Record<SettingName, string>>;
@@ -120,8 +121,6 @@ function doings(config: ProjectConfig) {
 		? levels[config.autonomyLevel]
 		: `It works on tickets, reviews the changes and merges them into ${printable(branch)} by itself`;
 }
-const dollars = (amount: number | undefined) =>
-	amount === undefined ? "No limit" : `$${amount}`;
 /** Such as "Monday to Sunday". */
 function weekOf({ weekStartsOn = defaultWeekStart }: ProjectConfig["budgets"]) {
 	const first = weekdays.indexOf(weekStartsOn);
@@ -133,15 +132,28 @@ function weekOf({ weekStartsOn = defaultWeekStart }: ProjectConfig["budgets"]) {
 const names = (list: string[] | undefined, none: string) =>
 	list?.length ? printable(list.join(", ")) : none;
 
+/** An answer that somebody can pick, with what it means. */
+type Answer = Option & { answer: string };
 type Question = {
 	setting: SettingName;
 	label: string;
-	/** What an answer looks like, for somebody whose answer did not fit. */
-	example: string;
 	/** What somebody has to know before they can answer. */
 	advice?: string;
-};
+} & (
+	| {
+			/** All answers there are, when there are only a few. */
+			picks: Answer[];
+			example?: never;
+	  }
+	| {
+			/** What a typed answer looks like. */
+			example: string;
+			picks?: never;
+	  }
+);
 type Row = Question & {
+	/** What this choice is about, for somebody who has never seen it. */
+	about: string;
 	value: (config: ProjectConfig) => string;
 	/** What else there is to settle after the answer. */
 	followUp?: (config: ProjectConfig, branch: string) => Question | undefined;
@@ -149,69 +161,128 @@ type Row = Question & {
 const automaticMerges = (branch: string): Question => ({
 	setting: "merge-into",
 	label: "Automatic merges",
-	example: `Type ${branch} to let the factory merge, or none to merge yourself.`,
-	advice: `Level 4 alone merges nothing. This question decides whether the factory also merges its own pull requests by itself. If you allow it, nobody asks you before each merge. It merges one at a time, once the checks and reviews have passed, and looks at the result before it goes on. If one conflicts with other merged work, an agent settles that, which costs another run and new reviews within your limits. What needs a person's approval still waits for yours. Type ${branch} to allow it, or none to merge yourself.`,
+	advice:
+		"Level 4 alone merges nothing. This question decides whether the factory also merges its own pull requests by itself. It merges one at a time, once the checks and reviews have passed, and looks at the result before it goes on. If one conflicts with other merged work, an agent settles that, which costs another run and new reviews within your limits. What needs a person's approval still waits for yours.",
+	picks: [
+		{
+			label: "I merge myself",
+			about: "The factory prepares everything, and you press the button.",
+			answer: "none",
+		},
+		{
+			label: `The factory merges into ${printable(branch)} by itself`,
+			about: "Nobody asks you before each merge.",
+			answer: branch,
+		},
+	],
 });
 const weekStart: Question = {
 	setting: "week-starts-on",
 	label: "Week start",
-	example: "Type a day, such as monday.",
 	advice:
 		"If you use a Claude subscription, take the day on which Claude's own weekly limit starts again. Claude shows it under Settings > Usage. The factory always starts at 00:00 UTC, so the two can be a day or a little more apart. With a subscription, the dollars here are estimates of what the work would cost with an API key. They do not say how much of your plan is used.",
+	picks: weekdays.map((day) => ({
+		label: day.charAt(0).toUpperCase() + day.slice(1),
+		answer: day,
+	})),
 };
-/** Everything that step 1 settles, in the order the overview numbers it. */
+const yesOrNo = (yes: Option, no: Option): Answer[] => [
+	{ ...yes, answer: "yes" },
+	{ ...no, answer: "no" },
+];
+/** Everything that step 1 settles, in the order of the overview. */
 const rows: Row[] = [
 	{
 		setting: "autonomy-level",
 		label: "What it does",
+		about: "How much the factory does by itself.",
+		picks: [
+			{
+				label: "Level 1: only plan",
+				about: "It sorts and plans tickets, and writes no code.",
+				answer: "1",
+			},
+			{
+				label: "Level 2: also write the code",
+				about:
+					"Agents work on your tickets and open pull requests. Nobody reviews them but you.",
+				answer: "2",
+			},
+			{
+				label: "Level 3 (suggested): also review the code",
+				about:
+					"Other agents check each change before you see it. You decide about every merge.",
+				answer: "3",
+			},
+			{
+				label: "Level 4: also put the merges in order",
+				about:
+					"It shows which pull request comes next. You still merge, unless you allow more in the question after this one.",
+				answer: "4",
+			},
+		],
 		value: (config) => `${doings(config)} (level ${config.autonomyLevel})`,
-		example: "Type 1, 2, 3 or 4.",
 		followUp: (config, branch) =>
 			coversMerging(config) ? automaticMerges(branch) : undefined,
 	},
 	{
 		setting: "max-cost-per-ticket",
 		label: "Ticket limit",
+		about:
+			"The most that AI may cost for one ticket. When it is used up, a person takes over that ticket.",
 		value: ({ budgets }) =>
-			`${dollars(budgets.maxCostPerTicket)} of AI for one ticket`,
-		example: "Type an amount in dollars, such as 5, or none.",
+			budgets.maxCostPerTicket === undefined
+				? "No limit"
+				: `$${budgets.maxCostPerTicket} of AI for one ticket`,
+		example: "Type an amount in dollars, such as 5, or none for no limit.",
 	},
 	{
 		setting: "pause-at-daily-ai-cost",
 		label: "Daily pause",
+		about:
+			"An emergency brake. When AI has cost this much within 24 hours, all agents stop until you close the issue that says so.",
 		value: ({ breakers: { dailyAiCost } }) =>
 			dailyAiCost === undefined
 				? "None"
-				: `At ${dollars(dailyAiCost)} of AI in 24 hours, until you end it`,
-		example: "Type an amount in dollars, such as 10, or none.",
+				: `At $${dailyAiCost} of AI in 24 hours, until you end it`,
+		example: "Type an amount in dollars, such as 10, or none for no pause.",
 	},
 	{
 		setting: "max-weekly-ai-cost",
 		label: "Weekly limit",
+		about:
+			"The most for all tickets together in a week. When it is used up, tickets wait for the next week.",
 		value: ({ budgets }) =>
 			budgets.maxWeeklyAiCost === undefined
 				? "No limit"
-				: `${dollars(budgets.maxWeeklyAiCost)} of AI in a week, ${weekOf(budgets)}`,
-		example: "Type an amount in dollars, such as 15, or none.",
+				: `$${budgets.maxWeeklyAiCost} of AI in a week, ${weekOf(budgets)}`,
+		example: "Type an amount in dollars, such as 15, or none for no limit.",
 		followUp: ({ budgets }) =>
 			budgets.maxWeeklyAiCost === undefined ? undefined : weekStart,
 	},
 	{
 		setting: "max-monthly-ai-cost",
 		label: "Monthly limit",
+		about:
+			"The most for all tickets together in a month. When it is used up, tickets wait for the next month.",
 		value: ({ budgets }) =>
-			`${dollars(budgets.maxMonthlyAiCost)} of AI in a month`,
-		example: "Type an amount in dollars, such as 50, or none.",
+			budgets.maxMonthlyAiCost === undefined
+				? "No limit"
+				: `$${budgets.maxMonthlyAiCost} of AI in a month`,
+		example: "Type an amount in dollars, such as 50, or none for no limit.",
 	},
 	{
 		setting: "max-attempts",
 		label: "Attempts",
+		about: "How many failed tries one ticket gets before a person takes over.",
 		value: ({ budgets }) => `${budgets.maxAttempts}, then a person takes over`,
 		example: "Type a whole number, such as 3.",
 	},
 	{
 		setting: "disabled-agents",
 		label: "Left out",
+		about:
+			"Specialists that your project does not need, such as the one for React in a project without React. I looked at your files to suggest this.",
 		value: ({ disabledAgents }) =>
 			disabledAgents?.length
 				? `Specialists for ${names(disabledAgents, "")}`
@@ -222,6 +293,8 @@ const rows: Row[] = [
 	{
 		setting: "ci-workflows",
 		label: "Your checks",
+		about:
+			"The workflows on GitHub that test your project. The factory waits for their results before it goes on.",
 		value: ({ checks }) =>
 			names(checks?.workflows, "It looks for results once an hour"),
 		example:
@@ -230,73 +303,133 @@ const rows: Row[] = [
 	{
 		setting: "require-up-to-date",
 		label: "Merging",
+		about:
+			"Whether a pull request has to contain the latest state of your branch before it can be merged.",
+		picks: yesOrNo(
+			{
+				label: "Only when it is up to date",
+				about:
+					"Finds changes that break only together before they are merged. Each merge makes the next pull request go through its checks, paid reviews and approval again.",
+			},
+			{
+				label: "Also when it is a little behind",
+				about:
+					"Cheaper and faster. The factory finds such changes after the merge.",
+			},
+		),
 		value: ({ pullRequests }) =>
 			pullRequests?.requireUpToDate
 				? "Only pull requests that are up to date"
 				: "Also pull requests that are a little behind",
-		example: "Type yes or no.",
 	},
 	{
 		setting: "security-profile",
 		label: "Security",
+		about:
+			"Which changes always need your own approval, whatever else you chose.",
+		picks: [
+			{
+				label: "Personal",
+				about:
+					"For a project of your own. You approve changes to the factory itself, workflows, security, delivery and the database.",
+				answer: "personal",
+			},
+			{
+				label: "Team",
+				about:
+					"For a project with several people. The same, and also changes to the packages that the project uses.",
+				answer: "team",
+			},
+			{
+				label: "Enterprise",
+				about: "You approve every change.",
+				answer: "enterprise",
+			},
+			{
+				label: "Sandbox",
+				about: "For experiments you can throw away. Asks as Personal does.",
+				answer: "sandbox",
+			},
+		],
 		value: ({ securityProfile }) => `Profile ${securityProfile}`,
-		example: "Type sandbox, personal, team or enterprise.",
 	},
 	{
 		setting: "team",
 		label: "Team",
+		about: "The set of agents that work on your project.",
 		value: ({ team }) => printable(team),
 		example: "Type the name of a team, such as fullstack-typescript.",
 	},
 	{
 		setting: "show-costs",
 		label: "Show costs",
+		about: "Whether each ticket says what its work has cost so far.",
+		picks: yesOrNo(
+			{
+				label: "Show them on the ticket and its pull request",
+				about: "Everybody who can see those can read it.",
+			},
+			{
+				label: "Keep them in the factory's own records",
+				about: "Nothing about costs appears on a ticket.",
+			},
+		),
 		value: ({ showCosts }) =>
 			showCosts
 				? "On each ticket and its pull request"
 				: "Only in the factory's own records",
-		example: "Type yes or no.",
 	},
 ];
-const monthly = rows.findIndex((row) => row.setting === "max-monthly-ai-cost");
 
-const describe = (config: ProjectConfig, isNumbered: boolean) =>
-	rows
-		.map(({ label, value }, index) => {
-			const number = isNumbered ? `${String(index + 1).padStart(2)}. ` : "";
-			return `${number}${label.padEnd(15)}${value(config)}`;
-		})
-		.join("\n");
+const describe = ({ label, value }: Row, config: ProjectConfig) =>
+	`${label.padEnd(15)}${value(config)}`;
+const overview = (config: ProjectConfig) =>
+	rows.map((row) => describe(row, config)).join("\n");
 
-/** Has the person pick one choice by its number. Enter picks none. */
-async function pickRow(walk: Walk): Promise<Row | undefined> {
-	for (;;) {
-		const answer = await walk.ask(
-			"Press Enter to use these choices, or type the number of one to change it:",
-		);
-		const typed = answer.trim();
-		if (!typed) return undefined;
-		const row = /^\d+$/.test(typed) ? rows[Number(typed) - 1] : undefined;
-		if (row) return row;
-		walk.warn(
-			`Please type only a number from 1 to ${rows.length}. I ask for the new value after that. To change the monthly limit, for example, type ${monthly + 1}.`,
-		);
-	}
-}
+/** Has the person pick one choice to change. Enter alone uses all of them. */
+const pickRow = (walk: Walk, config: ProjectConfig) =>
+	walk.choose<Row | undefined>(
+		"Do these choices fit? To change one, move to it and press Enter.",
+		[
+			{
+				label: "Use these choices, and go on",
+				about:
+					"You can change them at any time later. Start this guide again for that.",
+				does: undefined,
+			},
+			...rows.map((row) => ({
+				label: describe(row, config),
+				about: row.about,
+				does: row,
+			})),
+		],
+	);
 
 /** Asks for one choice, until the answer fits or the person keeps it. */
 function change(
 	walk: Walk,
-	{ setting, label, example, advice }: Question,
+	{ setting, label, example, advice, picks }: Question,
 	config: ProjectConfig,
 	check: (config: ProjectConfig) => void,
 ) {
 	if (advice) walk.say(advice);
-	walk.say("Press Enter to keep what is in the square brackets.");
 	return askChoices(
 		config,
-		async (question) => {
-			const answer = await walk.ask(`${label}. ${question}`);
+		async (_line, { question, now }) => {
+			if (picks)
+				return walk.choose(
+					`${label}: which one do you want?`,
+					picks.map(({ answer, ...pick }) => ({
+						...pick,
+						...(answer === now && { label: `${pick.label} (as it is now)` }),
+						does: answer,
+					})),
+					now,
+				);
+			const answer = await walk.ask(
+				`${label}. ${question}`,
+				`${now === "none" ? "There is none" : `It is ${now}`} now. Press only Enter to keep that. ${example}`,
+			);
 			// People write an amount with the sign.
 			return answer.trim().replace(/^\$\s*/, "");
 		},
@@ -304,7 +437,7 @@ function change(
 			walk.warn(
 				// This names a place in a file that nobody has seen yet.
 				problem.startsWith("Invalid project configuration")
-					? `That does not fit here. ${example}`
+					? `That does not fit here. ${example ?? "Please choose again."}`
 					: problem,
 			),
 		check,
@@ -320,8 +453,7 @@ export async function settleChoices(
 ) {
 	for (;;) {
 		const isOwn = choices.isOwn();
-		walk.show(describe(choices.config, !isOwn));
-		walk.say();
+		if (isOwn) walk.show(overview(choices.config));
 		const merging = previewMerging({
 			config: choices.config,
 			projectRoot: project.root,
@@ -329,7 +461,6 @@ export async function settleChoices(
 		});
 		if (merging) {
 			walk.show(renderMerging(merging));
-			walk.say();
 		}
 		const { budgets } = choices.config;
 		if (!budgets.maxCostPerTicket)
@@ -346,22 +477,30 @@ export async function settleChoices(
 			walk.show(
 				`https://github.com/${repository}/blob/main/docs/configuration.md#limit-spending`,
 			);
-			const isEdited = await walk.orType(
-				"Press Enter to go on, or type again after you edited it:",
-				"again",
-			);
-			if (!isEdited) return;
+			const answer = await walk.choose("Do these choices fit?", [
+				{ label: "Go on with what the file says", does: "go on" },
+				{
+					label: "I have edited the file. Read it again",
+					about: "I show the choices once more after that.",
+					does: "again",
+				},
+			]);
+			if (answer === "go on") return;
 			choices.reload();
 			continue;
 		}
-		const row = await pickRow(walk);
-		if (!row) return;
+		const row = await pickRow(walk, choices.config);
+		if (!row) {
+			// The list is gone once it is answered, and somebody may look back.
+			walk.say("The factory goes by these choices:");
+			return walk.show(overview(choices.config));
+		}
 		const check = (config: ProjectConfig) => {
 			resolveProjectTeam(factoryRoot, project.root, config);
 			const target = mergeTarget(config);
 			if (target !== undefined && target !== project.branch)
 				throw Error(
-					`Only ${project.branch} works here, because it is your default branch. Type ${project.branch} or none.`,
+					`Only ${project.branch} works here, because it is your default branch.`,
 				);
 		};
 		// Each answer is kept at once, in case somebody stops at the next question.
@@ -369,7 +508,6 @@ export async function settleChoices(
 		const followUp = row.followUp?.(choices.config, project.branch);
 		if (followUp)
 			choices.replace(await change(walk, followUp, choices.config, check));
-		walk.say();
 		walk.say("These are your choices now:");
 	}
 }

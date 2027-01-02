@@ -10,6 +10,7 @@ import {
 	loadIdentity,
 	missingPermissions,
 	purposes,
+	refusalIn,
 } from "./auth.js";
 import type { GitHubRequest, Transport } from "./http.js";
 
@@ -247,11 +248,42 @@ it("names the permission that an App from before the switches lacks", async () =
 		request.method === "POST"
 			? { status: 422, headers: {}, body: { message: "Unprocessable" } }
 			: github().transport(request);
-	await expect(
-		connect(transport, { purpose: "read-switches" }),
-	).rejects.toThrow(
+	const refusal = connect(transport, { purpose: "read-switches" });
+	await expect(refusal).rejects.toThrow(
 		"The engineering App needs these repository permissions: Variables: Read-only. Add what is missing on the page of the App, and accept it where the App is installed on acme/shop.",
 	);
+	// The guide reads it back out of a job's log.
+	expect(refusalIn(`It failed. ${await refusal.catch(String)}`)).toEqual({
+		identity: "engineering",
+		state: "lacks permissions",
+		permissions: { actions_variables: "read" },
+	});
+	expect(refusalIn("Something else went wrong.")).toBeUndefined();
+	// Nobody is told to give an App more than the factory needs.
+	expect(
+		refusalIn(
+			"The review App needs these repository permissions: Administration: Read and write.",
+		),
+	).toBeUndefined();
+});
+
+it.each([
+	["not installed", { status: 404 }],
+	[
+		"suspended",
+		{
+			body: {
+				id: 99,
+				app_id: 11,
+				app_slug: "factory-engineering",
+				suspended_at: "2027-01-01T00:00:00Z",
+			},
+		},
+	],
+])("finds in the words of a job that an App is %s", async (state, installation) => {
+	const { transport } = github({ installation });
+	const said = await connect(transport).catch(String);
+	expect(refusalIn(`${said}`)).toEqual({ identity: "engineering", state });
 });
 
 it("lets nothing change a variable, and nothing else of the factory read one", () => {

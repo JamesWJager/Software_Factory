@@ -204,7 +204,11 @@ export function linesFor(config: ProjectConfig, names: SettingName[]) {
  */
 export async function askChoices(
 	base: ProjectConfig,
-	ask: (question: string) => Promise<string>,
+	/** Gets the whole question, and its parts for whoever shows them another way. */
+	ask: (
+		line: string,
+		parts: { question: string; now: string },
+	) => Promise<string>,
 	tell: (message: string) => void,
 	check: (config: ProjectConfig) => void = () => {},
 	/** Leaves out the questions somebody else asks. */
@@ -222,9 +226,11 @@ export async function askChoices(
 					? { true: "yes", false: "no" }[`${current}`]
 					: current;
 			const hint = optional ? ", or none" : "";
-			const answer = await ask(
-				`${question}${hint} [${shown ?? unset ?? "none"}]: `,
-			);
+			const now = String(shown ?? unset ?? "none");
+			const answer = await ask(`${question}${hint} [${now}]: `, {
+				question,
+				now,
+			});
 			try {
 				const next = configure(config, { [name]: answer });
 				check(next);

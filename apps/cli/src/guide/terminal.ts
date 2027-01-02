@@ -1,39 +1,56 @@
-import { createInterface } from "node:readline";
-import { styleText } from "node:util";
 import { printable } from "../../../../packages/contracts/src/index.js";
 
 /** The person ended the guide. Whatever was finished stays. */
 export class Stopped extends Error {}
+
+/** Something to choose, with what it means for somebody who has never seen it. */
+export type Option = { label: string; about?: string };
+export type Menu = {
+	question: string;
+	options: Option[];
+	/**
+	 * The option that Enter alone takes, the first one unless named. Never one
+	 * that spends, writes, deletes or merges without a yes before it.
+	 */
+	start?: number;
+};
+/** What only the person can do, somewhere else than in this window. */
+export type Todo = {
+	/** Where they do it, such as "on GitHub's website". */
+	place: string;
+	/** In order. */
+	steps: string[];
+};
 
 /** How the guide talks to a person. Tests answer in their place. */
 export type Terminal = {
 	/** Starts a new part of the walk. */
 	heading(text: string): void;
 	say(text?: string): void;
-	/** Things for the person to do, in order. */
-	steps(texts: string[]): void;
-	/** Things that belong together, in no order. */
+	/** Things for the person to do elsewhere. Never looks like a choice. */
+	todo(todo: Todo): void;
+	/** Things that belong together, and that nobody has to do. */
 	list(texts: string[]): void;
 	/** Shown exactly as it is: commands, addresses and previews. */
 	show(text: string): void;
 	done(text: string): void;
 	warn(text: string): void;
-	/** Reads one line. */
-	ask(question: string): Promise<string>;
+	/**
+	 * Lets the person pick one option, and answers with its place in the list.
+	 * Nothing that was typed before it appeared counts.
+	 */
+	choose(menu: Menu): Promise<number>;
+	/** Reads one line. The hint says what else is possible, such as only Enter. */
+	ask(question: string, hint?: string): Promise<string>;
 	/** Reads something secret without showing it. */
 	askSecret(question: string): Promise<string>;
-	/** Drops lines that were typed while nobody asked for anything. */
-	dropTyped(): Promise<void>;
 };
-
-type Input = NodeJS.ReadStream;
-type Output = NodeJS.WriteStream;
 
 /**
  * Breaks a text between words, with the later lines below the first. Names from
  * a project or from GitHub can be in it, so nothing in it controls the terminal.
  */
-export function wrap(text: string, width: number, first = "  ", rest = first) {
+export function wrap(text: string, width: number, first = "", rest = first) {
 	const lines: string[] = [];
 	let line = first;
 	let isEmpty = true;
@@ -47,6 +64,13 @@ export function wrap(text: string, width: number, first = "  ", rest = first) {
 		isEmpty = false;
 	}
 	return [...lines, line].join("\n");
+}
+
+/** Says the order in words, because a number would look like something to type. */
+export function orderOf(index: number, count: number) {
+	if (count === 1) return "";
+	if (index === 0) return "First";
+	return index === count - 1 ? "Last" : "Then";
 }
 
 /**
@@ -71,90 +95,14 @@ export function secretReader() {
 	};
 }
 
-export function createTerminal(
-	input: Input = process.stdin,
-	output: Output = process.stdout,
-): Terminal {
-	const style = (format: Parameters<typeof styleText>[0], text: string) =>
-		styleText(format, text, { stream: output });
-	const print = (text: string) => output.write(`${text}\n`);
-	const width = () => Math.min(output.columns || 80, 84);
-	const marked = (mark: string, text: string) =>
-		wrap(text, width(), `  ${mark} `, "    ");
-	return {
-		heading: (text) =>
-			print(`\n${style(["bold", "blue"], wrap(text, width(), ""))}\n`),
-		say: (text = "") => print(text && wrap(text, width())),
-		steps(texts) {
-			for (const [index, text] of texts.entries())
-				print(wrap(text, width(), `  ${index + 1}. `, "     "));
-		},
-		list(texts) {
-			for (const text of texts) print(wrap(text, width(), "  - ", "    "));
-		},
-		show: (text) =>
-			print(
-				text
-					.split("\n")
-					.map((line) => line && `    ${printable(line)}`)
-					.join("\n"),
-			),
-		done: (text) => print(marked("✓", text).replace("✓", style("green", "✓"))),
-		warn: (text) => print(style("yellow", marked("!", text))),
-		ask: (question) =>
-			new Promise((resolve, reject) => {
-				const reader = createInterface({ input, output });
-				let answer: string | undefined;
-				reader.on("SIGINT", () => reader.close());
-				// Also when the window was closed or the input ended.
-				reader.on("close", () => {
-					if (answer === undefined) {
-						output.write("\n");
-						reject(new Stopped());
-					} else resolve(answer);
-				});
-				output.write("\n");
-				reader.question(
-					`${style("bold", wrap(question, width()))} `,
-					(line) => {
-						answer = line;
-						reader.close();
-					},
-				);
-			}),
-		askSecret: (question) =>
-			new Promise((resolve, reject) => {
-				output.write(`\n${style("bold", wrap(question, width()))} `);
-				const read = secretReader();
-				const finish = (settle: () => void) => {
-					input.off("data", receive);
-					input.off("end", stop);
-					input.setRawMode(false);
-					input.pause();
-					output.write("\n");
-					settle();
-				};
-				const stop = () => finish(() => reject(new Stopped()));
-				const receive = (chunk: Buffer | string) => {
-					const { done, stopped } = read(chunk.toString());
-					if (stopped) stop();
-					else if (done !== undefined) finish(() => resolve(done));
-				};
-				// Keeps the terminal from repeating what is typed.
-				input.setRawMode(true);
-				input.on("data", receive);
-				input.on("end", stop);
-				input.resume();
-			}),
-		async dropTyped() {
-			// Answers from a file or another program wait on purpose.
-			if (!input.isTTY) return;
-			const drop = () => {};
-			input.on("data", drop);
-			input.resume();
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			input.off("data", drop);
-			input.pause();
-		},
-	};
+/**
+ * Finds the one option that somebody means who types instead of using the arrow
+ * keys, such as "yes". Anything less clear means none.
+ */
+export function optionFor(typed: string, options: Option[]) {
+	const start = typed.trim().toLowerCase();
+	const fitting = options.flatMap(({ label }, index) =>
+		start && label.toLowerCase().startsWith(start) ? [index] : [],
+	);
+	return fitting.length === 1 ? fitting[0] : undefined;
 }

@@ -68,8 +68,7 @@ async function checkAfterFailure(walk: Walk, project: Project, error: Error) {
 	const isOn = await isRuleOn(project).catch(whenAway);
 	if (isOn === false) {
 		walk.say("The rule is still off. You can turn it on yourself:");
-		walk.show(rules);
-		walk.steps(ruleSteps("Active"));
+		walk.explain({ steps: ruleSteps("Active"), page: rules });
 		return [`${isOff} ${comeBack}`];
 	}
 	walk.say(
@@ -116,7 +115,12 @@ export async function offerRule(
 			);
 			return [`${isOff} Go through the setup again, and then I offer it.`];
 		}
-		if (!(await walk.decide(`Should I turn the rule "${rulesetName}" on now?`)))
+		if (
+			!(await walk.confirm(`Should I turn the rule "${rulesetName}" on now?`, {
+				yes: `turn it on. From now on it holds back every pull request into ${project.branch} until the factory has reported on it`,
+				no: "leave it off for now. That can be done another day",
+			}))
+		)
 			return [`${isOff} ${comeBack}`];
 		// The question may have waited for hours.
 		if ((await read()).digest !== plan.digest) {

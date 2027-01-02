@@ -84,6 +84,25 @@ it.concurrent("validates good YAML and fails closed on invalid YAML through the 
 	expect(invalid.stderr).not.toContain("sk-ant");
 });
 
+it.concurrent("loads what draws the guide for nothing that runs on GitHub Actions", async () => {
+	const refuse = `data:text/javascript,${encodeURIComponent(
+		'import { registerHooks } from "node:module"; registerHooks({ resolve(name, context, next) { if (name.startsWith("@clack/")) throw Error("loaded " + name); return next(name, context); } });',
+	)}`;
+	const options = ["--import", refuse];
+	const actions = join(dirname(cli), "../../actions/src/main.js");
+	for (const [args, program] of [
+		[["validate"], cli],
+		[["provider-version"], actions],
+	] as const) {
+		const { status, stderr } = await start([...args], {}, options, program);
+		expect(stderr).toBe("");
+		expect(status).toBe(0);
+	}
+	// The check can fail.
+	const screen = join(dirname(cli), "guide/screen.js");
+	expect((await start([], {}, options, screen)).stderr).toContain("loaded");
+});
+
 it.concurrent("discovers a disposable repository without running its test script", async () => {
 	const repo = join(workspace, "consumer");
 	mkdirSync(repo);

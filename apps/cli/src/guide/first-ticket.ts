@@ -11,7 +11,7 @@ import {
 	ticketPage,
 	whenAway,
 } from "./tickets.js";
-import type { Walk } from "./walk.js";
+import type { Offer, Walk } from "./walk.js";
 
 type Draft = { title: string; body: string };
 type Start = {
@@ -59,9 +59,9 @@ async function suggestTicket({ git, branch }: Project) {
 }
 
 async function writeTicket(walk: Walk): Promise<Draft> {
-	const askFor = async (question: string) => {
+	const askFor = async (question: string, hint: string) => {
 		for (;;) {
-			const answer = (await walk.ask(question)).trim();
+			const answer = (await walk.ask(question, hint)).trim();
 			if (answer) return answer;
 			walk.warn("This needs a few words.");
 		}
@@ -70,21 +70,27 @@ async function writeTicket(walk: Walk): Promise<Draft> {
 		"Choose something small, such as one page, one text or one button. Then it is cheap, and you see quickly whether everything works.",
 	);
 	const title = await askFor(
-		"What should be different afterwards? One short sentence:",
+		"What should be different afterwards?",
+		"One short sentence. It becomes the title of the ticket.",
 	);
 	const criteria = [
-		await askFor("How can anybody see that it is done? Type one point:"),
+		await askFor(
+			"How can anybody see that it is done?",
+			"Type one point. The agents check their work against it. I ask for more points after that.",
+		),
 	];
 	for (;;) {
 		const next = await walk.ask(
-			"Type another point, or press Enter if that is all:",
+			"Is there another point?",
+			"Type it, or press only Enter if that is all.",
 		);
 		if (!next.trim()) break;
 		criteria.push(next.trim());
 	}
 	const notes = (
 		await walk.ask(
-			"Is there anything else an agent should know? Press Enter if not:",
+			"Is there anything else an agent should know?",
+			"Type it, or press only Enter if not.",
 		)
 	).trim();
 	return {
@@ -102,7 +108,8 @@ async function pickTicket(walk: Walk, { client }: Project) {
 	for (;;) {
 		const answer = (
 			await walk.ask(
-				"Type the number of the ticket, or press Enter to go back:",
+				"Which ticket should it be?",
+				"Type its number, as GitHub shows it, such as 12. Or press only Enter to go back.",
 			)
 		).trim();
 		if (!answer) return undefined;
@@ -205,8 +212,12 @@ async function startNew(start: Start, draft: Draft) {
 		`I create it with the label ${authorizingLabel}, and the factory starts on it. ${spending(config)}`,
 	);
 	if (
-		!(await walk.decide(
+		!(await walk.confirm(
 			"Should I create this ticket and let the factory start?",
+			{
+				yes: "create it and start. From here on it can cost money",
+				no: "go back to the list. Nothing is created",
+			},
 		))
 	)
 		return undefined;
@@ -233,7 +244,12 @@ async function startExisting(start: Start) {
 		walk.say(
 			`I give it the label ${authorizingLabel}, and the factory starts on it. ${spending(config)}`,
 		);
-		if (!(await walk.decide(`Should the factory start on #${number}?`)))
+		if (
+			!(await walk.confirm(`Should the factory start on #${number}?`, {
+				yes: "start. From here on it can cost money",
+				no: "go back to the list. Nothing starts",
+			}))
+		)
 			return undefined;
 		// Somebody can change it while the person reads.
 		ticket = await read();
@@ -284,47 +300,48 @@ export async function chooseTicket(
 	const others = open.filter(
 		({ number, pull_request }) => !pull_request && !begun.includes(number),
 	);
-	type Way = { text: string; go?: () => Promise<number | undefined> };
-	const follow: Way[] = [
-		// The latest ones, because the menu takes one digit.
-		...begun.slice(-5).map((ticket) => ({
-			text: `Follow #${ticket}, which is approved or under way already`,
-			go: async () => ticket,
-		})),
-	];
-	const begin: Way[] = [
+	type Go = () => Promise<number | undefined>;
+	const follow: Offer<Go>[] = begun.map((ticket) => ({
+		label: `Follow #${ticket}`,
+		about:
+			"It is approved or under way already. I only watch it here, and say when it is your turn.",
+		does: async () => ticket,
+	}));
+	const begin: Offer<Go>[] = [
 		...(suggestion
 			? [
 					{
-						text: `Start a small ticket that I suggest: "${suggestion.title}"`,
-						go: () => startNew(start, suggestion),
+						label: `Start the suggested small ticket: "${suggestion.title}"`,
+						about: "I show you every word of it and what it may cost first.",
+						does: () => startNew(start, suggestion),
 					},
 				]
 			: []),
 		{
-			text: "Start a small ticket of your own. I ask you for it, and write it down",
-			go: async () => startNew(start, await writeTicket(walk)),
+			label: "Start a small ticket of your own",
+			about: "I ask you a few questions, and write it down for you.",
+			does: async () => startNew(start, await writeTicket(walk)),
 		},
 		...(others.length
 			? [
 					{
-						text: "Start a ticket that is on GitHub already",
-						go: () => startExisting(start),
+						label: "Start a ticket that is on GitHub already",
+						about: "I ask for its number, and show you what it says first.",
+						does: () => startExisting(start),
 					},
 				]
 			: []),
 	];
-	const ways: Way[] = [
-		...follow,
-		...(onlyBegun ? [] : begin),
-		{ text: "Not now" },
-	];
 	for (;;) {
-		const answer = await walk.choose(
-			"What do you want to do?",
-			ways.map(({ text }) => text),
-		);
-		const go = ways[answer]?.go;
+		const go = await walk.choose<Go | undefined>("What do you want to do?", [
+			...follow,
+			...(onlyBegun ? [] : begin),
+			{
+				label: "Not now",
+				about: "Nothing starts. I say how to go on with this later.",
+				does: undefined,
+			},
+		]);
 		if (!go) return undefined;
 		try {
 			const ticket = await go();
