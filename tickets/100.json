@@ -2,21 +2,34 @@
 	"version": 1,
 	"record": {
 		"ticket": 100,
-		"state": "needs-triage",
+		"state": "ready-for-agent",
 		"authorizedBy": "JamesWJager",
-		"handled": []
+		"handled": [
+			"triage:actions-53329571121-1"
+		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "78f18e5080939e29-0",
+			"operation": {
+				"type": "set-state",
+				"state": "ready-for-agent"
+			},
+			"at": "2027-01-02T17:08:37.254Z"
+		},
+		{
+			"id": "78f18e5080939e29-1",
+			"operation": {
+				"type": "schedule",
+				"task": "implement"
+			},
+			"at": "2027-01-02T17:08:37.254Z"
+		}
+	],
 	"authorized": {
 		"grant": "41563202891",
 		"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
 		"reported": true
 	},
-	"scheduled": {
-		"operation": {
-			"type": "schedule",
-			"task": "triage"
-		},
-		"at": "2027-01-02T17:08:07.382Z"
-	}
+	"assessedGrant": "41563202891"
 }

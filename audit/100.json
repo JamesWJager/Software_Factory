@@ -1,0 +1,15 @@
+{
+	"version": 1,
+	"ticket": 100,
+	"entries": [
+		{
+			"type": "event",
+			"at": "2027-01-02T17:08:37.254Z",
+			"event": "triaged",
+			"id": "triage:actions-53329571121-1",
+			"by": "JamesWJager",
+			"from": "needs-triage",
+			"to": "ready-for-agent"
+		}
+	]
+}
