@@ -209,7 +209,7 @@ At [autonomy level 4](configuration.md#see-the-order-of-merges), the factory sho
 - **What it can wait for:** a person's approval, the project's checks, another look by the factory, a correction, a conflict that an agent settles, an [update](#keeping-pull-requests-up-to-date), a person who has to take over its ticket, a [pause](security.md#pauses), another merge that is not verified yet, a [switch](delivery.md#stop-one-kind-of-work) that is off, and a branch rule that is missing or does not fit. If the factory merges itself, it also waits for the checks of the latest commit on the default branch, whoever put it there. The comment names all that apply. While merges are paused, only the repair keeps its turn.
 - **After a merge:** the others wait until the checks on the default branch have ended. If nothing shows whether the result works, they wait until somebody has looked at it and closed its ticket.
 - **When it is behind the default branch:** the comment says so on the one that is next, and where pull requests have to be up to date, on the first ten in line. With [`requireUpToDate`](configuration.md#choose-whether-pull-requests-must-be-up-to-date), the factory updates the one that is next here first, and one that is up to date already can go ahead of it. Without the setting, being behind holds nothing back.
-- **When it conflicts with the default branch:** where the factory merges by itself, it finds out when the turn comes, and [an agent settles it](#when-a-pull-request-is-behind-or-conflicts). Where people merge and pull requests need not be up to date, GitHub shows the conflict on the pull request, and the comment does not.
+- **When it conflicts with the default branch:** where the factory merges by itself, it finds out when the turn comes, and [an agent settles it](#when-a-pull-request-is-behind-or-conflicts). Where people merge and pull requests need not be up to date, this comment does not mention it. [A comment of its own](#when-a-finished-pull-request-conflicts) does.
 - **When it changes:** the comment is brought up to date each time the factory starts, which is at least once an hour. GitHub tells nobody about such a change. If GitHub does not let the factory read the switch, it counts as off and the comment says so.
 - **At a lower level:** no comment appears. The check `Factory / merge-eligibility` says that the level leaves the merge to people.
 
@@ -274,6 +274,16 @@ For an update of the factory itself, [the guide does all of this](installation.m
 
 [Who counts](security.md#clearances), and [why it works this way](adr/0016-clearances.md).
 
+### When a finished pull request conflicts
+
+This is about projects where people merge, which is every project without `pullRequests.mergeInto` at autonomy level 4, and where [`requireUpToDate`](configuration.md#choose-whether-pull-requests-must-be-up-to-date) is off. A finished pull request can then come into conflict with the default branch, and GitHub blocks its merge. It counts as finished when it is `ready-to-merge` or `needs-approval`.
+
+The factory then writes one comment on the pull request. It says that both sides changed the same lines, and asks a person to merge the default branch into the branch of the pull request and resolve the conflicts. The checks and reviews then start again. No agent starts, so this costs no model use.
+
+- **Once for each commit:** later events add nothing. A new commit that conflicts again gets its own comment, once it is finished.
+- **When GitHub does not know yet:** GitHub works out in the background whether there is a conflict. Until it says so, the factory says nothing, and asks again the next time it starts, which is at least once an hour.
+- **While merges are paused:** the comment appears all the same, because people can still merge.
+
 ### Keeping pull requests up to date
 
 This happens only in projects that [ask for it](configuration.md#choose-whether-pull-requests-must-be-up-to-date) with `pullRequests.requireUpToDate`. When the default branch moves on, the factory merges its latest commit into a finished pull request. The checks, the reviews and, where needed, a human's approval then start again, because nothing that was decided before covers the new commit. An update does not count as an attempt of the author.
@@ -287,7 +297,7 @@ This happens only in projects that [ask for it](configuration.md#choose-whether-
 
 The factory notices that the default branch moved when checks end on it, or within an hour.
 
-Without the setting, and where people merge, a pull request that conflicts with the default branch stays as it is. The factory tells nobody. GitHub shows the conflict on the pull request and blocks its merge, and a human resolves it there. The checks and reviews then start again. Where the factory merges by itself, [an agent does that](#when-a-pull-request-is-behind-or-conflicts).
+Without the setting, and where people merge, [a person resolves conflicts](#when-a-finished-pull-request-conflicts). Where the factory merges by itself, [an agent does that](#when-a-pull-request-is-behind-or-conflicts).
 
 Once a ticket is with a human, in `ready-for-human`, a push alone starts nothing. Add `ready-for-agent` yourself when you want the factory to go on.
 
