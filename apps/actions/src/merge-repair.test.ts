@@ -135,6 +135,17 @@ it("holds a repair back like any other change once the broken work is fine some 
 	expect(said(world, repair.number)[0]).toContain("**Pause:**");
 });
 
+it("holds a repair back once the owner closed the ticket of the broken work", async () => {
+	const world = await broken();
+	turnOn(world, false);
+	const repair = await doRepair(world);
+	world.github.close(7, "owner");
+	turnOn(world, true);
+	await world.tell("schedule");
+	expect(asked(world)).toHaveLength(1);
+	expect(said(world, repair.number)[0]).toContain("**Pause:**");
+});
+
 it("puts a repair before the others while the project's limit for failed merges is not reached", async () => {
 	const world = await broken({ breakers: { failedVerifications: 9 } });
 	const { pull, waiting, notice } = world;

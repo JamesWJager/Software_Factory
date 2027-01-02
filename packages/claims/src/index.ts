@@ -39,7 +39,7 @@ import {
 	type Transition,
 	transition,
 } from "../../lifecycle/src/index.js";
-import { coversMerging } from "../../policy/src/index.js";
+import { coversMerging, mergeTarget } from "../../policy/src/index.js";
 import type { TriageDecision } from "../../routing/src/index.js";
 import {
 	factOf,
@@ -1723,12 +1723,11 @@ export function ticketOrchestrator(options: {
 		const found: number[] = [];
 		const open = await tracker.open();
 		for (const ticket of ticketsIn(snapshot)) {
+			// Whoever closed a ticket decided about it.
+			if (!open.includes(ticket)) continue;
 			const { document } = await load(snapshot, ticket);
 			const { state, mergeCommit } = document?.record ?? {};
-			if (!mergeCommit || state === "completed") continue;
-			// Whoever may decide about a ticket does so by closing it.
-			if (open.includes(ticket) || !(await merges.hasPersonClosed(ticket)))
-				found.push(ticket);
+			if (mergeCommit && state !== "completed") found.push(ticket);
 		}
 		return found;
 	}
@@ -2126,10 +2125,10 @@ export function ticketOrchestrator(options: {
 		ticket: number,
 	): Promise<ScheduledWork | undefined> {
 		await releaseExpired(ticket);
-		await merges.keepOpen(ticket);
 		await carryOut(ticket);
 		// One finding can hide another, such as a push before a merge.
 		for (let round = 0; round < 5; round++) {
+			await merges.noteClosing(ticket);
 			const { document } = await load(await store.snapshot(), ticket);
 			if (!document || document.record.state === "completed") return;
 			const { missed: event } = await compare(document);
@@ -2250,6 +2249,7 @@ export function ticketOrchestrator(options: {
 		now,
 		policy,
 		isCovered: coversMerging(config),
+		mergesItself: mergeTarget(config) !== undefined,
 		update,
 		saveAnyway,
 		advance,
@@ -2291,7 +2291,7 @@ export function ticketOrchestrator(options: {
 			await carryOutUnlessHeld(about[0].ticket);
 		},
 		findOwnMerge: merges.findOwn,
-		hasPersonClosed: merges.hasPersonClosed,
+		hasPersonDecided: merges.hasPersonDecided,
 		beginUpdate,
 		refuseUpdate,
 		returnConflict,

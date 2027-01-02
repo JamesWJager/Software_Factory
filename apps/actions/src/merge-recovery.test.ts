@@ -206,7 +206,12 @@ it("tells the owner about such a merge also when they closed its ticket before",
 	later(world);
 	await world.tell("schedule");
 	expect(github.said(7).join("\n")).toContain("nothing shows for sure");
+	// What they did before they knew does not count, so they get it once more.
+	await world.tell("schedule");
+	expect(github.issues.get(7)?.state).toBe("open");
+	expect(slot(world)).toMatchObject({ isStuck: true });
 	expect(asked(world)).toHaveLength(1);
+	github.close(7, "owner");
 	await world.tell("schedule");
 	expect(audited(world, 7).at(-1)).toMatchObject({
 		outcome: "settled-by-person",

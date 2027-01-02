@@ -138,8 +138,11 @@ export const waitsFor = (
 	// A repair may be what it takes to get a result.
 	unverified.filter(({ isRunning }) => isRunning || !isRepair);
 
-/** After this long, the Git host is asked again for a merge that it refused. */
-const refusalLasts = 3_600_000;
+/**
+ * After this long, the Git host is asked again for a merge that it refused. It
+ * is a little less than the hour between two starts that nothing else causes.
+ */
+const refusalLasts = 50 * 60_000;
 
 /** Whether the last attempt to merge exactly this said no not long ago. */
 const isRefused = (

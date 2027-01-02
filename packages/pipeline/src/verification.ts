@@ -54,8 +54,7 @@ export function verificationSteps(options: {
 	async function verify(ticket: number, runId: string): Promise<string> {
 		const { record, verifications, open } = await factory.read(ticket);
 		if (!record?.mergeCommit) return `#${ticket} has no merge to verify`;
-		if (!open && (await factory.hasPersonClosed(ticket)))
-			return `#${ticket} was closed by a person`;
+		if (!open) return `#${ticket} was closed by a person`;
 		const { mergeCommit, head, state } = record;
 		const isFirst = state === "verifying";
 		if (!isFirst && state !== "ready-for-human")

@@ -136,6 +136,18 @@ export const ticketDocumentSchema = z.strictObject({
 		.optional(),
 	/** It repairs the development branch, so its merge must stay possible. */
 	isRepair: z.literal(true).optional(),
+	/** Who ended the wait for the result of a merge, by closing the ticket. */
+	released: z
+		.strictObject({
+			/** The merge: its commit, or its plan while nobody knows more. */
+			about: z.string(),
+			/** Names the moment when it was closed. */
+			closing: z.string(),
+			by: z.string().optional(),
+			/** They did it before they were asked, so it does not count. */
+			isTooEarly: z.literal(true).optional(),
+		})
+		.optional(),
 	/** The tickets whose merges it repairs. */
 	repairs: z.array(z.number().int().positive()).optional(),
 	/** Digest of the settings and the team that the last decision went by. */

@@ -197,7 +197,7 @@ it("lets the factory merge only after a yes of its own, into the default branch"
 		"These are your choices now:",
 	);
 	expect(allowed).toContain("merges them into main by itself (level 4)");
-	expect(allowed).toContain("YOU LET THE FACTORY MERGE INTO main BY ITSELF");
+	expect(allowed).toContain("You let the factory merge into main by itself");
 	expect(withdrawn).toContain("You still merge (level 4)");
 	expect(world.read(".git/software-factory-draft.yml")).not.toContain(
 		"mergeInto",

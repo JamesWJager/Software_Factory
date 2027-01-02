@@ -89,21 +89,12 @@ export function mergeSteps(options: {
 			return `Nothing came of the merge of ${named(merging)}`;
 		}
 		// Nobody can have looked before the ticket said what to look for.
-		if (isStuck && (await hasPersonDecided(ticket))) {
+		if (isStuck && (await factory.hasPersonDecided(ticket))) {
 			await factory.settleMerge(merging, { kind: "settled-by-person" });
 			return `A person settled the merge of ${named(merging)}`;
 		}
 		await factory.settleMerge(merging, found);
 		return `Nobody knows what became of the merge of ${named(merging)}: ${found.why}`;
-	}
-
-	/** Somebody with the authority to handed the ticket back, or closed it. */
-	async function hasPersonDecided(ticket: number) {
-		const { record } = await factory.read(ticket);
-		return (
-			record?.state !== "ready-for-human" ||
-			(await factory.hasPersonClosed(ticket))
-		);
 	}
 
 	/** Tries the one that is next. `isDone` says that no other may follow now. */

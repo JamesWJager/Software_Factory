@@ -1,7 +1,9 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { reviewed } from "../../../tests/support/factory-world.js";
 import {
 	afterPlan,
+	another,
 	asked,
 	audited,
 	merging,
@@ -73,10 +75,53 @@ it("waits for the checks of a merge also when the owner closed its ticket", asyn
 	expect(github.issues.get(7)?.state).toBe("closed");
 	expect(asked(world)).toHaveLength(1);
 	expect(said(world, world.second.number)[0]).toContain("have not ended");
-	// Nothing shows whether it works, and the owner vouched for it.
+	// A check without a result can still get one, for a while.
 	afterFirstMerge(world, { conclusion: "cancelled" });
+	// What the owner decided counts, also when they lose their access later.
+	github.permissions.delete("owner");
 	await world.tell("schedule");
+	expect(asked(world)).toHaveLength(1);
+	const ticket = world.records(7);
+	github.record("tickets/7.json", {
+		...ticket,
+		waiting: { ...ticket.waiting, since: "2026-01-01T00:00:00.000Z" },
+	});
+	await world.tell("schedule");
+	expect(github.issues.get(7)?.state).toBe("closed");
 	expect(asked(world)).toHaveLength(2);
+});
+
+it("opens a ticket again that words in a commit closed, without calling for a person", async () => {
+	const world = await one();
+	const { github } = world;
+	github.checksOf = () => [{ name: "ci", ...pending }];
+	const mergeCommit = world.merge();
+	github.close(7, "owner", mergeCommit);
+	await world.tell("schedule");
+	expect(github.issues.get(7)?.state).toBe("open");
+	expect(world.labels()).toEqual(["verifying"]);
+	expect(github.said(7).join("\n")).not.toContain("A human has to take over");
+});
+
+it("leaves tickets alone that were closed before the project let the factory merge", async () => {
+	const world = await one({ autonomyLevel: 3 });
+	const { github, checkout } = world;
+	github.checksOf = () => [{ name: "ci", ...pending }];
+	world.merge();
+	await world.tell("schedule");
+	github.close(7, "reporter");
+	await world.tell("schedule");
+	const path = `${checkout}/.factory/config.yml`;
+	writeFileSync(
+		path,
+		`${readFileSync(path, "utf8").replace("autonomyLevel: 3", "autonomyLevel: 4")}\npullRequests:\n  mergeInto: main\n`,
+	);
+	github.checksOf = () => [{ name: "ci" }];
+	const second = await another(world, 3);
+	turnOn(world, true);
+	await world.tell("schedule");
+	expect(github.issues.get(7)?.state).toBe("closed");
+	expect(second.merged).toBe(true);
 });
 
 it("does not merge into another branch to which somebody moves the pull request meanwhile", async () => {

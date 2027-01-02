@@ -197,8 +197,8 @@ This happens only where the owner [allows it](configuration.md#let-the-factory-m
 4. **It asks GitHub** to merge exactly this commit, with a merge commit. GitHub enforces the branch rule as for anybody else.
 5. **It checks the result** [like any other merge](#after-a-merge). Until that has ended, nothing else is merged. The ticket closes only then.
 
-- **A merge by a person counts too:** the factory waits for its checks. The same is true for any other commit on the default branch. If checks fail on a commit that did not come from a ticket, the factory merges only repairs until they pass.
-- **The ticket stays open until the result is checked:** if its author or a commit closes it before that, the factory opens it again. Somebody with write access can close it by hand. That says that the work is fine when no check gives a result. Checks that are still running or failed hold the others back all the same.
+- **A merge by a person counts too:** the factory waits for its checks. The same is true for any other commit on the default branch. If checks fail on a commit that did not come from a ticket, the factory merges only repairs until they pass there or on a later commit. A commit on which no checks run holds nothing back.
+- **The ticket stays open until the result is checked:** if its author or a commit closes it before that, the factory opens it again. Somebody with write access can close it by hand. That says that the work is fine although no check gives a result. The others still wait while a check can give one, for [as long as for any merge](#after-a-merge), and while one has failed.
 - **When the ticket was edited:** the work was approved for other words, so the factory does not merge it. Put the old words back, or add `ready-for-agent` again. Then the change gets new reviews against the new words.
 - **When one cannot be merged:** the comment on the pull request says why, such as a conflict, a rule, or something that GitHub does not show the factory. The others go ahead. The factory tries again when something happens on the pull request or its ticket, when the default branch changes, or after about an hour.
 - **When GitHub's answer gets lost:** nothing else is merged until it is clear what happened. The factory looks at the pull request and the default branch. If the merge went through, it checks the result. If 15 minutes later GitHub still shows that nothing was merged, it decides anew, and never repeats the old request. The same happens when a job was stopped halfway.
@@ -256,7 +256,7 @@ The factory closes a ticket only when the project's checks passed on the merged 
 - When nothing shows whether the merge works, because no checks ran, a required one was skipped, there is no result after a day, or the merge is no longer on the development branch, a human decides. The factory does not close the ticket.
 - What the checks said stays in the factory's records, also after a repair.
 
-A ticket that a person closed stays the way they closed it.
+A ticket that a person closed stays the way they closed it. Where the factory merges by itself, [that takes write access](#merges-by-the-factory) until the merge is checked.
 
 ### Pull requests and checks
 

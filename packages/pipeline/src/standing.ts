@@ -12,7 +12,7 @@ import {
 	problemWith,
 } from "../../policy/src/index.js";
 import { type MayStart, switchFor } from "../../switches/src/index.js";
-import { judgeChecks } from "./gate.js";
+import { canStillWait, judgeChecks } from "./gate.js";
 import type { ResultReader } from "./verification.js";
 
 /** What the Git host requires before a merge into the default branch. */
@@ -69,7 +69,10 @@ export const operationsForMerge = ["review", "merge"] as const;
 /** Finds what the project itself lacks for a merge, whichever is next. */
 export function standingSteps(options: {
 	config: ProjectConfig;
-	factory: Pick<ReturnType<typeof ticketOrchestrator>, "findOwnMerge">;
+	factory: Pick<
+		ReturnType<typeof ticketOrchestrator>,
+		"findOwnMerge" | "waitForChecks"
+	>;
 	pulls: TargetReader;
 	results: ResultReader;
 	rule: RuleReader;
@@ -129,10 +132,16 @@ export function standingSteps(options: {
 		const isFine = !checks.length || state === "passed" || state === "none";
 		if (isFine) return () => [];
 		const own = await factory.findOwnMerge(latest);
-		// Without a result, whoever closed the ticket of that merge vouched for it.
-		if (own && (own.isJudged || state === "incomplete")) return () => [];
+		if (own?.isJudged) return () => [];
+		// Whoever closed the ticket of a merge vouched for what gives no result.
+		if (
+			own &&
+			state !== "failed" &&
+			!(await canStillWait(factory, own.ticket, latest, state))
+		)
+			return () => [];
 		const because = {
-			pending: `the checks of its latest commit ${latest} have not ended yet.`,
+			pending: `the checks of its latest commit ${latest} have not ended yet. If one never ends, cancel it, or merge the next pull request yourself.`,
 			failed: `these checks failed on its latest commit ${latest}: ${failed.map(({ name }) => name).join(", ")}. Merges go on once they pass, or once a newer commit passes them.`,
 			incomplete: `these checks gave no result on its latest commit ${latest}: ${incomplete.join(", ")}. Run them again, or merge the next pull request yourself.`,
 		}[state];
