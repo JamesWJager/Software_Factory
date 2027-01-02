@@ -12,15 +12,7 @@
 			"run:actions-53329644385-1:published"
 		]
 	},
-	"pending": [
-		{
-			"id": "cost-49e5b5b2d33b77f0",
-			"operation": {
-				"type": "show-cost"
-			},
-			"at": "2027-01-02T17:16:42.356Z"
-		}
-	],
+	"pending": [],
 	"authorized": {
 		"grant": "41563202891",
 		"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
