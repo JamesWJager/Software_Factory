@@ -106,8 +106,20 @@
 				"at": "2027-01-02T17:09:15.976Z",
 				"until": "2027-01-02T19:59:15.976Z",
 				"limits": {
-					"runtimeSeconds": 4500,
-					"aiCost": 5
+					"aiCost": 5,
+					"runtimeSeconds": 4500
+				},
+				"settled": {
+					"outcome": "succeeded",
+					"usage": {
+						"tokens": 1701502,
+						"requests": 18,
+						"aiCost": 0.8329315000000002,
+						"infrastructureCost": 0,
+						"generatedTickets": 0
+					},
+					"estimated": true,
+					"at": "2027-01-02T17:16:42.351Z"
 				}
 			}
 		]

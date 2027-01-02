@@ -96,6 +96,31 @@
 			"instructionsDigest": "59598a193f6d24b1d02da3a958574c52abbb69fe4d0194f2963a3899d475393f",
 			"promptDigest": "417d67d3aa535c30313da71a99c44e067d422bb1e03e2a46645d8fc5a73f6172",
 			"contentDigest": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-02T17:16:42.356Z",
+			"event": "published",
+			"id": "run:actions-53329644385-1:published",
+			"runId": "actions-53329644385-1",
+			"from": "in-progress",
+			"to": "in-review",
+			"pullRequest": 117,
+			"revision": "86434c34c60b7089694f21a9a75af885d30ae94b"
+		},
+		{
+			"runId": "actions-53329644385-1",
+			"outcome": "succeeded",
+			"usage": {
+				"tokens": 1701502,
+				"requests": 18,
+				"aiCost": 0.8329315000000002,
+				"infrastructureCost": 0,
+				"generatedTickets": 0
+			},
+			"estimated": true,
+			"type": "run-ended",
+			"at": "2027-01-02T17:16:42.356Z"
 		}
 	]
 }

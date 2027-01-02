@@ -2,15 +2,42 @@
 	"version": 1,
 	"record": {
 		"ticket": 100,
-		"state": "in-progress",
-		"runId": "actions-53329644385-1",
+		"state": "in-review",
+		"pullRequest": 117,
+		"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
 		"authorizedBy": "JamesWJager",
 		"handled": [
 			"triage:actions-53329571121-1",
-			"claim:actions-53329644385-1"
+			"claim:actions-53329644385-1",
+			"run:actions-53329644385-1:published"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "fc1eba214dac6dd2-0",
+			"operation": {
+				"type": "set-state",
+				"state": "in-review"
+			},
+			"at": "2027-01-02T17:16:42.356Z"
+		},
+		{
+			"id": "fc1eba214dac6dd2-1",
+			"operation": {
+				"type": "schedule",
+				"task": "review",
+				"head": "86434c34c60b7089694f21a9a75af885d30ae94b"
+			},
+			"at": "2027-01-02T17:16:42.356Z"
+		},
+		{
+			"id": "cost-49e5b5b2d33b77f0",
+			"operation": {
+				"type": "show-cost"
+			},
+			"at": "2027-01-02T17:16:42.356Z"
+		}
+	],
 	"authorized": {
 		"grant": "41563202891",
 		"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
@@ -20,6 +47,12 @@
 	"workers": [
 		"general"
 	],
+	"reviews": [],
+	"delivered": {
+		"runId": "actions-53329644385-1",
+		"agent": "general"
+	},
+	"answers": [],
 	"scheduled": {
 		"operation": {
 			"type": "schedule",
