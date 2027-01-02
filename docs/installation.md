@@ -27,24 +27,37 @@ Then start the guide in that folder, with the path of your project:
 pnpm guide ../my-project
 ```
 
-It first checks that both folders are clean and up to date. Then it goes through eight steps:
+The guide needs a real terminal window. You meet two kinds of things in it:
+
+- **A question with a list.** You choose here. Move with the arrow keys and press Enter, or type how the option begins. Each option says what it does or what follows from it. Enter alone never says yes to anything.
+- **A box that starts with "Your turn".** You do that somewhere else, mostly on GitHub's website. The box says where, and what comes first and last. Then you come back and choose "I have done it".
+
+The guide first checks that both folders are clean and up to date. Then it goes through eight steps, and begins each one with what you do in it:
 
 | Step | What happens |
 | --- | --- |
-| 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter to use all of it, or type the number of a choice to change that one |
+| 1. Choices | It suggests level 3 and spending limits, and shows what it found in your project. Press Enter to use all of it, or move to a choice and press Enter to change it. The one that is marked says what it is for |
 | 2. GitHub | It creates the labels, each in [its own color](ticket-lifecycle.md#what-the-colors-mean), the two environments that will hold your keys, and the [switches](delivery.md#emergency-controls) that stop the factory or one kind of its work |
-| 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. The guide [lists the ones your other projects use](#use-the-apps-you-already-have). Choose one by its number, or type the App ID of another one, and drag its key file in. If you have none, the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it |
+| 3. Engineering App | This App opens the pull requests for the agents that write code, and looks after the tickets. The guide [lists the ones your other projects use](#use-the-apps-you-already-have). Choose one of them or type the App ID of another one, and drag its key file in. If you have none, the guide opens GitHub's form, filled in. You create the App, download its key and install it. The guide signs in with the key to check all of that, and saves it. An App that lacks a permission [shows up here](#when-an-app-needs-a-new-permission), before any file changes |
 | 4. Review App | The same for the App that publishes the reviews of the agents that check the code. It has to be a second App |
 | 5. Claude key | You paste it without it being shown. The guide checks an API key with Anthropic, which costs nothing, and saves it |
 | 6. Your project | It writes the factory's files, commits only them, and pushes. If your default branch takes only pull requests, its question says so, and your yes [covers the pull request and its merge](#when-your-default-branch-takes-only-pull-requests) |
-| 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless there are tickets that are already approved or under way, and it names them before you say yes |
+| 7. Try it | It creates the merge rule, turned off, and starts the factory once on GitHub to see whether both Apps can sign in. No AI runs unless there are tickets that are already approved or under way, and it names them before you say yes. [If the test fails](#when-the-test-fails), the guide says why, and you can try again at once |
 | 8. First ticket and merge rule | It helps you start one small ticket, follows it until it is done, and then offers to turn the merge rule on. [More about this step](#your-first-ticket-and-the-merge-rule) |
 
-**Nothing happens without your yes.** Before it creates, writes, deletes or pushes anything, it says what that is and waits. Type `show` to see every detail first.
+**Nothing happens without your yes.** Before it creates, writes, deletes or pushes anything, it says what that is and waits. Where files or settings are about to change, Enter alone shows you every detail first, and then the guide asks again.
 
 **Stop whenever you like** with Ctrl+C. Start the guide again, and it goes on from there. Until your project has its files, your choices wait in `.git/software-factory-draft.yml`, which Git never commits. No key is in it.
 
 **Your keys go to GitHub and nowhere else.** The guide holds them in memory only, and hands them to the GitHub CLI, which encrypts them before it sends them. It never shows, logs or stores one. [Why it handles them at all](adr/0015-guided-setup.md).
+
+#### When the test fails
+
+The test is the last check, so nothing you did before it is lost. The guide reads on GitHub what the factory said and shows you that. For an App that lacks a permission, is not installed or is suspended, it also says what to press. Do that, and choose to try the test again. Each new try needs your yes, like the first one. You can also leave it for later: start the guide again and keep everything as it is until step 7.
+
+#### When an App needs a new permission
+
+A newer version of the factory can need a permission that your App does not have yet. The guide finds that in step 3 or 4, before it changes a file. When you give it an App's key, it sees what the App may do. GitHub shows that to nobody without the key. So if you keep a key that is saved already, the guide goes by two other things: what the new version needs and your installed one did not, and whether the last run on GitHub failed for that reason. Then it shows you the two places on GitHub where you give the permission, and can check the result if you give it the App's key file.
 
 #### Use the Apps you already have
 
@@ -90,7 +103,7 @@ It labels and merges only the commit it made. If somebody adds to that branch, i
 Two cases need more from you:
 
 - **Somebody else has to approve** pull requests in your project, GitHub merges them through a queue, or the rule comes from your organization. The guide then only prepares the branch, and you finish it on GitHub.
-- **The factory can't answer the label.** Your version may not know it yet, which happens only once, or the factory is turned off. The guide asks you to turn the rule off for a moment, pushes the files, and reminds you to turn it on again.
+- **The factory can't answer the label.** Your version may not know it yet, which happens only once, or the factory is turned off. Then the rule has to be off for a moment, or GitHub refuses the files. This takes three parts, and the guide lists them before you start: you turn the rule off on GitHub, the guide pushes the files, and you turn the rule on again. That it goes off and on is expected, and the guide checks that it is on again.
 
 The removal makes sure that the merge rule is off first, because it would block every pull request. Then it shows which files go, deletes them after your yes, and pushes that. Your keys, the engineering App, the review App, the rule, the switches and the labels stay on GitHub, and the guide tells you where to delete them.
 
@@ -107,7 +120,7 @@ pnpm guide ../software-factory-project
 
 | Limit | How you set it |
 | --- | --- |
-| Every change needs your approval | In step 1, type the number of **Security** and answer `enterprise`. The suggested profile, `team`, asks for it only where it recognizes a protected file by its name. Here it would miss most of the code that decides what may be merged |
+| Every change needs your approval | In step 1, move to **Security**, press Enter and choose **Enterprise**. The suggested profile, `team`, asks for it only where it recognizes a protected file by its name. Here it would miss most of the code that decides what may be merged |
 | You merge, never the factory | Keep level 3, which step 1 suggests |
 | The merge rule comes last | It blocks every pull request that the factory did not open, until you [let it through with a label](ticket-lifecycle.md#pull-requests-by-people). Earlier versions don't notice that label in a public repository. So the guide offers the rule here only after you went through the setup with the version it runs from |
 | The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and say yes to the new files, or use the [upgrade command](#upgrade-to-a-newer-version) |
@@ -207,7 +220,7 @@ To use the command:
    pnpm upgrade-project ../my-project
    ```
 
-The preview shows both versions, the files and pinned versions that change, new settings with their defaults, new permissions of your Apps, and new switches. It contacts nobody. Nothing is written until you answer `yes`, and `show` lists every changed line. Then follow the steps that it lists. In short: open a pull request, let the work under way end, stop the factory, give an App its new permission, merge, and turn the factory on again. It leaves out what an upgrade doesn't need. If you lose sight of the steps, start the same command again. It shows them until the new version is on your default branch and you have pulled it.
+The preview shows both versions, the files and pinned versions that change, new settings with their defaults, new permissions of your Apps, and new switches. It contacts nobody. Nothing is written until you answer yes, and you can look at every changed line first. Then follow the steps that it lists. In short: open a pull request, let the work under way end, stop the factory, give an App its new permission, merge, and turn the factory on again. It leaves out what an upgrade doesn't need. If you lose sight of the steps, start the same command again. It shows them until the new version is on your default branch and you have pulled it.
 
 - **What stays:** your choices, your comments, the time limits of the workflow, and who may merge. An upgrade never [starts automatic merges](configuration.md#let-the-factory-merge-by-itself). If your project is at level 4 and its version could not merge yet, the preview says what you would add to allow them. The new version reads the records of earlier ones as they are.
 - **What it refuses:** a file of the factory that somebody edited, a project that already uses a newer version, a version that your copy of the factory doesn't know, and a format that it can't read. It also runs only from a version that is on GitHub, because your project loads it from there. It says why, and changes nothing. The guide and `setup` refuse an older or unknown version and an unknown format in the same way.

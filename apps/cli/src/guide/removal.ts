@@ -24,7 +24,7 @@ function showWhatStays(walk: Walk, project: Project) {
 		"This stays on GitHub, because other projects may use it. Delete it there if you don't need it any more:",
 	);
 	const { environments, apps, rules, variables } = pages(project);
-	walk.steps([
+	walk.list([
 		`Your keys, in the environments factory-trusted and factory-agents. Deleting an environment deletes its keys: ${environments}`,
 		`The engineering App and the review App: ${apps}`,
 		`The rule "${rulesetName}": ${rules}`,
@@ -60,7 +60,7 @@ export async function remove(
 	await turnRuleOff(
 		walk,
 		project,
-		"Without the factory nobody reports the check it waits for, so nobody could merge anything any more.",
+		`The rule "${rulesetName}" is on, and it has to be off before the factory goes. Without the factory nobody reports the check it waits for, so nobody could merge anything any more. It stays off afterwards.`,
 	);
 	walk.done("No rule waits for the factory");
 
@@ -82,9 +82,11 @@ export async function remove(
 			`I commit only the factory's files${more ? "" : ", and push the commit to GitHub"}. Your issues, other pull requests and all other files stay as they are.`,
 		);
 		if (
-			!(await walk.approve(`Should I do that${more}?`, () =>
-				renderRemoval(plan),
-			))
+			!(await walk.approve(`Should I do that${more}?`, {
+				yes: "take the factory out of this project",
+				no: "keep the factory, and stop the guide here",
+				details: () => renderRemoval(plan),
+			}))
 		)
 			walk.stop("Nothing was removed.");
 		removeInstallation(factoryRoot, root, plan.digest);

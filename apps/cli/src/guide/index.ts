@@ -38,6 +38,11 @@ export async function guide(input: {
 	walk.say(
 		"I walk you through this one step at a time, and ask before I create, change or delete anything. You can stop with Ctrl+C whenever you like. Start again later, and I go on where we stopped.",
 	);
+	walk.say("You meet two kinds of things on the way:");
+	walk.list([
+		"A question with a list. You choose here: move with the arrow keys, and press Enter. Enter alone never says yes to anything.",
+		'A box that starts with "Your turn". You do that somewhere else, mostly on GitHub\'s website. There is nothing to type here for it. Come back afterwards, and tell me that it is done.',
+	]);
 
 	walk.heading("First, a look at this computer and your project");
 	const { project, token } = await findProject(
@@ -84,13 +89,32 @@ export async function guide(input: {
 		const answer = await walk.choose(
 			"This project already has the factory's files. What do you want to do?",
 			[
-				"Go through the setup, to finish, check or change it",
-				"Remove the factory from this project",
-				...((await isOnGitHub(project)) ? [lastStepChoice] : []),
+				{
+					label: "Go through the setup, to finish, check or change it",
+					about:
+						"I check every step, and ask only about what is missing or can be changed. It also brings the project to the version of the factory in this folder.",
+					does: "set up",
+				},
+				...((await isOnGitHub(project))
+					? [
+							{
+								label: lastStepChoice,
+								about:
+									"For when the setup is done and its test has passed. I look how far you are.",
+								does: "last step",
+							} as const,
+						]
+					: []),
+				{
+					label: "Remove the factory from this project",
+					about:
+						"Afterwards it does no work here. I show you what goes before anything is deleted.",
+					does: "remove",
+				},
 			],
 		);
-		if (answer === 1) return remove(walk, project, factory.root, true);
-		if (answer === 2) {
+		if (answer === "remove") return remove(walk, project, factory.root, true);
+		if (answer === "last step") {
 			walk.heading(lastStep);
 			return showWhatIsLeft(walk, await takeLastStep(walk, project, factory));
 		}

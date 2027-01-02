@@ -5,6 +5,7 @@ import { parse, stringify } from "yaml";
 import { digest } from "../../../../packages/installation/src/index.js";
 import {
 	type Answer,
+	again,
 	claude,
 	engineering,
 	everything,
@@ -13,6 +14,8 @@ import {
 	github,
 	keepSaved,
 	later,
+	openPage,
+	pick,
 	review,
 	rule,
 	suggested,
@@ -37,10 +40,10 @@ it("uses a pull request where a rule protects the default branch", async () => {
 	const { ending, text } = await world.walk(
 		...answers,
 		files,
-		[/number/, "2"],
-		[/open it in your browser/, ""],
+		[/What should I do/, "Use a pull request"],
+		openPage,
 		[
-			/once it is merged/,
+			/come back here/,
 			() => {
 				world.propose(world.git("branch", "--show-current"));
 				return "";
@@ -58,15 +61,15 @@ it("uses a pull request where a rule protects the default branch", async () => {
 	);
 	world.squash(branch);
 
-	const again = await world.walk(
-		[/number/, "1"],
+	const second = await world.walk(
+		again,
 		suggested,
 		rule,
 		...keepSaved,
 		test,
 		later,
 	);
-	expect(again.ending).toBe("finished");
+	expect(second.ending).toBe("finished");
 	expect(world.git("branch", "--show-current")).toBe("main");
 	expect(world.published).toContain(workflow);
 });
@@ -80,25 +83,25 @@ it("lets go of a pull request that somebody closed", async () => {
 		...review,
 		...claude,
 		files,
-		[/number/, "2"],
-		[/open it in your browser/, ""],
+		[/What should I do/, "Use a pull request"],
+		openPage,
 		[
-			/once it is merged/,
+			/come back here/,
 			() => {
 				world.propose(world.git("branch", "--show-current"), "closed");
 				return "";
 			},
 		],
-		[/number/, "2"],
+		pick("Forget it"),
 	);
 	expect(ending).toBe("stopped");
 	expect(text).toContain("Somebody closed the pull request");
 	expect(world.git("branch", "--show-current")).toBe("main");
-	const again = await world.walk(suggested, rule, ...keepSaved, [
+	const second = await world.walk(suggested, rule, ...keepSaved, [
 		/Should I do that/,
 		"no",
 	]);
-	expect(again.text).toContain("These are your choices from last time");
+	expect(second.text).toContain("These are your choices from last time");
 });
 
 it("pushes nothing the person did while the guide waited", async () => {
@@ -118,7 +121,7 @@ it("pushes nothing the person did while the guide waited", async () => {
 			},
 		],
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.git("branch", "-f", "main", "topic");
 				world.git("switch", "-q", "main");
@@ -156,12 +159,11 @@ async function inUse() {
 	return turn;
 }
 const untilPushed: Answer[] = [
-	[/number/, "1"],
-	[/after you edited it/, ""],
+	again,
+	[/Do these choices fit/, ""],
 	...keepSaved,
 	[/together with what I do/, "yes"],
 ];
-const openRules: Answer = [/open it in your browser/, ""];
 
 /** Makes the factory in use an earlier one, by default from before clearances. */
 function fromBefore({ knowsLabel = false } = {}) {
@@ -231,22 +233,22 @@ it("says at step 6 what its one yes includes", async () => {
 	await inUse();
 	fromBefore({ knowsLabel: true });
 	world.git("checkout", "--", config);
-	const { text } = await world.walk([/number/, "1"], suggested, ...keepSaved, [
+	const { text } = await world.walk(again, suggested, ...keepSaved, [
 		/Should I do that, including the label and the merge\?/,
 		"no",
 	]);
 	expect(text).toContain("skip-factory-review in your name");
 	expect(text).toContain("Nothing was written");
 	expect(sent()).toEqual([]);
-	const again = await world.walk(
-		[/number/, "1"],
+	const second = await world.walk(
+		again,
 		suggested,
 		...keepSaved,
 		[/Should I do that, including the label and the merge\?/, "yes"],
 		test,
 		later,
 	);
-	expect(again.ending).toBe("finished");
+	expect(second.ending).toBe("finished");
 	expect(world.pull.merged).toBe(true);
 });
 
@@ -311,8 +313,8 @@ it("neither labels nor merges when a check of the project failed", async () => {
 	expect(world.pull.merged).toBe(false);
 	// It passes at the second try, and the person lets the guide finish.
 	world.github.checksOf = () => [{ name: "ci" }];
-	const again = await world.walk([/number/, "1"]);
-	expect(again.text).toContain("Finish it for me");
+	const second = await world.walk(pick("Finish it"));
+	expect(second.text).toContain("Finish it for me");
 	expect(world.pull.merged).toBe(true);
 	expect(world.git("branch", "--show-current")).toBe("main");
 });
@@ -379,8 +381,8 @@ it("takes the label off again when somebody pushed to its branch", async () => {
 	expect(world.pull.labels).toEqual([]);
 	expect(world.pull.merged).toBe(false);
 	// It does not offer to merge them either.
-	const again = await world.walk();
-	expect(again.text).not.toContain("Finish it for me");
+	const second = await world.walk();
+	expect(second.text).not.toContain("Finish it for me");
 });
 
 it("does not label what somebody pushed to its branch before", async () => {
@@ -454,7 +456,7 @@ it("leaves the merge to people when somebody else has to approve", async () => {
 			parameters: { required_approving_review_count: 1 },
 		},
 	];
-	const { text } = await world.walk(...untilPushed, openRules);
+	const { text } = await world.walk(...untilPushed, openPage);
 	expect(text).toContain("somebody else has to approve");
 	expect(text).toMatch(/together with what I do\?/);
 	expect(text).not.toContain("GH013");
@@ -473,7 +475,7 @@ it("leaves a rule of the organization to people", async () => {
 			},
 		},
 	];
-	const { text } = await world.walk(...untilPushed, openRules);
+	const { text } = await world.walk(...untilPushed, openPage);
 	expect(text).toContain("comes from outside this repository");
 	expect(sent()).toEqual([]);
 });
@@ -502,7 +504,7 @@ it("names the tickets that go on when it starts the factory to finish its pull r
 	await world.walk(...untilPushed);
 	world.github.checksOf = () => [{ name: "ci" }];
 	world.github.addIssue(50, { labels: [{ name: "ready-for-agent" }] });
-	const { text } = await world.walk([/number/, "1"]);
+	const { text } = await world.walk(pick("Finish it"));
 	const [before = ""] = text.split("How do you want to go on?");
 	expect(before).toContain("already approved");
 	expect(before).toMatch(/costs money: #50/);
@@ -529,10 +531,10 @@ it.each([
 	turnOff();
 	const { text } = await world.walk(
 		...untilPushed,
-		openRules,
-		[/look again/, () => turn("disabled")],
-		openRules,
-		[/look again/, () => turn("active")],
+		openPage,
+		[/come back here/, () => turn("disabled")],
+		openPage,
+		[/come back here/, () => turn("active")],
 	);
 	expect(text).toContain(reason);
 	expect(text).not.toContain("Your version of the factory");
@@ -548,10 +550,10 @@ it("goes on with its pull request after an interruption", async () => {
 	expect(text).toContain("has not answered");
 	expect(text).toContain("while the variable FACTORY_ENABLED is not true");
 	world.answerLabel = (number) => world.decide(number, "success");
-	const again = await world.walk([/number/, "1"]);
-	expect(again.text).toContain("skip-factory-review in your name");
+	const second = await world.walk(pick("Finish it"));
+	expect(second.text).toContain("skip-factory-review in your name");
 	expect(world.pull.merged).toBe(true);
-	expect(again.text).toContain("your folder has it");
+	expect(second.text).toContain("your folder has it");
 });
 
 it("asks for itself when the rule came on after the yes", async () => {
@@ -677,13 +679,13 @@ it("goes on after the connection was gone for a while", async () => {
 	const longer = await world.walk(
 		...untilPushed,
 		[
-			/Press Enter to look again/,
+			/Should I look again/,
 			() => {
 				isGone = false;
 				return "";
 			},
 		],
-		[/number/, "1"],
+		pick("Finish it"),
 	);
 	expect(longer.text).toContain("your folder has it");
 });
@@ -719,7 +721,7 @@ it("goes by the review App, and by its answer to this label", async () => {
 		);
 	};
 	world.github.requests.length = 0;
-	await world.walk([/number/, "1"]);
+	await world.walk(pick("Finish it"));
 	expect(world.pull.merged).toBe(true);
 	const { number } = world.pull;
 	// GitHub reports only a label that is new.
@@ -816,7 +818,7 @@ it("leaves a merge queue to people", async () => {
 	world.github.branchRules = [
 		{ type: "merge_queue", ruleset_source_type: "Repository" },
 	];
-	const { text } = await world.walk(...untilPushed, openRules);
+	const { text } = await world.walk(...untilPushed, openPage);
 	expect(text).toContain("merge queue");
 	expect(sent()).toEqual([]);
 });
@@ -874,7 +876,7 @@ it("asks how to go on when GitHub takes no branch for the pull request either", 
 		'#!/bin/sh\necho "GH013: Repository rule violations found" >&2; exit 1\n',
 		{ mode: 0o755 },
 	);
-	const { ending, text } = await world.walk(...untilPushed, [/number/, "1"]);
+	const { ending, text } = await world.walk(...untilPushed, pick("Try again"));
 	expect(ending).toBe("stopped");
 	expect(text).toContain("GitHub did not take a branch for the pull request");
 	expect(text).toContain("What should I do?");
@@ -886,24 +888,32 @@ it("has the rule turned off for a push that it would refuse, and on again", asyn
 	const { ending, text } = await world.walk(
 		...untilPushed,
 		files,
-		openRules,
-		[/look again/, () => turn("disabled")],
-		openRules,
+		openPage,
+		[/come back here/, () => turn("disabled")],
+		openPage,
 		// Somebody who only presses Enter is asked again.
-		[/look again/, ""],
-		openRules,
-		[/look again/, () => turn("active")],
+		[/come back here/, ""],
+		openPage,
+		[/come back here/, () => turn("active")],
 		test,
 		later,
 	);
 	expect(ending).toBe("finished");
-	expect(text).toContain("It refuses these files");
+	// It looked like going in a circle, so it says first that this is right.
+	const [beforeYes = ""] = text.split("Should they go to main");
+	expect(beforeYes).toContain("that is how it should be");
+	expect(beforeYes).toMatch(
+		/Part 1: You turn[\s\S]*Part 3: You turn the rule on/,
+	);
+	expect(text).toMatch(
+		/Part 1 of 3: Turn[\s\S]*Part 2 of 3[\s\S]*Part 3 of 3: Turn/,
+	);
 	// The guide saw it coming, and no push had to fail first.
 	expect(text).not.toContain("GitHub did not take it");
-	expect(text).toContain("turn that rule off for a moment");
+	expect(text).toContain("I looked again, and it is still the same");
 	expect(text).not.toContain("Use a pull request instead");
 	expect(text).toContain("After this update, a label will be enough");
-	expect(text).toContain("is still off. Turn it on again");
+	expect(text).toContain("on again. It was off only for the factory's files");
 	expect(text).toContain("is on, so nobody can merge before");
 	expect(text).not.toContain("set it to Active and press");
 	expect(elsewhere()).toEqual([]);
@@ -917,27 +927,32 @@ it("says how to merge its pull request while the rule holds it back", async () =
 	fromBefore();
 	Object.assign(world.github.rulesets[0] ?? {}, { enforcement: "disabled" });
 	// Another rule of the project takes only pull requests.
-	await world.walk(...untilPushed, files, [/number/, "2"], openRules);
+	await world.walk(
+		...untilPushed,
+		files,
+		[/What should I do/, "Use a pull request"],
+		openPage,
+	);
 	const branch = world.git("branch", "--show-current");
 	world.propose(branch);
 	turn("active");
 	const { ending, text } = await world.walk(
-		openRules,
+		openPage,
 		[
-			/number/,
+			/come back here/,
 			() => {
 				turn("disabled");
 				world.squash(branch);
-				return "1";
+				return "Look again";
 			},
 		],
-		openRules,
-		[/look again/, () => turn("active")],
+		openPage,
+		[/come back here/, () => turn("active")],
 	);
 	expect(ending).toBe("stopped");
 	expect(text).toContain("GitHub does not let you merge this one");
 	expect(text).toContain("The pull request is merged");
-	expect(text).toContain("is still off. Turn it on again");
+	expect(text).toContain("on again. It was off only for the factory's files");
 });
 
 /** Walks until GitHub refuses the push, and the guide asks how to go on. */
@@ -957,20 +972,20 @@ const elsewhere = () => {
 it("takes no work along that began while it asked how to go on", async () => {
 	world.protectMain();
 	const { text } = await world.walk(...untilRefused, [
-		/number/,
+		/What should I do/,
 		() => {
 			world.write("plan.txt", "mine");
 			world.commit("My work", "plan.txt");
 			world.git("switch", "-qc", "topic");
-			return "2";
+			return "Use a pull request";
 		},
 	]);
 	expect(text).toContain("Your project is on topic");
 	expect(elsewhere()).toEqual([]);
 	expect(world.git("log", "-1", "--format=%s", "main")).toBe("My work");
 	world.git("switch", "-q", "main");
-	const again = await world.walk();
-	expect(again.text).toContain("commits of yours that are not on GitHub yet");
+	const second = await world.walk();
+	expect(second.text).toContain("commits of yours that are not on GitHub yet");
 	expect(elsewhere()).toEqual([]);
 });
 
@@ -978,8 +993,8 @@ it("says so when somebody worked on in the branch of its pull request", async ()
 	world.protectMain();
 	await world.walk(
 		...untilRefused,
-		[/number/, "2"],
-		[/open it in your browser/, ""],
+		[/What should I do/, "Use a pull request"],
+		openPage,
 	);
 	const branch = world.git("branch", "--show-current");
 	world.squash(branch);
@@ -999,7 +1014,7 @@ it("asks about an edit to the guidance it once wrote", async () => {
 	world.write("AGENTS.md", "mine");
 	world.commit("Private", "AGENTS.md");
 	world.write("AGENTS.md", "mine too");
-	const { text } = await world.walk([/number/, "1"], suggested, ...keepSaved, [
+	const { text } = await world.walk(again, suggested, ...keepSaved, [
 		/together with what I do/,
 		"no",
 	]);
@@ -1013,7 +1028,7 @@ it("goes on when the person made the commit themselves", async () => {
 	const { ending } = await world.walk(
 		...untilRefused,
 		[
-			/try again/,
+			/Fix that in your project/,
 			() => {
 				world.refuseCommits(false);
 				world.commit("chore: set up the factory", ".");
@@ -1036,8 +1051,8 @@ it("asks before it pushes a change to the configuration", async () => {
 	const file = ".factory/config.yml";
 	world.write(file, world.read(file).replace("PerTicket: 5", "PerTicket: 500"));
 	const { ending, text } = await world.walk(
-		[/number/, "1"],
-		[/after you edited it/, ""],
+		again,
+		[/Do these choices fit/, ""],
 		...keepSaved,
 		[/together with what I do/, "no"],
 	);
@@ -1068,7 +1083,7 @@ it("notices files that Git would leave out", async () => {
 		...review,
 		...claude,
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.write(".gitignore", "");
 				world.commit("Take all", ".gitignore");
@@ -1099,14 +1114,14 @@ it("keeps unfinished work and other branches out of its commit", async () => {
 	world.git("switch", "-qc", "topic");
 	const { text } = await world.walk(
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.git("switch", "-q", "main");
 				return "";
 			},
 		],
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.git("add", "-A");
 				world.git("commit", "-qm", "Mine");
@@ -1114,7 +1129,7 @@ it("keeps unfinished work and other branches out of its commit", async () => {
 			},
 		],
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.git("push", "-q", "origin", "main");
 				return "";

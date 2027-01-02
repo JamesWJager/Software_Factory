@@ -7,7 +7,7 @@ import {
 import { rulesetName } from "../../../../packages/installation/src/index.js";
 import type { Project } from "./project.js";
 import { configInUse } from "./pull-request.js";
-import { isRuleOn, whyNoLabel } from "./settings.js";
+import { isRuleOn, rulePause, whyNoLabel } from "./settings.js";
 import { numbers, ticketsAtStart } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
@@ -177,10 +177,17 @@ export const included = (way: Way) =>
 export async function explainWay(walk: Walk, project: Project, way: Way) {
 	const { branch } = project;
 	if (way.kind === "push") return;
-	if (way.kind === "rule-off")
-		return walk.say(
-			`The rule "${rulesetName}" is on and would refuse the push to ${branch}. It takes only pull requests that the factory lets in. ${way.why} So I ask you to turn that rule off for a moment before I push, and to turn it on again after that.`,
+	if (way.kind === "rule-off") {
+		walk.say(
+			`Your rule "${rulesetName}" is on and would refuse these files on ${branch}. It takes only pull requests that the factory lets in. ${way.why}`,
 		);
+		walk.say(
+			"So the rule has to be off for a moment. It goes off and comes back on, and that is how it should be. After your yes, this happens in three parts:",
+		);
+		return walk.list(
+			rulePause.map((part, index) => `Part ${index + 1}: ${part}`),
+		);
+	}
 	if (way.obstacle)
 		return walk.say(
 			`${branch} takes changes only through pull requests, and ${way.obstacle}. So I bring the files to a branch of their own, and then show you how to open and merge the pull request.`,
@@ -188,7 +195,7 @@ export async function explainWay(walk: Walk, project: Project, way: Way) {
 	walk.say(
 		`${branch} takes changes only through pull requests. With your yes, I do all of this for you:`,
 	);
-	walk.steps(stepsOf(way, project));
+	walk.list(stepsOf(way, project));
 	if (way.needsLabel && project.isPublic) await nameTickets(walk, project);
 }
 /** The same for a menu, which has no room for what a start can cost. */

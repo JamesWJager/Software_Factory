@@ -1,13 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 import { credentialKind } from "../../../../adapters/claude-code/src/credential.js";
-import { GitHubError } from "../../../../adapters/github/src/http.js";
 import { readResources } from "../../../../adapters/github/src/provisioning.js";
-import {
-	agentEnvironment,
-	workflowPath,
-} from "../../../../packages/distribution/src/index.js";
+import { agentEnvironment } from "../../../../packages/distribution/src/index.js";
 import {
 	applyInstallation,
 	manifestPath,
@@ -16,11 +11,11 @@ import {
 	rulesetName,
 } from "../../../../packages/installation/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
-import { masterSwitch } from "../../../../packages/switches/src/index.js";
 import { findMove } from "../upgrade/versions.js";
 import { connectApp } from "./apps.js";
 import { type Choices, openChoices, settleChoices } from "./choices.js";
 import { showWhatIsLeft, takeLastStep } from "./last-step.js";
+import { findNeeds } from "./permissions.js";
 import {
 	checkFolder,
 	type Factory,
@@ -38,14 +33,8 @@ import {
 	saveSecret,
 	turnRuleOff,
 } from "./settings.js";
-import {
-	isFactoryOff,
-	isMissing,
-	lastStep,
-	numbers,
-	ticketsAtStart,
-	warnUnseen,
-} from "./tickets.js";
+import { lastStep, numbers, ticketsAtStart } from "./tickets.js";
+import { tryFactory } from "./trial.js";
 import type { Walk } from "./walk.js";
 
 async function connectClaude(walk: Walk, project: Project, choices: Choices) {
@@ -53,51 +42,75 @@ async function connectClaude(walk: Walk, project: Project, choices: Choices) {
 	const secretName = () => choices.config.credentials.providerSecret ?? usual;
 	if (await hasSecret(project, agentEnvironment, secretName())) {
 		walk.done(`GitHub has a Claude key, saved as ${secretName()}`);
-		walk.say(
-			"GitHub shows nobody a saved key, so I can't look at it. If you are not sure that it works, replace it.",
-		);
-		const isReplaced = await walk.orType(
-			"Press Enter to keep it, or type replace for a new one:",
-			"replace",
-		);
-		if (!isReplaced) return choices.set({ "provider-secret": secretName() });
+		const answer = await walk.choose("Do you want to keep this key?", [
+			{
+				label: "Keep it",
+				about:
+					"GitHub shows nobody a saved key, so I can't look at it. Choose this if it has worked.",
+				does: "keep",
+			},
+			{
+				label: "Replace it with a new one",
+				about: "If you deleted it, or are not sure that it works.",
+				does: "replace",
+			},
+		]);
+		if (answer === "keep")
+			return choices.set({ "provider-secret": secretName() });
 	}
-	/** A key that was pasted before the question for it. */
-	let early = "";
-	const answer = await walk.choose("How do you want to pay for the AI?", [
-		"With an API key. Anthropic bills what the factory uses",
-		"With a Claude subscription. The factory then uses your plan's limits",
+	const kindOfKey = await walk.choose("How do you want to pay for the AI?", [
+		{
+			label: "With an API key",
+			about:
+				"Anthropic bills what the factory uses, and your limits from step 1 apply.",
+			does: "key",
+		},
+		{
+			label: "With a Claude subscription",
+			about:
+				"The factory uses the limits of your plan, together with everything else you do with Claude.",
+			does: "subscription",
+		},
 	]);
-	if (answer === 0) {
-		walk.steps([
-			'Press "Create key", give it a name, and copy the key. It is shown only once.',
-			"Make sure your account there has credit.",
-		]);
-		const page = "https://platform.claude.com/settings/keys";
-		walk.say();
-		walk.say("Your API keys:");
-		walk.show(page);
-		// Many paste a key right here, so nothing that is typed appears.
-		early = await walk.askSecret(
-			"Press Enter to open it in your browser, or paste a key you already have. Nothing appears while you do:",
+	if (kindOfKey === "key")
+		await walk.handOver(
+			{
+				place: "on Anthropic's website",
+				steps: [
+					"Make sure your account there has credit.",
+					'Press "Create key", give it a name, and copy the key. It is shown only once.',
+				],
+				page: "https://platform.claude.com/settings/keys",
+			},
+			{
+				done: {
+					label: "I have a key",
+					about: "I ask for it next, and it does not appear on the screen.",
+				},
+			},
 		);
-		if (!early.trim()) walk.machine.open(page);
-	} else {
-		walk.steps([
-			"In another window, run the command below and sign in with the account of your subscription.",
-			"Copy the token it prints. It is shown only once, and it works for a year.",
-			"Close that window afterwards, because the token stays on its screen.",
-		]);
-		walk.show("claude setup-token");
-	}
+	else
+		await walk.handOver(
+			{
+				steps: [
+					"Run the command below, and sign in with the account of your subscription.",
+					"Copy the token it prints. It is shown only once, and it works for a year.",
+					"Close that window, because the token stays on its screen.",
+				],
+				commands: ["claude setup-token"],
+			},
+			{
+				done: {
+					label: "I have copied the token",
+					about: "I ask for it next, and it does not appear on the screen.",
+				},
+			},
+		);
 	let value: Secret | undefined;
 	while (!value) {
-		const typed =
-			early.trim() ||
-			(await walk.askSecret(
-				"Paste it here and press Enter. Nothing appears while you do:",
-			));
-		early = "";
+		const typed = await walk.askSecret(
+			"Paste it here and press Enter. Nothing appears while you do, and that is right:",
+		);
 		const text = typed.replace(/\s/g, "");
 		const kind = credentialKind(text);
 		if (!kind) {
@@ -145,11 +158,25 @@ async function askAboutTickets(walk: Walk, project: Project, choices: Choices) {
 		walk.warn(
 			`These open tickets are approved or already under way: ${numbers(goesOn)}. Once the factory's files are on ${project.branch}, it goes on with them by itself, and that costs money.`,
 		);
-		walk.say(
-			`If you don't want that, close them first: ${pages(project).issues}`,
+		if (
+			await walk.confirm("May the factory work on them?", {
+				yes: "go on with them, within my limits",
+				no: "I want to close them first",
+			})
+		)
+			return;
+		await walk.handOver(
+			{
+				steps: [`Close these tickets: ${numbers(goesOn)}.`],
+				page: pages(project).issues,
+			},
+			{
+				done: {
+					label: "I have closed them",
+					about: "I look again which tickets are open.",
+				},
+			},
 		);
-		if (await walk.decide("May the factory work on them?")) return;
-		await walk.pause("Close them now, and press Enter when that is done.");
 	}
 }
 
@@ -178,8 +205,11 @@ async function writeFiles(
 		);
 		return conflicts.length
 			? {
-					text: "The factory needs these files, but something else is there. Move or undo them, and commit that.",
-					steps: conflicts,
+					text: `The factory needs these files, but something else is there. ${conflicts.join(" ")}`,
+					steps: [
+						"Move each of these files somewhere else, or undo what was changed in it.",
+						"Commit that.",
+					],
 				}
 			: undefined;
 	});
@@ -216,7 +246,11 @@ async function writeFiles(
 				: `I write them, commit only the factory's files, and push the commit to GitHub. No key is in them.`,
 		);
 		if (
-			!(await walk.approve(`Should I do that${more}?`, () => renderPlan(plan)))
+			!(await walk.approve(`Should I do that${more}?`, {
+				yes: "put the files into my project",
+				no: "write nothing, and stop the guide here",
+				details: () => renderPlan(plan),
+			}))
 		)
 			walk.stop("Nothing was written to your project.");
 		applyInstallation(input(), plan.digest);
@@ -232,140 +266,82 @@ async function writeFiles(
 	walk.done(`The factory's files are on ${project.branch}`);
 }
 
-const runsSchema = z.object({
-	workflow_runs: z.array(
-		z.object({
-			id: z.number(),
-			status: z.string(),
-			conclusion: z.string().nullable(),
-			html_url: z.string(),
-		}),
-	),
-});
-
-/** Starts the factory once, which signs in with both Apps on GitHub's side. */
-async function tryFactory(walk: Walk, project: Project) {
-	const { client, branch, repository } = project;
-	const { machine } = walk;
-	const workflow = `/actions/workflows/${workflowPath.split("/").at(-1)}`;
-	const latest = async () =>
-		(
-			await client.get(
-				`${workflow}/runs?event=workflow_dispatch&per_page=1`,
-				runsSchema,
-			)
-		).workflow_runs[0];
-	const actions = `https://github.com/${repository}/actions`;
-	const before =
-		(
-			await latest().catch((error: unknown) => {
-				if (!isMissing(error)) throw error;
-				return undefined;
-			})
-		)?.id ?? 0;
-	for (let attempt = 1; ; attempt++) {
-		try {
-			await client.send(
-				"POST",
-				`${workflow}/dispatches`,
-				{ ref: branch },
-				z.unknown(),
-			);
-			break;
-		} catch (error) {
-			// GitHub needs a moment to notice a new workflow.
-			const isEarly =
-				error instanceof GitHubError &&
-				["not-found", "invalid"].includes(error.kind);
-			if (!isEarly) throw error;
-			if (attempt === 12) {
-				walk.warn(`GitHub did not start the test: ${error.message}`);
-				return false;
-			}
-			await machine.wait(5_000);
-		}
-	}
-	walk.say("Started. This takes a minute or two, and I wait for it.");
-	for (let look = 0; look < 90; look++) {
-		await machine.wait(10_000);
-		const run = await latest();
-		if (!run || run.id <= before || run.status !== "completed") continue;
-		if (run.conclusion === "success") {
-			walk.done("The factory started on GitHub and signed in with its Apps");
-			return true;
-		}
-		walk.warn("The test did not pass. This page says why, in the red step:");
-		walk.show(
-			new RegExp(
-				`^https://github\\.com/${repository}/actions/runs/\\d+$`,
-				"i",
-			).test(run.html_url)
-				? run.html_url
-				: actions,
-		);
-		walk.say(
-			'If it names a permission that an App needs, open that App with "Edit" on the page below. Add the permission under "Permissions & events" and save. Then press "Install App", then the gear, and accept it. If it names a secret or an App, start this guide again and replace that one.',
-		);
-		walk.show(pages(project).apps);
-		return false;
-	}
-	walk.warn("It has not ended after 15 minutes. You can follow it here:");
-	walk.show(actions);
-	return false;
-}
-
-/** A factory that is turned off ends its test at once, which shows nothing. */
-async function isTurnedOff(walk: Walk, project: Project) {
-	const isOff = await isFactoryOff(project);
-	if (isOff === undefined)
-		warnUnseen(walk, project, "the test passes without showing anything");
-	if (!isOff) return false;
-	walk.warn(
-		`The factory is turned off, so I can't test it: the variable ${masterSwitch} is not true. Set it to true when the factory may work again, and start this guide once more:`,
-	);
-	walk.show(pages(project).variables);
-	return true;
-}
-
-/** Says what the test starts, and runs it after a yes. */
-async function askAboutTest(walk: Walk, project: Project, choices: Choices) {
-	const { goesOn, untouched } = await ticketsAtStart(project, choices.config);
-	walk.say(
-		goesOn.length
-			? `The test starts the factory once. It also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`
-			: `The test starts the factory once. ${
-					untouched.length
-						? `Nobody's approval counts for ${numbers(untouched)}, so no agent starts there.`
-						: "No ticket is waiting."
-				} It signs in with its Apps and runs no AI, so it costs nothing but a minute or two of GitHub Actions.`,
-	);
-	return (await walk.decide("Should I start it?"))
-		? tryFactory(walk, project)
-		: undefined;
-}
-
+/** What each step is for, and what it asks of somebody who sees it first. */
 const stages = [
-	"Choose how the factory works",
-	"Prepare your repository on GitHub",
-	"The engineering App, for the agents that write code",
-	"The review App, for the agents that review code",
-	"Your Claude key",
-	"Put the factory into your project",
-	"Try it",
-	lastStep,
-] as const;
+	{
+		title: "Choose how the factory works",
+		yours:
+			"Look at my suggestion, and change what you like. Nothing happens yet.",
+	},
+	{
+		title: "Prepare your repository on GitHub",
+		yours: "Say yes to the list that I show you. I do the rest.",
+	},
+	{
+		title: "The engineering App, for the agents that write code",
+		yours:
+			"Create an App on GitHub's website with a form that I fill in, and give me its key file. If you have one already, you can use it again.",
+	},
+	{
+		title: "The review App, for the agents that review code",
+		yours: "The same as in the step before, for a second App.",
+	},
+	{
+		title: "Your Claude key",
+		yours: "Get a key on Anthropic's website, and paste it here.",
+	},
+	{
+		title: "Put the factory into your project",
+		yours: "Say yes to the files that I show you. I send them to GitHub.",
+	},
+	{
+		title: "Try it",
+		yours: "Say yes to a test. It shows whether everything fits together.",
+	},
+	{
+		title: lastStep,
+		yours:
+			"Choose whether the factory starts a first small ticket. You can also do that another day.",
+	},
+];
 
 export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	// An older copy must not take a project back, and not after half of the steps.
-	if (existsSync(join(project.root, manifestPath)))
-		await findMove(
-			{ ...factory, git: gitIn(walk.machine, factory.root) },
-			project.root,
-		);
-	const start = (index: number) =>
-		walk.heading(
-			`Step ${index + 1} of ${stages.length}: ${stages[index] ?? ""}`,
-		);
+	const move = existsSync(join(project.root, manifestPath))
+		? await findMove(
+				{ ...factory, git: gitIn(walk.machine, factory.root) },
+				project.root,
+			)
+		: undefined;
+	let current = 0;
+	try {
+		await goThrough(walk, project, factory, move, (index) => {
+			current = index;
+			const { title, yours } = stages[index] ?? { title: "", yours: "" };
+			walk.heading(`Step ${index + 1} of ${stages.length}: ${title}`);
+			walk.say(`What you do here: ${yours}`);
+		});
+	} catch (error) {
+		// Somebody who sees only the last message would think that all is lost.
+		if (current)
+			walk.say(
+				`${
+					current === 1
+						? "Step 1 is done and stays"
+						: `Steps 1 ${current === 2 ? "and" : "to"} ${current} are done and stay`
+				} that way. The guide ended in step ${current + 1}: ${stages[current]?.title}.`,
+			);
+		throw error;
+	}
+}
+
+async function goThrough(
+	walk: Walk,
+	project: Project,
+	factory: Factory,
+	move: Awaited<ReturnType<typeof findMove>>,
+	start: (index: number) => void,
+) {
 	const { repository } = project;
 	const choices = await openChoices(walk, project, factory.root);
 
@@ -393,15 +369,16 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		await turnRuleOff(
 			walk,
 			project,
-			"It waits for a factory that is not there yet, so it would block the setup. I offer to turn it on again once a ticket has worked.",
+			`The rule "${rulesetName}" is on, and it has to be off for the setup. It waits for a factory that is not there yet, so it would block everything. It stays off for now, and I offer to turn it on again once a ticket has worked.`,
 		);
 	await prepareGitHub(walk, project, choices.config);
+	const needs = await findNeeds(walk, project, move, choices.config);
 
 	start(2);
 	walk.say(
 		"The factory acts on GitHub through two Apps that belong to you: the engineering App and the review App. This step is about the engineering App. It opens the pull requests for the agents that write code, such as the General Engineer and the TypeScript Engineer, and looks after the tickets.",
 	);
-	await connectApp(walk, project, choices, "engineering");
+	await connectApp(walk, project, choices, "engineering", needs.engineering);
 
 	start(3);
 	const reviews = choices.config.autonomyLevel >= 3;
@@ -409,7 +386,7 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		walk.say(
 			"This step is about the review App. It publishes the reviews of the agents that check the code, such as the Code Reviewer and the Security Engineer. It has to be a second App, because GitHub does not let the author of a pull request approve it.",
 		);
-		await connectApp(walk, project, choices, "review");
+		await connectApp(walk, project, choices, "review", needs.review);
 	} else
 		walk.say(
 			"You chose that the factory does not review, so it needs no review App.",
@@ -437,9 +414,7 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		walk.say(
 			`The rule "${rulesetName}" stays off for now, so you have nothing to do there yet. I offer to turn it on when your first ticket has worked, because it holds back every pull request until the factory has reported on it.`,
 		);
-	const passed = (await isTurnedOff(walk, project))
-		? undefined
-		: await askAboutTest(walk, project, choices);
+	const passed = await tryFactory(walk, project, choices.config);
 
 	if (passed === undefined)
 		walk.warn(
@@ -451,14 +426,22 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 		left = await takeLastStep(walk, project, factory);
 	}
 
-	walk.heading(
-		passed === false ? "Almost there" : "Your software factory is set up",
-	);
-	if (passed === false)
-		walk.say(
-			"Start this guide again when that is fixed. After the test passes, I help you with your first ticket.",
+	if (passed === false) {
+		walk.heading("Almost there: only the test is left");
+		walk.done(
+			"Steps 1 to 6 are finished, and the factory's files are in place",
 		);
-	else showWhatIsLeft(walk, left);
+		if (isRuleActive) walk.done(`The rule "${rulesetName}" is on`);
+		walk.warn(
+			"The test has not passed yet, so the factory can't work on tickets",
+		);
+		walk.say(
+			"Start this guide again when that is fixed, and keep everything as it is until step 7. After the test passes, I help you with your first ticket.",
+		);
+	} else {
+		walk.heading("Your software factory is set up");
+		showWhatIsLeft(walk, left);
+	}
 	walk.say(
 		"Start this guide again whenever you want to check the setup, change it or remove the factory.",
 	);

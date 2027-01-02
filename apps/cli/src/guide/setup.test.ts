@@ -1,8 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	type Answer,
+	again,
 	claude,
 	claudeKey,
 	engineering,
@@ -13,9 +14,11 @@ import {
 	GuideWorld,
 	github,
 	installed,
+	isDone,
 	keepSaved,
 	later,
-	pick,
+	openPage,
+	ownApp,
 	review,
 	reviewKey,
 	rule,
@@ -96,11 +99,11 @@ it("shows, passes on and keeps no key outside of GitHub", async () => {
 
 it("goes on where somebody stopped, without doing anything twice", async () => {
 	const change: Answer[] = [
-		[/use these choices/, "1"],
-		[/What it does\. .*\[3\]/, "2"],
-		[/use these choices/, "2"],
-		[/Ticket limit\. .*\[5\]/, "7"],
-		[/use these choices/, ""],
+		[/Do these choices fit/, "What it does"],
+		[/What it does: /, "Level 2"],
+		[/Do these choices fit/, "Ticket limit"],
+		[/Ticket limit\. /, "7"],
+		[/Do these choices fit/, ""],
 	];
 	const first = await world.walk(...change, github, ...engineering);
 	expect(first.ending).toBe("stopped");
@@ -108,7 +111,7 @@ it("goes on where somebody stopped, without doing anything twice", async () => {
 	const labels = world.github.labels.length;
 	const writes = world.github.writes.length;
 
-	const second = await world.walk(suggested, [/keep both/, ""], ...claude, [
+	const second = await world.walk(suggested, [/keep this App/, ""], ...claude, [
 		/Should I do that/,
 		"no",
 	]);
@@ -120,38 +123,41 @@ it("goes on where somebody stopped, without doing anything twice", async () => {
 	expect(world.github.labels).toHaveLength(labels);
 	expect(world.github.writes).toHaveLength(writes);
 
-	await world.walk(suggested, [/keep both/, ""], [/keep it/, ""], files, test);
+	await world.walk(
+		suggested,
+		[/keep this App/, ""],
+		[/keep this key/, ""],
+		files,
+		test,
+	);
 	expect(world.read(".factory/config.yml")).toContain("maxCostPerTicket: 7");
 	expect(world.published).toContain(workflow);
 });
 
-it("changes one choice, and explains itself to somebody who answers in words", async () => {
+it("changes one choice, and says what it means and what fits", async () => {
 	const { text, ending } = await world.walk(
-		[/use these choices/, "Lets raise the cap to $50 a month"],
-		[/use these choices/, "change"],
-		[/use these choices/, "50"],
-		[/use these choices/, "5"],
-		[/Monthly limit\. Most to spend on AI in a month.*\[25\]/, "a lot"],
+		[/Do these choices fit/, "Monthly limit"],
+		[/Monthly limit\. Most to spend on AI in a month, in dollars$/, "a lot"],
 		[/Monthly limit/, "$50"],
-		[/use these choices/, "7"],
+		[/Do these choices fit/, "Left out"],
 		[/Left out/, "raect"],
 		[/Left out/, ""],
-		[/use these choices/, "12"],
-		[/Show costs\. .*\(yes or no\) \[yes\]/, "no"],
-		[/use these choices/, ""],
+		[/Do these choices fit/, "Show costs"],
+		[/Show costs: /, "Keep them in the factory's own"],
+		[/Do these choices fit/, ""],
 	);
 	expect(ending).toBe("stopped");
-	expect(text.match(/only a number from 1 to 12/g)).toHaveLength(3);
-	expect(text).toContain("To change the monthly limit, for example, type 5.");
+	expect(text).toContain("When it is used up, tickets wait for the next month");
+	expect(text).toContain("It is 25 now. Press only Enter to keep that.");
 	expect(text).toContain(
-		"! That does not fit here. Type an amount in dollars, such as 50, or none.",
+		"! That does not fit here. Type an amount in dollars, such as 50, or none for no limit.",
 	);
 	expect(text).toContain("Unknown agent in disabledAgents: raect");
 	expect(text).not.toContain("Invalid project configuration");
 	expect(text).toContain("These are your choices now:");
-	expect(text).toMatch(/5\. Monthly limit +\$50 of AI in a month/);
-	expect(text).toMatch(/12\. Show costs +On each ticket and its pull request/);
-	expect(text).toMatch(/12\. Show costs +Only in the factory's own records/);
+	expect(text).toMatch(/Monthly limit +\$50 of AI in a month/);
+	expect(text).toMatch(/Show costs +On each ticket and its pull request/);
+	expect(text).toMatch(/Show costs +Only in the factory's own records/);
 	expect(world.read(".git/software-factory-draft.yml")).toContain(
 		"showCosts: false",
 	);
@@ -163,10 +169,10 @@ it("changes one choice, and explains itself to somebody who answers in words", a
 
 it("says what level 4 would need, as soon as somebody chooses it", async () => {
 	const { text } = await world.walk(
-		[/use these choices/, "1"],
-		[/What it does\. .*4 also shows the order.*\[3\]/, "4"],
-		[/Automatic merges\. .*without asking you each time.*\[none\]/, ""],
-		[/use these choices/, ""],
+		[/Do these choices fit/, "What it does"],
+		[/What it does: /, "Level 4"],
+		[/Automatic merges: /, ""],
+		[/Do these choices fit/, ""],
 	);
 	const [before = "", after = ""] = text.split("These are your choices now:");
 	expect(before).not.toContain("Automatic merging");
@@ -181,18 +187,17 @@ it("says what level 4 would need, as soon as somebody chooses it", async () => {
 
 it("lets the factory merge only after a yes of its own, into the default branch", async () => {
 	const { text } = await world.walk(
-		[/use these choices/, "1"],
-		[/What it does\. /, "4"],
-		[/Automatic merges\. /, "release"],
-		[/Automatic merges\. /, "main"],
-		[/use these choices/, "1"],
-		[/What it does\. .*\[4\]/, ""],
-		[/Automatic merges\. .*\[main\]/, "none"],
-		[/use these choices/, ""],
+		[/Do these choices fit/, "What it does"],
+		[/What it does: /, "Level 4"],
+		[/Automatic merges: /, "The factory merges into main"],
+		[/Do these choices fit/, "What it does"],
+		// The one that holds now is marked.
+		[/What it does: /, ""],
+		[/Automatic merges: /, "I merge myself"],
+		[/Do these choices fit/, ""],
 	);
 	expect(text).toContain("Level 4 alone merges nothing.");
-	expect(text).toContain("nobody asks you before each merge");
-	expect(text).toContain("Only main works here");
+	expect(text).toContain("Nobody asks you before each merge");
 	const [, allowed = "", withdrawn = ""] = text.split(
 		"These are your choices now:",
 	);
@@ -206,25 +211,24 @@ it("lets the factory merge only after a yes of its own, into the default branch"
 
 it("offers a limit for each period, and lets the week start on any day", async () => {
 	const { text } = await world.walk(
-		[/use these choices/, "3"],
-		[/Daily pause\. Pause the agents .*24 hours.*\[none\]/, "$10"],
-		[/use these choices/, "4"],
-		[/Weekly limit\. .*in a week.*\[none\]/, "15"],
-		[/Week start\. .*00:00 UTC.*\[monday\]/, "Wendsday"],
-		[/Week start\. /, "Wednesday"],
-		[/use these choices/, "11"],
+		[/Do these choices fit/, "Daily pause"],
+		[/Daily pause\. Pause the agents .*24 hours/, "$10"],
+		[/Do these choices fit/, "Weekly limit"],
+		[/Weekly limit\. .*in a week/, "15"],
+		[/Week start: /, "Wednesday"],
+		[/Do these choices fit/, "Team"],
 		[/Team\. /, ""],
-		[/use these choices/, ""],
+		[/Do these choices fit/, ""],
 	);
-	expect(text).toMatch(/3\. Daily pause +None\n/);
-	expect(text).toMatch(/4\. Weekly limit +No limit\n/);
+	expect(text).toMatch(/Daily pause +None\n/);
+	expect(text).toMatch(/Weekly limit +No limit\n/);
 	expect(text).toMatch(
-		/3\. Daily pause +At \$10 of AI in 24 hours, until you end it/,
+		/Daily pause +At \$10 of AI in 24 hours, until you end it/,
 	);
 	expect(text).toMatch(
-		/4\. Weekly limit +\$15 of AI in a week, Wednesday to Tuesday/,
+		/Weekly limit +\$15 of AI in a week, Wednesday to Tuesday/,
 	);
-	expect(text).toContain("Type a day, such as monday.");
+	expect(text).toContain("Monday (as it is now)");
 	expect(text).toContain("Settings > Usage");
 	expect(text).toContain("are estimates");
 	const draft = world.read(".git/software-factory-draft.yml");
@@ -238,29 +242,29 @@ it("asks for no day without a weekly limit, and says which limit is missing", as
 		"Without a weekly or monthly limit, many tickets together could cost a lot.";
 	const shown = () => world.shown.join("\n");
 	const { text } = await world.walk(
-		[/use these choices/, "4"],
+		[/Do these choices fit/, "Weekly limit"],
 		[/Weekly limit\. /, "20"],
-		[/Week start\. /, ""],
-		[/use these choices/, "5"],
+		[/Week start: /, ""],
+		[/Do these choices fit/, "Monthly limit"],
 		[/Monthly limit\. /, "none"],
 		[
-			/use these choices/,
+			/Do these choices fit/,
 			() => {
 				expect(shown()).not.toContain("could cost a lot");
-				return "4";
+				return "Weekly limit";
 			},
 		],
-		[/Weekly limit\. .*\[20\]/, "none"],
+		[/Weekly limit\. /, "none"],
 		[
-			/use these choices/,
+			/Do these choices fit/,
 			() => {
 				expect(shown()).toContain(period);
 				expect(shown()).not.toContain(ticket);
-				return "2";
+				return "Ticket limit";
 			},
 		],
 		[/Ticket limit\. /, "none"],
-		[/use these choices/, ""],
+		[/Do these choices fit/, ""],
 	);
 	expect(text).toMatch(/Weekly limit +\$20 of AI in a week, Monday to Sunday/);
 	expect(text).toContain(ticket);
@@ -268,7 +272,7 @@ it("asks for no day without a weekly limit, and says which limit is missing", as
 
 it("keeps the weekly limit of somebody who stops at the day it starts", async () => {
 	const { ending } = await world.walk(
-		[/use these choices/, "4"],
+		[/Do these choices fit/, "Weekly limit"],
 		[/Weekly limit\. /, "20"],
 	);
 	expect(ending).toBe("stopped");
@@ -277,21 +281,11 @@ it("keeps the weekly limit of somebody who stops at the day it starts", async ()
 	);
 });
 
-it("does not take a sentence for a no where a word replaces a key", async () => {
-	await world.walk(suggested, github, ...engineering);
-	const { text } = await world.walk(
-		suggested,
-		[/keep both/, "I want to replace it"],
-		[/keep both/, "replace"],
-	);
-	expect(text).toContain("! Please type only the word replace, or nothing");
-});
-
 it("finds a finished setup complete when it is walked again", async () => {
 	await world.walk(...everything);
 	const commit = world.git("rev-parse", "origin/main");
 	const { ending, text } = await world.walk(
-		[/number/, "1"],
+		again,
 		suggested,
 		...keepSaved,
 		[/Should I start it/, "no"],
@@ -311,7 +305,7 @@ it("creates nothing without a yes, and can show every detail first", async () =>
 		[/create this on GitHub/, "no"],
 	);
 	expect(ending).toBe("stopped");
-	expect(text).toContain("Please type yes, no or show");
+	expect(text).toContain("Nothing was changed on GitHub");
 	expect(text).toMatch(/Plan [a-f0-9]{64}/);
 	expect(world.github.writes).toEqual([]);
 });
@@ -322,20 +316,22 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/already have an engineering App/, "Iv23abc"],
-		[/already have an engineering App/, "11"],
-		[/\.pem file/, ""],
-		[/open it in your browser/, "what now?"],
-		[/open it in your browser/, ""],
-		[/\.pem file/, join(world.folder, "none.pem")],
-		[/\.pem file/, join(world.project, "package.json")],
-		[/\.pem file/, "-----BEGIN RSA PRIVATE KEY-----"],
-		[/\.pem file/, () => world.saveKey("wrong", reviewKey)],
-		[/\.pem file/, key],
+		[/Which App/, "Use another App"],
+		[/App ID/, "Iv23abc"],
+		[/App ID/, ""],
+		...ownApp("engineering", 11),
+		[/key file of/, ""],
+		openPage,
+		isDone,
+		[/key file of/, join(world.folder, "none.pem")],
+		[/key file of/, join(world.project, "package.json")],
+		[/key file of/, "-----BEGIN RSA PRIVATE KEY-----"],
+		[/key file of/, () => world.saveKey("wrong", reviewKey)],
+		[/key file of/, key],
 		// Not installed yet, then with the permissions of the other App.
-		[/open it in your browser/, ""],
+		openPage,
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.addApp(11, "engineering", {
 					permissions: { ...world.apps.get(22)?.permissions },
@@ -343,18 +339,18 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 				return "";
 			},
 		],
-		[/open it in your browser/, ""],
+		openPage,
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.addApp(11, "engineering", { selection: "all" });
 				return "";
 			},
 		],
 		[/limit it/, "yes"],
-		[/open it in your browser/, ""],
+		openPage,
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				expect(world.saved.size).toBe(0);
 				world.addApp(11, "engineering");
@@ -362,11 +358,10 @@ it("notices swapped, foreign and incomplete Apps before it saves a key", async (
 			},
 		],
 		[/delete/, "no"],
-		[/already have a review App/, "11"],
+		...ownApp("review", 11),
 	);
 	for (const said of [
 		"That is the Client ID",
-		"I did not use what you typed",
 		"There is no file at",
 		"holds no key of an App",
 		"That is the key itself",
@@ -396,11 +391,11 @@ it("offers the Apps that another project of the same owner uses", async () => {
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/Type 1 to use it.*Enter to make a new one/, "1"],
-		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		[/Which App/, "acme-"],
+		[/key file of/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
-		[/Type 1 to use it.*Enter to make a new one/, "1"],
-		[/\.pem file/, () => world.saveKey("review", reviewKey)],
+		[/Which App/, "acme-"],
+		[/key file of/, () => world.saveKey("review", reviewKey)],
 		[/delete/, "no"],
 	);
 	const [engineeringPart, reviewPart = ""] = text.split(/Step 4 of \d/);
@@ -427,14 +422,12 @@ it("offers an App only for the part it has in every project", async () => {
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/Type 1 to use it/, "2"],
-		[/Type 1 to use it/, "1"],
-		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		[/Which App/, "App 4711"],
+		[/key file of/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
 	);
 	const [engineeringPart, reviewPart] = text.split(/Step 4 of \d/);
 	expect(offers(engineeringPart)).toEqual(["App 4711, used by blog and wiki"]);
-	expect(engineeringPart).toContain("! There is no number 2 in this list");
 	expect(offers(reviewPart)).toEqual([
 		"App 4712, used by blog",
 		"App 4715, used by mixed",
@@ -447,10 +440,10 @@ it("never offers the App that this project already uses for the other part", asy
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/already have an engineering App/, "4712"],
-		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		...ownApp("engineering", 4712),
+		[/key file of/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
-		[/already have a review App/, "4712"],
+		...ownApp("review", 4712),
 	);
 	expect(offers(text)).toEqual([]);
 	expect(text).toContain("App 4712 is already your engineering App");
@@ -495,13 +488,9 @@ it("looks through many repositories and does not fill the screen", async () => {
 		world.neighbors.set(`other-${number}`, {});
 	for (let number = 1; number <= 12; number++)
 		world.addNeighbor(`shop-${number}`, { engineering: 5000 + number });
-	const { text } = await world.walk(suggested, github, [
-		/Type 1 to 9 to use one of them/,
-		"10",
-	]);
+	const { text } = await world.walk(suggested, github);
 	expect(offers(text)).toHaveLength(9);
 	expect(text).toContain("There are 3 more");
-	expect(text).toContain("There is no number 10 in this list");
 });
 
 it("says when it did not look at every repository", async () => {
@@ -517,13 +506,13 @@ it("leads somebody on who picked an App that is gone", async () => {
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/Type 1 to use it/, "1"],
-		[/\.pem file/, () => world.saveKey("old", engineeringKey)],
+		[/Which App/, "App 4711"],
+		[/key file of/, () => world.saveKey("old", engineeringKey)],
 		// Not offered again, neither from the list nor as the one chosen before.
 		...engineering,
 	);
 	expect(offers(text)).toHaveLength(1);
-	expect(text).not.toContain("go on with App 4711");
+	expect(text).not.toContain("Go on with App 4711");
 	expect(text).toContain("! GitHub knows no App 4711");
 	expect(text).toContain("Signed in as acme-engineering");
 	expect(world.read(".git/software-factory-draft.yml")).toContain("appId: 11");
@@ -532,10 +521,10 @@ it("leads somebody on who picked an App that is gone", async () => {
 
 it("lets somebody who comes back change the App they had chosen", async () => {
 	world.addNeighbor("blog", { engineering: 4711 });
-	await world.walk(suggested, github, [/Type 1 to use it/, "1"]);
+	await world.walk(suggested, github, [/Which App/, "App 4711"]);
 	const { text } = await world.walk(
 		suggested,
-		[/go on with App 4711.*or new to make one/, "new"],
+		[/Which App/, "Make a new one"],
 		...engineering.slice(1),
 	);
 	expect(text).toContain("I found none there");
@@ -560,8 +549,8 @@ it("goes on without the list when GitHub does not answer", async () => {
 			return new Promise(() => {});
 		};
 		const { text } = await world.walk(suggested, github, [
-			/already have an engineering App/,
-			"",
+			/Which App/,
+			"Make a new one",
 		]);
 		expect(text).toContain("GitHub took too long");
 	} finally {
@@ -613,8 +602,8 @@ it.each([
 	const { ending, text } = await world.walk(...everything);
 	expect(ending).toBe("finished");
 	expect(text).toContain(said);
-	expect(text).toContain("If you already have an engineering App");
-	expect(text).not.toContain("to use it as");
+	expect(text).toContain("Use another App that I have");
+	expect(offers(text)).toEqual([]);
 });
 
 it("notices an App from before the switches, which cannot read them", async () => {
@@ -624,11 +613,11 @@ it("notices an App from before the switches, which cannot read them", async () =
 	const { text } = await world.walk(
 		suggested,
 		github,
-		[/already have an engineering App/, "11"],
-		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
-		[/open it in your browser/, ""],
+		...ownApp("engineering", 11),
+		[/key file of/, () => world.saveKey("engineering", engineeringKey)],
+		openPage,
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.addApp(11, "engineering");
 				return "";
@@ -642,8 +631,8 @@ it("notices an App from before the switches, which cannot read them", async () =
 	expect(text).toContain("may do all it needs to");
 
 	// A saved key tells nothing, so the person gets the list to compare.
-	const again = await world.walk(suggested, [/keep both/, ""]);
-	expect(again.text).toMatch(/It needs: .*Variables: Read-only/);
+	const second = await world.walk(suggested, [/keep this App/, ""]);
+	expect(second.text).toMatch(/It needs: .*Variables: Read-only/);
 });
 
 it("does not call a test passed while the factory is turned off", async () => {
@@ -665,13 +654,13 @@ it("says for which agents each App is wherever it asks for one", async () => {
 		["review", "agents that review code"],
 	]) {
 		expect(text).toContain(`The ${name} App, for the ${agents}`);
-		expect(text).toContain(`Type the App ID of the ${name} App:`);
-		expect(text).toContain(`Drag the .pem file of the ${name} App`);
+		expect(text).toContain(`What is the App ID of the ${name} App?`);
+		expect(text).toContain(`Where is the key file of the ${name} App?`);
 		expect(text).toContain(`your ${name} App. It is installed on`);
 	}
-	const again = await world.walk([/number/, "1"], suggested, [/keep both/, ""]);
-	expect(again.text).toContain("Your engineering App is App 11");
-	expect(again.text).toContain("another review App or key");
+	const second = await world.walk(again, suggested, [/keep this App/, ""]);
+	expect(second.text).toContain("Your engineering App is App 11");
+	expect(second.text).toContain("Your review App is App 22");
 });
 
 it("takes a key file wherever somebody drags it in", async () => {
@@ -681,51 +670,57 @@ it("takes a key file wherever somebody drags it in", async () => {
 		suggested,
 		github,
 		// Before the App ID, which it still needs.
-		[/already have an engineering App/, engineeringFile],
-		[/already have an engineering App/, "11"],
+		[/Which App/, "Use another App"],
+		[/App ID/, engineeringFile],
+		[/App ID/, "11"],
 		[/delete/, "no"],
-		[/already have a review App/, "22"],
-		[/\.pem file/, engineeringFile],
-		[/\.pem file/, ""],
-		[/open it in your browser/, join(world.folder, "none.pem")],
-		[/open it in your browser/, () => world.saveKey("review", reviewKey)],
+		...ownApp("review", 22),
+		[/key file of/, engineeringFile],
+		[/key file of/, ""],
+		isDone,
+		[/key file of/, join(world.folder, "none.pem")],
+		[/key file of/, () => world.saveKey("review", reviewKey)],
 		[/delete/, "no"],
-		[/number/, "1"],
 	);
 	expect(first.text).toContain("I have the key file engineering.private-key");
 	expect(first.text).toContain("There is no file at");
 	expect(first.text).toContain("for your review App, App 22");
 	expect(world.opened).toEqual([]);
 
-	// Instead of the word, and while an App that is not installed waits for it.
+	// Another one, while the App is not installed yet.
 	world.addApp(11, "engineering", { selection: undefined });
-	const again = await world.walk(
+	const second = await world.walk(
 		suggested,
 		github,
-		[/keep both/, engineeringFile],
-		[/go on with App 11/, ""],
+		[/keep this App/, "Replace"],
+		[/Which App/, "Go on with App 11"],
+		[/key file of/, engineeringFile],
 		[
-			/open it in your browser/,
+			/come back here/,
 			() => {
 				world.addApp(11, "engineering");
-				return world.saveKey("again", engineeringKey);
+				return "Use another key file";
 			},
 		],
+		[/key file of/, () => world.saveKey("again", engineeringKey)],
 		[/delete .*again/, "no"],
 	);
-	expect(again.text).toContain("Signed in as acme-engineering");
+	expect(second.text).toContain("Signed in as acme-engineering");
 	expect(world.opened).toEqual([]);
 });
 
 it("takes a Claude key before its page opens, and none where it shows", async () => {
 	const { text } = await world.walk(
-		[/use these choices/, claudeKey],
 		suggested,
 		github,
+		[/Which App/, "Use another App"],
+		// It shows here.
+		[/App ID/, claudeKey],
+		[/App ID/, ""],
 		...engineering,
 		...review,
-		[/How do you|number/, claudeKey],
-		[/number/, "1"],
+		[/How do you/, "With an API key"],
+		isDone,
 		[/Nothing appears/, claudeKey],
 		[/Should I do that/, "no"],
 	);
@@ -743,8 +738,8 @@ it("takes only a complete Claude key that Anthropic accepts", async () => {
 		github,
 		...engineering,
 		...review,
-		[/number/, "1"],
-		[/open it in your browser/, ""],
+		[/How do you/, "With an API key"],
+		isDone,
 		[/Paste it here/, ""],
 		[/Paste it here/, "sk-ant-api03-short"],
 		[/Paste it here/, claudeKey],
@@ -771,13 +766,12 @@ it("offers colors to a project whose labels are all the same", async () => {
 	const colored = structuredClone(labels);
 	for (const label of labels) label.color = "c5def5";
 
-	const setup: Answer = [/Type the number/, "1"];
-	const declined = await world.walk(setup, suggested, [/color them/, "no"]);
+	const declined = await world.walk(again, suggested, [/color them/, "no"]);
 	expect(declined.text).toContain("Nothing was changed on GitHub");
 	expect(labels[0]?.color).toBe("c5def5");
 
 	const { text } = await world.walk(
-		setup,
+		again,
 		suggested,
 		[/color them/, "show"],
 		[/color them/, "yes"],
@@ -800,20 +794,21 @@ it("warns before the factory could go on with old tickets", async () => {
 		...claude,
 		[/May the factory work on them/, "no"],
 		[
-			/Close them now/,
+			/come back here/,
 			() => {
 				expect(world.published).not.toContain(workflow);
 				world.github.issues.delete(19);
-				return "";
+				return "I have closed them";
 			},
 		],
 		files,
 		rule,
 		test,
 		// Ticket 20 is a way to start as well.
-		[/number/, "4"],
+		later,
 	);
 	expect(ending).toBe("finished");
+	expect(text).toContain("Start a ticket that is on GitHub already");
 	expect(text).toContain("approved or already under way: #19.");
 	expect(text).toContain("it costs nothing but");
 	expect(text).toContain("stays off for now");
@@ -842,7 +837,7 @@ it("tells tickets that cost money from those nobody approved", async () => {
 				return "no";
 			},
 		],
-		[/Close them now/, ""],
+		isDone,
 		files,
 		rule,
 		[/Should I start it/, "no"],
@@ -868,34 +863,174 @@ it("says which tickets the test goes on with", async () => {
 	expect(text).not.toContain("runs no AI");
 });
 
-it("says where to look when the factory cannot sign in", async () => {
+/** What the GitHub CLI shows of a run that failed with these words. */
+const failed = (...words: string[]) =>
+	[
+		"##[group]Run node main.js decide",
+		"  FACTORY_ENGINEERING_KEY: ***",
+		"##[endgroup]",
+		...words,
+		"##[error]Process completed with exit code 1.",
+	]
+		.map(
+			(line) => `decide\tDecide what to do\t2027-01-01T23:48:07.12Z ${line}\n`,
+		)
+		.join("");
+const lacksVariables =
+	"Cannot read the switch FACTORY_ENABLED. The engineering App needs these repository permissions: Variables: Read-only. Add what is missing on the page of the App, and accept it where the App is installed on acme/shop.";
+const untilTest = everything.slice(0, everything.indexOf(later));
+
+it("names why the test failed and what already works, and tries again", async () => {
 	world.runConclusion = "failure";
-	// A ticket could not work either, so it offers none.
+	world.failureLog = failed(lacksVariables);
 	const { ending, text } = await world.walk(
-		...everything.slice(0, everything.indexOf(later)),
+		...untilTest,
+		openPage,
+		[
+			/come back here/,
+			() => {
+				world.runConclusion = "success";
+				return "I have done it. Try the test again";
+			},
+		],
+		test,
+		later,
 	);
 	expect(ending).toBe("finished");
-	expect(text).toContain("https://github.com/acme/shop/actions/runs/7");
+	expect(text).toContain(
+		"I know why. Your engineering App is not allowed to do its part yet. It needs: Variables: Read-only.",
+	);
+	expect(text).toContain("Everything up to step 6 is done and stays");
+	expect(text).toMatch(/beside App 11[\s\S]*Where the App is installed/);
+	expect(world.opened.at(-1)).toBe("https://github.com/settings/apps");
+	expect(world.runs).toHaveLength(2);
+	expect(text).toContain("Your software factory is set up");
+});
+
+it.each([
+	[
+		"The review App is not installed on acme/shop",
+		"Your review App is not installed on acme/shop.",
+	],
+	[
+		"The engineering App is suspended on acme/shop",
+		"Your engineering App is suspended on acme/shop.",
+	],
+	["Secret X is not a private key", "The factory says: Secret X is not a"],
+	["Odd\u001b[2J words", "The factory says: Odd"],
+])("says what the factory said when it stops with: %s", async (said, shown) => {
+	world.runConclusion = "failure";
+	world.failureLog = failed(said);
+	const { ending, text } = await world.walk(...untilTest, [
+		/come back here/,
+		"Do it later",
+	]);
+	// A ticket could not work either, so it offers none.
+	expect(ending).toBe("finished");
+	expect(text).toContain(shown);
+	expect(text).toContain("only the test is left");
+	expect(text).toContain("✓ Steps 1 to 6 are finished");
 	expect(text).not.toContain("Your software factory is set up");
 	expect(text).toContain("After the test passes, I help you");
+});
+
+it("shows the page of a failed test when GitHub does not say why", async () => {
+	world.runConclusion = "failure";
+	const { text } = await world.walk(...untilTest, openPage);
+	expect(text).toContain("GitHub does not show me why");
+	expect(world.opened.at(-1)).toBe(
+		"https://github.com/acme/shop/actions/runs/7",
+	);
+});
+
+/** Puts an earlier version of the factory into the project. */
+function installEarlier() {
+	const earlier = "ab".repeat(20);
+	world.write(
+		workflow,
+		world.read(workflow).replaceAll(factoryRevision, earlier),
+	);
+	world.commit("An earlier version", workflow);
+	world.git("push", "-q", "origin", "main");
+	world.factoryCommits = [earlier, factoryRevision];
+}
+const auth = "adapters/github/src/auth.ts";
+const withoutVariables = () =>
+	readFileSync(auth, "utf8").replace('actions_variables: "read"', "");
+
+it("asks for a new permission before it changes a file", async () => {
+	await world.walk(...everything);
+	installEarlier();
+	world.earlierFiles.set(auth, withoutVariables());
+	const before = world.git("rev-parse", "origin/main");
+	const { text } = await world.walk(again, suggested, [
+		/come back here/,
+		() => {
+			expect(world.git("rev-parse", "origin/main")).toBe(before);
+			expect(world.git("status", "--porcelain")).toBe("");
+			return "I have done both";
+		},
+	]);
+	expect(text).toContain(
+		"App 11 needs a permission that it may not have yet: Variables: Read-only. The version of the factory that you are about to install needs it",
+	);
+	// The review App needs nothing new.
+	expect(text).toContain("Do you want to keep this App?");
+	expect(text).not.toContain("App 22 needs");
+});
+
+it("looks at the permissions itself when it gets the key file", async () => {
+	await world.walk(...everything);
+	installEarlier();
+	world.earlierFiles.set(auth, withoutVariables());
+	const { actions_variables: _, ...permissions } =
+		world.apps.get(11)?.permissions ?? {};
+	world.addApp(11, "engineering", { permissions });
+	const { text } = await world.walk(
+		again,
+		suggested,
+		[/come back here/, "Check it now"],
+		[/key file of/, () => world.saveKey("engineering", engineeringKey)],
+		[
+			/come back here/,
+			() => {
+				world.addApp(11, "engineering");
+				return "I have done it";
+			},
+		],
+		[/delete/, "no"],
+		[/keep this App/, ""],
+	);
+	expect(text).toContain("still needs these permissions: Variables: Read-only");
+	expect(text).toContain("may do all it needs to");
+});
+
+it("remembers what the last run lacked when somebody comes back", async () => {
+	world.runConclusion = "failure";
+	world.failureLog = failed(lacksVariables);
+	await world.walk(...untilTest, [/come back here/, "Do it later"]);
+	const { text } = await world.walk(again, suggested);
+	expect(text).toContain("The factory's last run on GitHub stopped because");
+	expect(text).toContain("The guide ended in step 3");
+	expect(text).toContain("Steps 1 and 2 are done");
 });
 
 it("has the rule follow another review App", async () => {
 	await world.walk(...everything);
 	world.addApp(33, "review");
 	const { text } = await world.walk(
-		[/number/, "1"],
+		again,
 		suggested,
-		[/keep both/, ""],
-		[/keep both/, "replace"],
-		[/go on with App 22/, "33"],
-		[/\.pem file/, () => world.saveKey("review", reviewKey)],
+		[/keep this App/, ""],
+		[/keep this App/, "replace"],
+		...ownApp("review", 33),
+		[/key file of/, () => world.saveKey("review", reviewKey)],
 		[/delete/, "yes"],
-		[/keep it/, ""],
+		[/keep this key/, ""],
 		files,
-		[/open it in your browser/, ""],
+		openPage,
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.github.rulesets.splice(0);
 				return "";
@@ -916,11 +1051,11 @@ it("leaves a configuration to the person who wrote it", async () => {
 	world.git("commit", "-qm", "Mine");
 	world.git("push", "-q", "origin", "main");
 	const { text } = await world.walk(
-		[/type again after you edited/, ""],
+		[/Do these choices fit/, ""],
 		github,
-		[/already have an engineering App/, "11"],
+		...ownApp("engineering", 11),
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				world.write(
 					".factory/config.yml",
@@ -929,7 +1064,7 @@ it("leaves a configuration to the person who wrote it", async () => {
 				return "";
 			},
 		],
-		[/\.pem file/, () => world.saveKey("engineering", engineeringKey)],
+		[/key file of/, () => world.saveKey("engineering", engineeringKey)],
 		[/delete/, "no"],
 	);
 	expect(text).toContain("docs/configuration.md#limit-spending");
@@ -993,7 +1128,7 @@ it.each([
 it("reads the sign-in again after somebody changed it", async () => {
 	world.isSignedIn = false;
 	const { text } = await world.walk([
-		/look again/,
+		/come back here/,
 		() => {
 			world.isSignedIn = true;
 			return "";
@@ -1034,7 +1169,7 @@ it("takes a project to a newer factory, and never back to an older one", async (
 	const before = world.git("rev-parse", "origin/main");
 	world.github.requests.length = 0;
 	world.factoryCommits = [factoryRevision, other];
-	await expect(world.walk(pick(1))).rejects.toThrow(
+	await expect(world.walk(again)).rejects.toThrow(
 		/already uses a newer version.*Going back is not supported/,
 	);
 	expect(world.github.writes).toEqual([]);
@@ -1042,7 +1177,7 @@ it("takes a project to a newer factory, and never back to an older one", async (
 
 	world.factoryCommits = [other, factoryRevision];
 	const { ending } = await world.walk(
-		...[pick(1), suggested, ...keepSaved, files, test, later],
+		...[again, suggested, ...keepSaved, files, test, later],
 	);
 	expect(ending).toBe("finished");
 	expect(world.git("show", `origin/main:${workflow}`)).toContain(

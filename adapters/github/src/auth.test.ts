@@ -7,6 +7,7 @@ import {
 	appPermissions,
 	authenticate,
 	checkApp,
+	lackingIn,
 	loadIdentity,
 	missingPermissions,
 	purposes,
@@ -247,11 +248,16 @@ it("names the permission that an App from before the switches lacks", async () =
 		request.method === "POST"
 			? { status: 422, headers: {}, body: { message: "Unprocessable" } }
 			: github().transport(request);
-	await expect(
-		connect(transport, { purpose: "read-switches" }),
-	).rejects.toThrow(
+	const refusal = connect(transport, { purpose: "read-switches" });
+	await expect(refusal).rejects.toThrow(
 		"The engineering App needs these repository permissions: Variables: Read-only. Add what is missing on the page of the App, and accept it where the App is installed on acme/shop.",
 	);
+	// The guide reads it back out of a job's log.
+	expect(lackingIn(`It failed. ${await refusal.catch(String)}`)).toEqual({
+		identity: "engineering",
+		permissions: "Variables: Read-only",
+	});
+	expect(lackingIn("Something else went wrong.")).toBeUndefined();
 });
 
 it("lets nothing change a variable, and nothing else of the factory read one", () => {

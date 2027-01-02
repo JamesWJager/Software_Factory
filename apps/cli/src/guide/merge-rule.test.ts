@@ -68,7 +68,7 @@ it("offers the rule only after a pull request on which its review App reported",
 		world.move(8, "completed");
 		world.github.close(8, "owner");
 	});
-	const { text } = await world.walk(comeBack, pick(1));
+	const { text } = await world.walk(comeBack, pick("Follow #"));
 	expect(text).toContain("Ticket #8 is done");
 	expect(text).toContain("found no merged pull request");
 	expect(text).toContain("Try another small ticket");
@@ -83,7 +83,7 @@ it("counts a ticket that a person checked and closed, as the factory asks withou
 		() => world.move(5, "ready-for-human"),
 		() => world.github.close(5, "owner"),
 	);
-	const { text } = await world.walk(comeBack, pick(1), turnOn("no"));
+	const { text } = await world.walk(comeBack, pick("Follow #"), turnOn("no"));
 	expect(text).toContain("needs you to take over");
 	const again = await world.walk(comeBack, turnOn("yes"));
 	expect(again.text).toContain("Ticket #5 went all the way");
@@ -161,7 +161,7 @@ it("does not ask for the rule when the factory was turned off meanwhile", async 
 		world.complete(5);
 		world.github.variables.put("FACTORY_ENABLED", "false");
 	});
-	const { text } = await world.walk(comeBack, pick(1));
+	const { text } = await world.walk(comeBack, pick("Follow #"));
 	expect(text).toContain("Ticket #5 is done");
 	expect(text).toContain("The factory is turned off");
 });
@@ -209,13 +209,13 @@ it("keeps to the limits of the factory's own repository", async () => {
 	const team = await world.walk(...beforeLastStep);
 	expect(team.ending).toBe("finished");
 	expect(team.text).toContain("This is the factory's own repository");
-	expect(team.text).toContain("type the number of Security, answer enterprise");
+	expect(team.text).toContain("choose Security and then Enterprise");
 	expect(world.github.issues.size).toBe(0);
 
 	const { text } = await world.walk(
-		pick(1),
-		[/use these choices/, "10"],
-		[/Security\. /, "enterprise"],
+		pick("Go through the setup"),
+		[/Do these choices fit/, "Security"],
+		[/Security: /, "enterprise"],
 		suggested,
 		...keepSaved,
 		files,

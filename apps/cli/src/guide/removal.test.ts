@@ -5,12 +5,16 @@ import {
 	everything,
 	files,
 	GuideWorld,
+	openPage,
+	pick,
 	rule,
 	workflow,
 } from "../../../../tests/support/guide-world.js";
 
 // Each walk runs Git many times, which takes longer on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
+
+const remove = pick("Remove the factory");
 
 let world: GuideWorld;
 beforeEach(() => {
@@ -26,10 +30,10 @@ it("removes the factory after the rule is off, and says what stays", async () =>
 	if (!ruleset) throw Error("No rule");
 	ruleset.enforcement = "active";
 	const { ending, text } = await world.walk(
-		[/number/, "2"],
-		[/open it in your browser/, ""],
+		remove,
+		openPage,
 		[
-			/look again/,
+			/come back here/,
 			() => {
 				expect(world.published).toContain(workflow);
 				ruleset.enforcement = "disabled";
@@ -49,7 +53,10 @@ it("removes the factory after the rule is off, and says what stays", async () =>
 it("finishes a removal whose commit failed", async () => {
 	await world.walk(...everything);
 	world.refuseCommits(true);
-	const first = await world.walk([/number/, "2"], files, [/try again/, ""]);
+	const first = await world.walk(remove, files, [
+		/Fix that in your project/,
+		"",
+	]);
 	expect(first.ending).toBe("stopped");
 	expect(world.has(workflow)).toBe(false);
 	world.refuseCommits(false);
@@ -63,10 +70,10 @@ it("ends a removal through a pull request with what stays on GitHub", async () =
 	await world.walk(...everything);
 	world.protectMain();
 	const first = await world.walk(
-		[/number/, "2"],
+		remove,
 		files,
-		[/number/, "2"],
-		[/open it in your browser/, ""],
+		[/What should I do/, "Use a pull request"],
+		openPage,
 	);
 	expect(first.ending).toBe("stopped");
 	world.squash(world.git("branch", "--show-current"));
@@ -86,7 +93,7 @@ async function setUpWithOwnWorkflow() {
 it("does not call the factory gone while its workflow is there", async () => {
 	await setUpWithOwnWorkflow();
 	const { ending, text } = await world.walk(
-		[/number/, "2"],
+		remove,
 		[/together with what I do/, "yes"],
 		files,
 	);
@@ -99,15 +106,15 @@ it("finishes that removal too when it was interrupted", async () => {
 	await setUpWithOwnWorkflow();
 	world.protectMain();
 	const first = await world.walk(
-		[/number/, "2"],
+		remove,
 		[/together with what I do/, "yes"],
 		files,
 	);
 	expect(first.ending).toBe("stopped");
 	const second = await world.walk(
 		[/together with what I do/, "yes"],
-		[/number/, "2"],
-		[/open it in your browser/, ""],
+		[/What should I do/, "Use a pull request"],
+		openPage,
 	);
 	expect(second.text).toContain("You were taking the factory out");
 	world.squash(world.git("branch", "--show-current"));
@@ -120,12 +127,12 @@ it("finishes that removal too when it was interrupted", async () => {
 it("removes files that never got into a commit", async () => {
 	world.refuseCommits(true);
 	await world.walk(...everything.slice(0, everything.indexOf(rule)), [
-		/try again/,
+		/Fix that in your project/,
 		"",
 	]);
 	expect(world.has(workflow)).toBe(true);
 	const { text } = await world.walk(
-		[/number/, "2"],
+		remove,
 		[/together with what I do/, "yes"],
 		files,
 	);

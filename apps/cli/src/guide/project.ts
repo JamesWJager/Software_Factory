@@ -91,7 +91,8 @@ async function findFolder(walk: Walk, given: string | undefined) {
 	for (;;) {
 		answer ??= cleanPath(
 			await walk.ask(
-				"Which folder is your project in? Type its path, or drag the folder into this window:",
+				"Which folder is your project in?",
+				"Type its path, or drag the folder into this window. Then press Enter.",
 			),
 			machine,
 		);
@@ -122,8 +123,8 @@ async function readToken({ machine }: Walk): Promise<Problem | Secret> {
 		return {
 			text: "This needs the GitHub CLI, a small program by GitHub. It saves your keys on GitHub, encrypted.",
 			steps: [
-				"Install it.",
-				"Then close this window, open a new one and start the guide again, so that the new program is found.",
+				"Install it from the page.",
+				"Close this window, open a new one and start the guide again there, so that the new program is found.",
 			],
 			page: "https://cli.github.com",
 		};
@@ -327,7 +328,12 @@ export async function checkFactory(
 		"To get the latest version, stop here with Ctrl+C and run this in the factory's folder. Then start again.",
 	);
 	walk.show(`git switch ${main}\ngit pull\npnpm install --frozen-lockfile`);
-	if (!(await walk.confirm("Do you want to go on with the version you have?")))
+	if (
+		!(await walk.confirm("Do you want to go on with the version you have?", {
+			yes: "set the project up with this version",
+			no: "stop here, so that I can get the latest version first",
+		}))
+	)
 		walk.stop("Get the latest version, then start again.");
 }
 
@@ -481,7 +487,12 @@ export async function checkFolder(walk: Walk, project: Project) {
 			walk.warn(
 				`Your folder is ${behind} ${behind === 1 ? "commit" : "commits"} behind GitHub.`,
 			);
-			if (!(await walk.confirm("Should I bring it up to date with git pull?")))
+			if (
+				!(await walk.confirm("Should I bring it up to date with git pull?", {
+					yes: "get what is new on GitHub into your folder",
+					no: "change nothing, and stop the guide here",
+				}))
+			)
 				walk.stop("The guide needs an up-to-date folder.");
 			const pulled = await git.run(
 				"merge",

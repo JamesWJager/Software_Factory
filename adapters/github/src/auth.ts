@@ -82,6 +82,24 @@ export const namedPermissions = (permissions: Record<string, Level>) =>
 		)
 		.join(", ");
 
+/** What a job says when GitHub does not let an App do its part. */
+const lacksPermissions = (
+	identity: IdentityName,
+	permissions: Record<string, Level>,
+	repository: string,
+) =>
+	`The ${identity} App needs these repository permissions: ${namedPermissions(permissions)}. Add what is missing on the page of the App, and accept it where the App is installed on ${repository}.`;
+/** Finds that in the words of a job, for somebody who has to do it. */
+export function lackingIn(text: string) {
+	const [, identity, permissions] =
+		/The (engineering|review) App needs these repository permissions: ([^.]+)\./.exec(
+			text,
+		) ?? [];
+	return identity && permissions
+		? { identity: identity as IdentityName, permissions }
+		: undefined;
+}
+
 /** Whether a text is a whole private key of the kind GitHub gives an App. */
 export function isAppKey(text: string) {
 	try {
@@ -265,7 +283,7 @@ export async function authenticate(input: {
 	if (installation.suspended_at)
 		throw Error(`The ${identity} App is suspended on ${repository}`);
 
-	const incomplete = `The ${identity} App needs these repository permissions: ${namedPermissions(permissions)}. Add what is missing on the page of the App, and accept it where the App is installed on ${repository}.`;
+	const incomplete = lacksPermissions(identity, permissions, repository);
 	const { data: grant } = await exchange(
 		transport,
 		{

@@ -243,7 +243,7 @@ export async function takeLastStep(
 			!checkOwnLimits(walk, project, config)
 		)
 			return [
-				"Go through the setup again. In step 1, type the number of Security, answer enterprise, and keep level 3.",
+				"Go through the setup again. In step 1, choose Security and then Enterprise, and keep level 3.",
 			];
 		const left = await tryTicket(walk, project, config, factory);
 		if (left.length) return left;
@@ -264,7 +264,7 @@ export async function takeLastStep(
 export function showWhatIsLeft(walk: Walk, left: string[]) {
 	if (left.length) {
 		walk.say("What comes next:");
-		walk.steps(left);
+		walk.list(left);
 	} else
 		walk.say(
 			`Nothing is left to do. From now on, give a ticket the label ${authorizingLabel} when the factory may start on it.`,

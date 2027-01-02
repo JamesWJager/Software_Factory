@@ -40,7 +40,7 @@ export async function turnRuleOff(walk: Walk, project: Project, why: string) {
 	await walk.untilFixed(async () =>
 		(await isRuleOn(project))
 			? {
-					text: `The rule "${rulesetName}" is on. ${why}`,
+					text: why,
 					steps: ruleSteps("Disabled"),
 					page: pages(project).rules,
 				}
@@ -48,18 +48,35 @@ export async function turnRuleOff(walk: Walk, project: Project, why: string) {
 	);
 }
 
+/**
+ * Why the rule goes off and on again, for somebody to whom that looks like going
+ * in a circle.
+ */
+export const rulePause = [
+	`You turn the rule off on GitHub.`,
+	"I send the files to GitHub. That takes a few seconds.",
+	"You turn the rule on again, and I check that it is on.",
+];
+
 /** For a rule that was off only for a moment. A removal leaves it off. */
-export async function turnRuleBackOn(walk: Walk, project: Project) {
+export async function turnRuleBackOn(
+	walk: Walk,
+	project: Project,
+	/** Such as the part of a longer way that this is. */
+	what = "",
+) {
 	if (!(await isOnGitHub(project))) return;
 	await walk.untilFixed(async () =>
 		(await ruleStatus(project)) === "off"
 			? {
-					text: `The rule "${rulesetName}" is still off. Turn it on again, so that nobody merges before the factory is done.`,
+					text: `${what}Turn the rule "${rulesetName}" on again. It was off only for the factory's files. While it is on, nobody merges before the factory is done.`,
 					steps: ruleSteps("Active"),
 					page: pages(project).rules,
 				}
 			: undefined,
 	);
+	if (await isRuleOn(project))
+		walk.done(`The rule "${rulesetName}" is on again`);
 }
 
 /**
@@ -93,28 +110,34 @@ export function explainLabel(walk: Walk, { isPublic }: Project) {
 	walk.say(
 		`The rule "${rulesetName}" holds back pull requests that the factory did not review, and this is one. As an admin you can let it through:`,
 	);
-	walk.steps([
-		`On the page of the pull request, open "Labels" on the right and choose ${clearingLabel}.`,
-		...(isPublic
-			? [
-					"Write any comment on the pull request. In a public repository GitHub does not tell the factory about the label, so it would look only once an hour.",
-				]
-			: []),
-		`Wait a minute or two, until the check "${mergeCheck}" has passed.`,
-		"Merge the pull request.",
-	]);
+	walk.explain({
+		place: "on the page of the pull request",
+		steps: [
+			`Open "Labels" on the right and choose ${clearingLabel}.`,
+			...(isPublic
+				? [
+						"Write any comment on the pull request. In a public repository GitHub does not tell the factory about the label, so it would look only once an hour.",
+					]
+				: []),
+			`Wait a minute or two, until the check "${mergeCheck}" has passed.`,
+			"Merge the pull request.",
+		],
+	});
 }
 
-/** Shows how to merge a pull request that the rule holds back. */
-export const explainHeldBack = async (walk: Walk, project: Project) =>
-	walk.explain({
-		text: `The rule "${rulesetName}" is on, so GitHub does not let you merge this one. ${(await whyNoLabel(project)) ?? ""}`,
+/** What somebody does to merge a pull request that the rule holds back. */
+export async function whatHoldsBack(walk: Walk, project: Project) {
+	walk.warn(
+		`The rule "${rulesetName}" is on, so GitHub does not let you merge this one. ${(await whyNoLabel(project)) ?? ""}`,
+	);
+	return {
 		steps: [
 			...ruleSteps("Disabled"),
 			"Merge the pull request. I remind you to turn the rule on again.",
 		],
 		page: pages(project).rules,
-	});
+	};
+}
 
 /** How people read the kinds that are listed one by one. */
 const kinds: Record<Exclude<NewResource["kind"], "label">, string> = {
@@ -156,26 +179,25 @@ export async function prepareGitHub(
 			walk.say(
 				"I can't go on without a safe place for the keys. On a private repository, environments need a paid plan of GitHub.",
 			);
-			await walk.openPage(
-				pages(project).environments,
-				"The environments of your project",
-			);
-			await walk.pause("Press Enter to look again, or Ctrl+C to stop.");
+			await walk.handOver({
+				steps: [
+					"Look at the environments of your project, and make room for the one above.",
+				],
+				page: pages(project).environments,
+			});
 			continue;
 		}
 		const rule = plan.resources.find(({ kind }) => kind === "ruleset");
 		if (config.identities.review && rule?.action === "manual") {
 			const { ruleset } = await readResources(client);
 			if (typeof ruleset === "object" && rule.step !== turnRulesetOn) {
-				await walk.explain({
-					text: `The rule "${rulesetName}" does not fit your choices.`,
-					steps: [
-						`${rule.step}.`,
-						"Or delete the rule on that page, and I make a new one.",
-					],
+				walk.warn(
+					`The rule "${rulesetName}" does not fit your choices. Either change it, or delete it on that page, and I make a new one.`,
+				);
+				await walk.handOver({
+					steps: [`${rule.step}.`],
 					page: pages(project).rules,
 				});
-				await walk.pause("Press Enter when that is done, and I'll look again.");
 				continue;
 			}
 			if (ruleset === "not-offered") walk.warn(`${rule.step}.`);
@@ -225,15 +247,17 @@ export async function prepareGitHub(
 				? "Nothing else that exists is changed."
 				: "Nothing that exists is changed.",
 		);
+		const [question, yes] = !colorless.length
+			? ["Should I create this on GitHub?", "create it"]
+			: missing.length
+				? ["Should I create and color this on GitHub?", "create and color it"]
+				: ["Should I color them on GitHub?", "color them"];
 		if (
-			!(await walk.approve(
-				!colorless.length
-					? "Should I create this on GitHub?"
-					: missing.length
-						? "Should I create and color this on GitHub?"
-						: "Should I color them on GitHub?",
-				() => renderProvisioning(plan),
-			))
+			!(await walk.approve(question, {
+				yes,
+				no: "change nothing on GitHub, and stop the guide here",
+				details: () => renderProvisioning(plan),
+			}))
 		)
 			walk.stop("Nothing was changed on GitHub.");
 		const { refused } = await provision({
@@ -265,7 +289,10 @@ export async function prepareGitHub(
 		walk.say(
 			"On a private repository, environments need a paid plan of GitHub. Without them any branch could read your keys, so I can't go on.",
 		);
-		await walk.pause("Press Enter to try again, or Ctrl+C to stop.");
+		await walk.pause(
+			"Should I try again? Otherwise stop with Ctrl+C.",
+			"Try again",
+		);
 	}
 }
 
