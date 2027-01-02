@@ -194,6 +194,7 @@ ${config.adjudication ? decidedForReviewers : ""}${rulesForWords}
 - Who says something, and how often, is no argument. Check what either side claims. Run the project's checks where they help you.
 - "upheld" means that the change causes the problem or fails to solve it, and that it has to be corrected before the change is merged. "dismissed" means that you can show that the finding is wrong, or that neither the ticket nor the standards ask for what it wants.
 - "undecided" means that the ticket and the standards leave it open, or that you could not find out. A person then decides. Choose it instead of a guess, and whenever a dismissed finding could expose data, lose it or weaken a safeguard.
+- If the author's answer is about something else than a finding with a number, that finding is "undecided".
 - You decide about these findings and nothing else. A failed check, a security rule and an approval that a person has to give stay as they are, whatever you answer. Report no findings of your own.
 ${rulesForWords}
 - Answer "adjudicated" with a summary and one decision for each finding, by its number. Say in the summary in a few sentences what you looked at and ran, within 100 words. Give each decision a reason that names what it rests on: the criterion, the standard, or what you saw. The factory shows the finding beside it, so do not repeat that.`,

@@ -92,7 +92,7 @@ A review finding that must be resolved before the change can merge.
 A follow-up **Task** assigned to the **Lead Agent** to correct an existing change.
 
 **Adjudication**:
-An independent assessment of conflicting findings against the **Specification**, project standards, and evidence.
+An independent assessment of conflicting findings, or of one that the author of a change disputes, against the **Specification**, project standards, and evidence.
 
 **Development Verification**:
 The checks that establish whether a merged change works on the development branch.

@@ -1,4 +1,4 @@
-import type { Answer, Ruling } from "../../claims/src/index.js";
+import type { Adjudication, Answer } from "../../claims/src/index.js";
 import { joinWithin } from "../../contracts/src/index.js";
 import {
 	bySeverity,
@@ -140,14 +140,14 @@ export const decisionsOf = (decisions: Pick<Decision, "decision">[]) =>
 		.join(", ");
 
 /** What settles a dispute between agents, as people read it on the pull request. */
-export function renderRuling(
+export function renderAdjudication(
 	{
 		agent,
 		head,
 		findings,
 		result: { summary, decisions },
-	}: Pick<Ruling, "agent" | "head" | "findings"> & {
-		result: NonNullable<Ruling["result"]>;
+	}: Pick<Adjudication, "agent" | "head" | "findings"> & {
+		result: NonNullable<Adjudication["result"]>;
 	},
 	nameOf: NameOf,
 ) {

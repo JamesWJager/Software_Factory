@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { limitsSchema, settlementSchema } from "../../budget/src/index.js";
+import { decisionSchema } from "../../execution/src/index.js";
 import type { TicketEvent, TicketRecord } from "../../lifecycle/src/index.js";
 import { redact } from "../../secrets/src/index.js";
 import type { HeldBack } from "../../switches/src/index.js";
-import type { Ruling } from "./documents.js";
+import type { Adjudication } from "./documents.js";
 
 const text = z.string().min(1);
 const at = z.iso.datetime();
@@ -113,16 +114,17 @@ const entrySchema = z.discriminatedUnion("type", [
 		revision: commit,
 		decisions: z.array(
 			z.strictObject({
-				/** Who found it, in which run of a review. */
+				/** Who found it. */
 				agent: text,
-				review: text,
 				path: text,
 				line: z.number().int().positive().optional(),
 				problem: text,
-				decision: text,
+				decision: decisionSchema.shape.decision,
 				reason: text,
 			}),
 		),
+		/** What the agent says that it looked at. */
+		summary: text,
 	}),
 	/** What could not be done, because a switch was off. */
 	z.strictObject({
@@ -184,12 +186,13 @@ export const auditSchema = z.strictObject({
 });
 
 /** Text can come from agents and tickets, so it is shortened and cleaned. */
-export const auditText = (words: string) => redact(words).slice(0, 500);
+export const auditText = (words: string, most = 500) =>
+	redact(words).slice(0, most);
 
 /** Describes what an uninvolved agent decided, with its reasons. */
-export const rulingEntry = (
-	{ runId, agent, head, findings }: Ruling,
-	{ decisions }: Pick<NonNullable<Ruling["result"]>, "decisions">,
+export const adjudicationEntry = (
+	{ runId, agent, head, findings }: Adjudication,
+	{ summary, decisions }: Omit<NonNullable<Adjudication["result"]>, "at">,
 	at: string,
 ): AuditEntry => ({
 	type: "adjudicated",
@@ -201,9 +204,14 @@ export const rulingEntry = (
 		const found = decisions[index];
 		if (!found) return [];
 		const { decision, reason } = found;
-		const texts = { problem: auditText(problem), reason: auditText(reason) };
+		// Nobody else keeps the reasons, so they stay whole.
+		const texts = {
+			problem: auditText(problem, 2_000),
+			reason: auditText(reason, 2_000),
+		};
 		return [{ ...finding, ...texts, decision }];
 	}),
+	summary: auditText(summary, 5_000),
 });
 
 /** Names the switch behind a refusal. An outage has none. */

@@ -7,6 +7,7 @@ import {
 	published,
 	reviewed,
 	reviewing,
+	ticket,
 	usage,
 } from "../../../tests/support/factory-world.js";
 import {
@@ -481,4 +482,140 @@ it("says what was decided once, also when publishing is repeated", async () => {
 			?.filter(({ body }) => body.includes("decided about a dispute")),
 	).toHaveLength(1);
 	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+/** The author corrects something, and disputes only one finding. */
+const partly = (...findings: number[]): FakeStep => ({
+	edit: { "src/a.ts": "export const a = 4;\n" },
+	output: {
+		status: "completed",
+		title: "Correct a",
+		description: "It is 4.",
+		disputes: findings.map((number) => ({
+			finding: number,
+			reason: "The ticket asks for 2.",
+		})),
+	},
+	usage,
+});
+const other = { ...finding, line: 2, problem: "It loses an entry." };
+const patient = {
+	...settling,
+	budgets: { maxDisagreementRounds: 1, maxAttempts: 9 },
+};
+
+it("asks only about what the author disputed, and the rest still blocks", async () => {
+	const world = await published(
+		[
+			reviewed(finding, other),
+			reviewed(),
+			partly(1),
+			reviewed(finding, other),
+			reviewed(),
+			decided("dismissed"),
+		],
+		patient,
+	);
+	const work = await until(world, "adjudicate");
+	const { prompt } = work.request().runs[0].request;
+	expect(prompt).toContain("1. major (blocking), src/a.ts:1");
+	expect(prompt).not.toContain("It loses an entry.");
+	await work.agent();
+	await work.publish();
+	expect(world.labels()).toEqual(["needs-rework"]);
+	const rework = world.nextWork();
+	await rework.decide();
+	const [next] = rework.request().runs;
+	expect(next.request.prompt).toContain("1. major (blocking), src/a.ts:2");
+	expect(next.request.prompt).not.toContain("2. major");
+});
+
+it("gives nobody else a new finding that the author never answered", async () => {
+	const world = await published(
+		[reviewed(finding), reviewed(), disputed(1), reviewed(other)],
+		settling,
+	);
+	await world.settle();
+	expect(world.given).toHaveLength(5);
+	expect(world.labels()).toEqual(["ready-for-human"]);
+});
+
+it("leaves a critical finding to a person", async () => {
+	const critical = { ...finding, severity: "critical" };
+	const world = await published(
+		[reviewed(critical), reviewed(), disputed(1), reviewed(critical)],
+		settling,
+	);
+	await world.settle();
+	expect(world.given).toHaveLength(5);
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	expect(world.github.said(7).at(-1)).toContain("about a critical finding");
+});
+
+it("forgets a decision that went by other words of the ticket", async () => {
+	const world = await published(
+		[...standoff, decided("dismissed"), ...passed],
+		settling,
+	);
+	await world.settle();
+	Object.assign(world.github.issues.get(7) ?? {}, {
+		body: ticket.body.replace("a is 2", "a is 3"),
+	});
+	await world.run(world.authorize());
+	await world.settle("in-review");
+	const work = world.nextWork();
+	await work.decide();
+	const { prompt } = work.request().runs[0].request;
+	expect(prompt).toContain("a is 3");
+	expect(prompt).not.toContain("Nothing has to be corrected");
+	await work.agent();
+	await work.publish();
+	expect(world.checks("review").at(-1)?.output).not.toMatchObject({
+		summary: expect.stringContaining("decided about a dispute"),
+	});
+});
+
+it("keeps a decision while the author disputes something else", async () => {
+	const world = await published(
+		[
+			reviewed(finding),
+			reviewed(),
+			disputed(1),
+			reviewed(finding, other),
+			decided("dismissed"),
+			disputed(1),
+			reviewed(finding),
+		],
+		patient,
+	);
+	await world.settle();
+	expect(world.given.at(-1)).toContain("reviewer review");
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("corrects a failed check first, and settles the dispute after that", async () => {
+	const world = await published([...standoff, partly(), ...passed], patient);
+	while (world.given.length < 5) await world.run(world.nextWork());
+	world.github.checksOf = () => [{ id: 5, name: "ci", conclusion: "failure" }];
+	await world.settle("needs-rework");
+	expect(world.given).toHaveLength(5);
+	expect(world.labels()).toEqual(["needs-rework"]);
+	world.github.checksOf = () => [{ id: 6, name: "ci", conclusion: "success" }];
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});
+
+it("does not say that an agent settled what a reviewer withdrew", async () => {
+	const world = await published(
+		[...standoff, decided("undecided"), disputed(1), reviewed()],
+		{ ...patient, ...merging },
+	);
+	protect(world);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	await world.run(world.authorize());
+	await world.settle();
+	const [planned] = audited(world, 7);
+	expect(planned).toMatchObject({ type: "merge-planned" });
+	expect(planned).not.toHaveProperty("adjudications");
 });

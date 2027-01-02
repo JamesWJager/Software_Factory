@@ -107,21 +107,19 @@ export const ticketDocumentSchema = z.strictObject({
 	 * Decisions about disputed findings by an agent that neither worked on the
 	 * change nor reviewed it, under way or done.
 	 */
-	rulings: z
+	adjudications: z
 		.array(
 			z.strictObject({
 				runId: z.string().min(1),
 				agent: z.string().min(1),
+				/** A decision covers this commit and these words, and no others. */
 				head: z.string().regex(/^[a-f0-9]{40}$/),
-				/**
-				 * What it was asked about. Each names the run of its review, and so a
-				 * commit and the words that the review went by. A decision covers
-				 * nothing else.
-				 */
+				content: digest,
+				/** What it was asked about. */
 				findings: z.array(
 					findingSchema
 						.pick({ severity: true, path: true, line: true, problem: true })
-						.extend({ agent: z.string().min(1), review: z.string().min(1) }),
+						.extend({ agent: z.string().min(1) }),
 				),
 				/** In the order of the findings. */
 				result: z
@@ -209,7 +207,7 @@ export type TicketDocument = z.infer<typeof ticketDocumentSchema> & {
 };
 export type Answer = NonNullable<TicketDocument["answers"]>[number];
 export type Review = NonNullable<TicketDocument["reviews"]>[number];
-export type Ruling = NonNullable<TicketDocument["rulings"]>[number];
+export type Adjudication = NonNullable<TicketDocument["adjudications"]>[number];
 
 /**
  * The commit of the default branch with which this one conflicts, as long as its

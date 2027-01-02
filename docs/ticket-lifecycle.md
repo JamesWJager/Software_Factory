@@ -152,14 +152,15 @@ Some disputes do not end: the author stands by the change, and the reviewer by t
 
 | Decision | What happens |
 | --- | --- |
-| Has to be fixed | The change goes back to its author, who cannot dispute this again |
+| Has to be fixed | The change goes back to its author, who cannot dispute this again on this commit. If no attempt is left, a person gets the ticket |
 | Does not have to be fixed | The finding holds nothing back any more, for this commit |
-| A person has to decide | The ticket goes to a person |
+| A person has to decide | The ticket goes to a person, also if the other findings were decided |
 
 The review App puts the decision and its reasons on the pull request. The check `Factory / review` names who decided, and [the audit record](security.md#audit-records) keeps it.
 
-- **It decides only about these findings.** Failed checks, [protected changes](security.md#profiles), somebody who asks for changes and every other finding count as before. If a check fails while it decides, the decision is recorded and the change still goes back.
-- **Findings of the security review go to a person.** No agent can set one aside.
+- **It decides only about these findings.** Failed checks, [protected changes](security.md#profiles), somebody who asks for changes and every other finding count as before. If a check fails while it decides, the decision is recorded and the change still goes back. If one fails before that, the author corrects it first, and nobody is asked yet.
+- **Critical findings and those of the security review go to a person.** No agent can set one aside. If one of them is part of the dispute, a person gets all of it. The same happens with more than 10 findings, and with one by an agent that left the team.
+- **Only what was disputed:** the finding has to be one that the author answered and the reviewer then repeated, with the same words or for the same line. Any other finding, also in the same file, goes to the author first.
 - **It covers one commit and one version of the ticket's words.** A new commit gets all its reviews again. The reviewers learn what was decided and why, but what they find counts.
 - **It decides once.** If the author and a reviewer disagree again later, a person decides. Handing the ticket back starts that count again, like the others.
 - **When nothing comes of it:** it is tried again. After three times in a row, a human has to look.

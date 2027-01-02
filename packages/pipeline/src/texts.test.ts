@@ -2,9 +2,9 @@ import { expect, it } from "vitest";
 import type { Finding } from "../../execution/src/index.js";
 import {
 	outcomeOf,
+	renderAdjudication,
 	renderAnswer,
 	renderReview,
-	renderRuling,
 } from "./texts.js";
 
 const head = "8d4f2234dd86cc279d717d481111b6482e94f5e6";
@@ -133,15 +133,15 @@ This is about commit ${head}.`,
 });
 
 it("tells how a dispute was settled, by whom, and what that leaves as it is", () => {
-	const disputed = { agent: "security", review: "r1", severity: "major" };
-	const text = renderRuling(
+	const disputed = { agent: "security", severity: "major" };
+	const text = renderAdjudication(
 		{
 			agent: "typescript",
 			head,
 			findings: [
 				{ ...disputed, path: "src/b.ts", problem: "Anybody can call it." },
 				{ ...disputed, path: "src/a.ts", line: 3, problem: "It is slow." },
-			] as Parameters<typeof renderRuling>[0]["findings"],
+			] as Parameters<typeof renderAdjudication>[0]["findings"],
 			result: {
 				at: "2027-01-02T00:00:00Z",
 				summary: "I read both files and ran the tests.",

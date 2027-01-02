@@ -1,6 +1,7 @@
 import {
 	type Answer,
 	conflictOf,
+	judges,
 	operationOf,
 	type PullRequests,
 	type RunResult,
@@ -644,7 +645,7 @@ export function ticketPipeline(options: {
 		try {
 			await mayWork();
 			return await withFollowUps(
-				await (operationOf[run.request.task] === "review"
+				await (judges(run.request.task)
 					? review.end(handoff, verdicts)
 					: publishChange(run, verdict)),
 				run.request.runId,
@@ -681,7 +682,7 @@ export function ticketPipeline(options: {
 		for (const [index, { request }] of runs.entries()) {
 			const { ticket, runId, task } = request;
 			const run = { detail: by.message, ...endOf(index), runId };
-			if (operationOf[task] === "review")
+			if (judges(task))
 				await factory.finishReview({ ticket, ...run, stoppedBy: by });
 			else await factory.stop(ticket, run, by);
 		}

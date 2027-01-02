@@ -1101,7 +1101,6 @@ describe("a dispute that no round settles", () => {
 		const { deadlock } = await standoff();
 		expect(deadlock).toEqual([
 			{
-				review: "review-2",
 				agent: "reviewer",
 				severity: "major",
 				path: "src/a.ts",
@@ -1152,7 +1151,7 @@ describe("a dispute that no round settles", () => {
 				runId: "settle-1",
 				usage,
 				outcome: "succeeded",
-				ruling: { summary: "x", decisions: [] },
+				adjudication: { summary: "x", decisions: [] },
 			}),
 		).rejects.toThrow("did not decide what it was asked");
 	});

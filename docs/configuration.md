@@ -204,13 +204,13 @@ budgets:
   maxDisagreementRounds: 2
 ```
 
-It is off unless you choose it, and then nothing changes. With it, [an uninvolved agent steps in](ticket-lifecycle.md#when-the-author-and-a-reviewer-cannot-agree) at the moment when the dispute would go to a person. That is after `maxDisagreementRounds`, or when `maxAttempts` is used up. Without `maxDisagreementRounds`, the attempts alone decide.
+It is off by default. While it is off, a person decides, as before. With it, [an uninvolved agent steps in](ticket-lifecycle.md#when-the-author-and-a-reviewer-cannot-agree) at the moment when the dispute would go to a person. That is after `maxDisagreementRounds`, or when `maxAttempts` is used up. Without `maxDisagreementRounds`, the attempts alone decide.
 
-- **Cost:** one more run of an agent for each dispute that gets that far, and at most one decision for a ticket until a person hands it back. It counts toward the limits of the ticket, the week and the month like any run. A correction that the decision asks for costs what corrections always cost.
-- **What stays with you:** whatever the agent cannot settle, findings of the security review, failed checks, and every approval that a person has to give.
+- **Cost:** one more run of an agent for each dispute that gets that far, and at most one decision for a ticket until a person hands it back. It counts toward the limits of the ticket, the week and the month like any run. If the decision asks for a correction, that costs what corrections always cost.
+- **What stays with you:** whatever the agent cannot settle, critical findings, findings of the security review, failed checks, and every approval that a person has to give.
 - **To stop it:** remove the line, or set it to `false`. Decisions from before then no longer count, and the findings block again. [`REVIEW_ENABLED`](delivery.md#stop-one-kind-of-work) holds these runs back too.
 
-It needs autonomy level 3 or higher, and a team with at least one reviewing agent that is left over. Versions of the factory that do not know this setting refuse a file with it, and cannot read the records of a ticket on which an agent decided. So [upgrade the factory in your project](installation.md#upgrade-to-a-newer-version) first.
+It needs autonomy level 3 or higher, and a team with at least one agent that may review and has neither worked on the ticket nor reviewed it. Versions of the factory that do not know this setting refuse a file with it, and cannot read the records of a ticket on which an agent was asked to decide. So [upgrade the factory in your project](installation.md#upgrade-to-a-newer-version) first.
 
 ## Let the factory merge by itself
 
@@ -274,7 +274,7 @@ breakers:
   createdTickets: 5
 ```
 
-`dailyAiCost` has no default. Set it to pause all agents once their runs of the last 24 hours cost that much. `unresolvedDisputes` counts only with `maxDisagreementRounds`.
+`dailyAiCost` has no default. Set it to pause all agents once their runs of the last 24 hours cost that much. `unresolvedDisputes` counts only with `maxDisagreementRounds`, or when agents disagree again after [another one settled a dispute](#let-an-agent-settle-disputes).
 
 ## Size the work
 

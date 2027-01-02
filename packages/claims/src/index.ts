@@ -49,19 +49,21 @@ import {
 	unlessHeldBack,
 } from "../../switches/src/index.js";
 import {
+	adjudicationEntry,
 	auditText,
 	eventEntry,
 	type RunDescription,
-	rulingEntry,
 	switchBehind,
 } from "./audit.js";
 import {
+	adjudicationsThatCount,
 	afterReview,
 	type Contested,
 	deadlockOf,
-	rulingsThatCount,
+	withoutDismissed,
 } from "./disputes.js";
 import {
+	type Adjudication,
 	type Answer,
 	change,
 	type Decide,
@@ -73,7 +75,6 @@ import {
 	logged,
 	type Pending,
 	type Review,
-	type Ruling,
 	type Save,
 	type State,
 	shortHash,
@@ -94,12 +95,18 @@ import type {
 } from "./ports.js";
 
 export type { RunDescription } from "./audit.js";
-export { type Contested, decisionOn } from "./disputes.js";
 export {
+	adjudicationsAbout,
+	type Contested,
+	countingReviews,
+	decisionOn,
+	withoutDismissed,
+} from "./disputes.js";
+export {
+	type Adjudication,
 	type Answer,
 	conflictOf,
 	type Review,
-	type Ruling,
 } from "./documents.js";
 export {
 	byTurn,
@@ -216,6 +223,8 @@ export const operationOf = {
 	review: "review",
 	adjudicate: "review",
 } as const satisfies Record<RunTask, PausableOperation>;
+/** Whether a run judges a change, and so leaves none. */
+export const judges = (task: RunTask) => operationOf[task] === "review";
 const operationFor = ({ task }: ScheduledWork) =>
 	task in operationOf ? operationOf[task as RunTask] : undefined;
 const isPaused = (operations: Operations, work: ScheduledWork) => {
@@ -227,12 +236,14 @@ const isPaused = (operations: Operations, work: ScheduledWork) => {
 
 /** Remembers whose work is under review, and what it answered to its reviewers. */
 function withDelivery(
+	config: ProjectConfig,
 	document: TicketDocument,
 	runId: string,
 	agent: string | undefined,
 ): TicketDocument {
 	const { head } = document.record;
 	const { answers = [], reviews = [] } = document;
+	const adjudications = adjudicationsThatCount(config, document);
 	const isDispute = answers.some(
 		(answer) => answer.runId === runId && answer.disputes.some(isBlocking),
 	);
@@ -248,7 +259,7 @@ function withDelivery(
 		reviews: reviews.map((review) =>
 			isDispute &&
 			review.head === head &&
-			review.result?.findings.some(isBlocking)
+			withoutDismissed(review, adjudications).result?.findings.some(isBlocking)
 				? { ...review, answered: true }
 				: review,
 		),
@@ -260,9 +271,10 @@ function forgiven(document: TicketDocument): TicketDocument {
 	// A fix of merged work starts a pull request with a story of its own.
 	const isNewStart = document.record.pullRequest === undefined;
 	const answers = isNewStart ? [] : (document.answers ?? []);
-	const { updates: _, ...rest } = document;
+	const { updates: _, adjudications, ...rest } = document;
 	return {
 		...rest,
+		...(adjudications && !isNewStart && { adjudications }),
 		answers: answers.map((answer) => ({ ...answer, outcome: "forgiven" })),
 	};
 }
@@ -863,7 +875,7 @@ export function ticketOrchestrator(options: {
 			verifications: document?.verifications ?? [],
 			answers: (document?.answers ?? []).filter(({ head }) => head),
 			/** What uninvolved agents decided about disputes, if the project lets them. */
-			rulings: document ? rulingsThatCount(config, document) : [],
+			adjudications: document ? adjudicationsThatCount(config, document) : [],
 			/** Disputed findings that such an agent should decide about now. */
 			deadlock: document ? deadlockOf(config, document, ledger) : [],
 			updates: document?.updates ?? [],
@@ -1358,7 +1370,7 @@ export function ticketOrchestrator(options: {
 				result: next.result,
 				document:
 					result.type === "published" || result.type === "disputed"
-						? withDelivery(next.document, runId, entry.agent)
+						? withDelivery(config, next.document, runId, entry.agent)
 						: next.document,
 			};
 		// What the run used is charged even when its result does not count. If it
@@ -1566,11 +1578,13 @@ export function ticketOrchestrator(options: {
 				ledger = admission.ledger;
 				admitted.push({ runId, agent, limits: admission.limits });
 			}
-			const isDone = ({ result }: Review | Ruling) => result !== undefined;
+			const isDone = ({ result }: Review | Adjudication) =>
+				result !== undefined;
 			const begun = admitted.map(({ runId, agent }) => ({
 				runId,
 				agent,
 				head,
+				content: content.contentDigest,
 			}));
 			return {
 				message,
@@ -1586,18 +1600,15 @@ export function ticketOrchestrator(options: {
 						...current,
 						...(settles
 							? {
-									rulings: [
-										...(current.rulings ?? []).filter(isDone),
+									adjudications: [
+										...(current.adjudications ?? []).filter(isDone),
 										...begun.map((run) => ({ ...run, findings: settles })),
 									],
 								}
 							: {
 									reviews: [
 										...(current.reviews ?? []).filter(isDone),
-										...begun.map((run) => ({
-											...run,
-											content: content.contentDigest,
-										})),
+										...begun,
 									],
 								}),
 					},
@@ -1636,9 +1647,10 @@ export function ticketOrchestrator(options: {
 		stoppedBy?: HeldBack | undefined;
 		result?: Omit<NonNullable<Review["result"]>, "at">;
 		/** What a run decided that settles a dispute, in the order of the findings. */
-		ruling?: Omit<NonNullable<Ruling["result"]>, "at">;
+		adjudication?: Omit<NonNullable<Adjudication["result"]>, "at">;
 	}) {
-		const { ticket, result, ruling, detail, stoppedBy, ...settlement } = input;
+		const { ticket, result, adjudication, detail, stoppedBy, ...settlement } =
+			input;
 		const { runId } = settlement;
 		await saveAnyway(ticket, (state) => {
 			const current = known(state, ticket);
@@ -1670,23 +1682,30 @@ export function ticketOrchestrator(options: {
 						? [{ ...review, result: { ...result, at } }]
 						: [],
 			);
-			const asked = current.rulings?.find((other) => other.runId === runId);
-			if (ruling && ruling.decisions.length !== asked?.findings.length)
+			const asked = current.adjudications?.find(
+				(other) => other.runId === runId,
+			);
+			if (
+				adjudication &&
+				adjudication.decisions.length !== asked?.findings.length
+			)
 				throw Error(`Run ${runId} did not decide what it was asked`);
-			const rulings = current.rulings?.flatMap((other) =>
+			const adjudications = current.adjudications?.flatMap((other) =>
 				other.runId !== runId
 					? [other]
-					: ruling
-						? [{ ...other, result: { ...ruling, at } }]
+					: adjudication
+						? [{ ...other, result: { ...adjudication, at } }]
 						: [],
 			);
 			const document = logged(
-				{ ...current, reviews, ...(rulings && { rulings }) },
-				...(asked && ruling ? [rulingEntry(asked, ruling, at)] : []),
+				{ ...current, reviews, ...(adjudications && { adjudications }) },
+				...(asked && adjudication
+					? [adjudicationEntry(asked, adjudication, at)]
+					: []),
 			);
 			const isHopeless =
 				!result &&
-				!ruling &&
+				!adjudication &&
 				failuresInARow(ledger, ticket, "reviewer", entry.agent) >=
 					patienceWithFailures;
 			const next = {
@@ -1979,10 +1998,11 @@ export function ticketOrchestrator(options: {
 			const message = `Review #${ticket}`;
 			if (next.result.kind !== "applied") return { message, ...next };
 			// More rounds between the same two opinions settle nothing.
-			const { answers, deadlock } = afterReview(
+			const { answers, handover } = afterReview(
 				config,
 				next.document,
 				verdict.head,
+				failedChecks !== undefined,
 			);
 			const { waiting: _, ...rest } = next.document;
 			const document = {
@@ -1991,7 +2011,7 @@ export function ticketOrchestrator(options: {
 				...(policy !== undefined && { judgedUnder: policy }),
 			};
 			const unresolved =
-				document.record.state === "needs-rework" ? deadlock : undefined;
+				document.record.state === "needs-rework" ? handover : undefined;
 			const at = now().toISOString();
 			let operations = failedChecks
 				? count(config, state.operations, {
@@ -2020,7 +2040,7 @@ export function ticketOrchestrator(options: {
 							id: `${verdict.id}:unresolved`,
 							type: "escalated",
 							reason: [
-								unresolved.why,
+								unresolved,
 								...(unsettled ? [`${unsettled}.`] : []),
 								"The pull request has both sides",
 							].join(" "),
@@ -2334,6 +2354,7 @@ export function ticketOrchestrator(options: {
 		policy,
 		isCovered: coversMerging(config),
 		mergesItself: mergeTarget(config) !== undefined,
+		decisionsIn: (document) => adjudicationsThatCount(config, document),
 		update,
 		saveAnyway,
 		advance,
