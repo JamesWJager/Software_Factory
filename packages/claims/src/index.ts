@@ -86,8 +86,9 @@ import type {
 } from "./ports.js";
 
 export type { RunDescription } from "./audit.js";
-export type { Answer, Review } from "./documents.js";
+export { type Answer, conflictOf, type Review } from "./documents.js";
 export {
+	byTurn,
 	type Eligible,
 	inOrder,
 	isEligible,
@@ -1740,6 +1741,9 @@ export function ticketOrchestrator(options: {
 		lineIn(snapshot ?? (await store.snapshot()));
 	async function lineIn(snapshot: Snapshot) {
 		const isPaused = pauseOf(await loadOperations(snapshot), "merge");
+		// Nobody knows when an agent starts, or how often it has to. Where the
+		// factory merges, the others go on meanwhile.
+		const holding = mergeTarget(config) ? ["in-review"] : inProgress;
 		const line: InLine[] = [];
 		const problems: { ticket: number; message: string }[] = [];
 		for (const ticket of ticketsIn(snapshot)) {
@@ -1763,7 +1767,7 @@ export function ticketOrchestrator(options: {
 			const isBegun = isInterrupted
 				? // One that fails again and again must not keep the others waiting.
 					now().getTime() - Date.parse(last.at) < longestUpdate
-				: updates.length > 0 && inProgress.includes(state);
+				: updates.length > 0 && holding.includes(state);
 			line.push({
 				...{ ticket, state, head, pullRequest, updates },
 				...{ isInterrupted, isBegun },
@@ -1826,33 +1830,63 @@ export function ticketOrchestrator(options: {
 				result: undefined,
 				document: {
 					...current,
-					updates: markLast(current, head, { refused: true }),
+					updates: current.updates?.map((entry, index, { length }) =>
+						index === length - 1 && entry.head === head
+							? { ...entry, refused: true as const }
+							: entry,
+					),
 				},
 			};
 		});
 	}
 
-	/** Gives a commit that conflicts with the default branch to its author. */
+	/**
+	 * Gives a commit that conflicts with this one of the default branch to its
+	 * author. It counts like an update, which it is once the author is done. With
+	 * a reason why no agent can do that, a person gets it.
+	 */
 	async function returnConflict(input: {
 		ticket: number;
 		id: string;
 		head: string;
-	}) {
-		const { ticket, id, head } = input;
-		const result = await update(ticket, (state) => {
+		onto: string;
+		reason?: string | undefined;
+	}): Promise<boolean> {
+		const { ticket, id, head, onto, reason } = input;
+		const isGiven = await update(ticket, (state) => {
 			const current = known(state, ticket);
-			const next = advance(current, { id, type: "conflicted", head });
 			const message = `Return the conflict of #${ticket}`;
-			if (next.result.kind !== "applied") return { message, ...next };
-			const updates = markLast(current, head, { conflict: true });
+			const { updates = [], record } = current;
+			// Somebody pushed or merged meanwhile, so it is about something old.
+			if (record.head !== head || !finished.includes(record.state))
+				return { message, result: false };
+			const next = advance(current, {
+				id,
+				...(reason === undefined
+					? { type: "conflicted", head }
+					: { type: "escalated", reason }),
+			});
+			const result = next.result.kind === "applied";
+			if (!result || reason !== undefined)
+				return { message, result, ...(result && { document: next.document }) };
+			const last = updates.at(-1);
+			// An update that turned into this, and not an earlier conflict.
+			const begun = last?.head === head && !last.conflict ? last : undefined;
+			const entry = {
+				at: begun?.at ?? now().toISOString(),
+				...{ head, onto, conflict: true as const },
+			};
 			return {
 				message,
-				result: next.result,
-				document: { ...next.document, updates },
+				result,
+				document: {
+					...next.document,
+					updates: [...(begun ? updates.slice(0, -1) : updates), entry],
+				},
 			};
 		});
 		await carryOut(ticket);
-		return result;
+		return isGiven;
 	}
 
 	/** Says since when somebody waits for the checks of a commit. */
@@ -2298,18 +2332,6 @@ export function ticketOrchestrator(options: {
 		recover,
 	};
 }
-
-/** Says what became of the latest update of a commit. */
-const markLast = (
-	{ updates = [] }: TicketDocument,
-	head: string,
-	outcome: { refused: true } | { conflict: true },
-) =>
-	updates.map((entry, index) =>
-		index === updates.length - 1 && entry.head === head
-			? { ...entry, ...outcome }
-			: entry,
-	);
 
 /** Milliseconds after which an update no longer keeps others waiting. */
 const longestUpdate = 3 * 3_600_000;

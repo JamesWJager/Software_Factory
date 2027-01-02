@@ -119,7 +119,10 @@ export const ticketDocumentSchema = z.strictObject({
 			}),
 		)
 		.optional(),
-	/** Each time the factory brought the change up to date, or tried to. */
+	/**
+	 * Each time the factory brought the change up to date, tried to, or gave a
+	 * conflict with the default branch to an agent.
+	 */
 	updates: z
 		.array(
 			z.strictObject({
@@ -172,6 +175,18 @@ export type TicketDocument = z.infer<typeof ticketDocumentSchema> & {
 };
 export type Answer = NonNullable<TicketDocument["answers"]>[number];
 export type Review = NonNullable<TicketDocument["reviews"]>[number];
+
+/**
+ * The commit of the default branch with which this one conflicts, as long as its
+ * author has not settled that.
+ */
+export const conflictOf = (
+	updates: TicketDocument["updates"],
+	head: string | undefined,
+) => {
+	const last = updates?.at(-1);
+	return last?.head === head && last?.conflict ? last.onto : undefined;
+};
 
 const ledgerDocumentSchema = z.strictObject({
 	version: z.literal(1),

@@ -29,6 +29,16 @@ export const mergesInto = (
 	defaultBranch: string,
 ) => mergeTarget(config) === defaultBranch;
 
+/**
+ * Whether agents settle conflicts with the default branch. Where people merge
+ * and the project wants nothing more, people do.
+ */
+export const agentsSettleConflicts = (
+	config: Pick<ProjectConfig, "autonomyLevel" | "pullRequests">,
+) =>
+	config.pullRequests?.requireUpToDate === true ||
+	mergeTarget(config) !== undefined;
+
 /** What the Git host requires of a pull request into the default branch. */
 export type BranchRule = {
 	/** The checks that have to pass, and the App each has to come from. */

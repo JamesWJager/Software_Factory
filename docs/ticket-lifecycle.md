@@ -179,9 +179,10 @@ At [autonomy level 4](configuration.md#see-the-order-of-merges), the factory sho
 > *The factory merges it by itself when its turn comes and nothing holds it back.*
 
 - **The order:** a repair of the default branch goes before everything else. Of the others, whichever was ready to merge first goes first. If two became ready at the same moment, the lower number of the pull request does. A pull request keeps that moment when its checks run again, or when it gets a new commit. Until it is ready again, it lets the others go ahead.
-- **What it can wait for:** a person's approval, the project's checks, another look by the factory, a correction, a person who has to take over its ticket, a [pause](security.md#pauses), another merge that is not verified yet, a [switch](delivery.md#stop-one-kind-of-work) that is off, and a branch rule that is missing or does not fit. If the factory merges itself, it also waits for the checks of the latest commit on the default branch, whoever put it there. The comment names all that apply. While merges are paused, only the repair keeps its turn.
+- **What it can wait for:** a person's approval, the project's checks, another look by the factory, a correction, a conflict that an agent settles, an [update](#keeping-pull-requests-up-to-date), a person who has to take over its ticket, a [pause](security.md#pauses), another merge that is not verified yet, a [switch](delivery.md#stop-one-kind-of-work) that is off, and a branch rule that is missing or does not fit. If the factory merges itself, it also waits for the checks of the latest commit on the default branch, whoever put it there. The comment names all that apply. While merges are paused, only the repair keeps its turn.
 - **After a merge:** the others wait until the checks on the default branch have ended. If nothing shows whether the result works, they wait until somebody has looked at it and closed its ticket.
-- **What it does not look at yet:** whether the pull request is behind the default branch or conflicts with it. With [`requireUpToDate`](#keeping-pull-requests-up-to-date), the factory may therefore update another pull request than the one that is next here.
+- **When it is behind the default branch:** the comment says so on the one that is next, and where pull requests have to be up to date, on the first ten in line. With [`requireUpToDate`](configuration.md#choose-whether-pull-requests-must-be-up-to-date), the factory updates the one that is next here first, and one that is up to date already can go ahead of it. Without the setting, being behind holds nothing back.
+- **When it conflicts with the default branch:** where the factory merges by itself, it finds out when the turn comes, and [an agent settles it](#when-a-pull-request-is-behind-or-conflicts). Where people merge and pull requests need not be up to date, GitHub shows the conflict on the pull request, and the comment does not.
 - **When it changes:** the comment is brought up to date each time the factory starts, which is at least once an hour. GitHub tells nobody about such a change. If GitHub does not let the factory read the switch, it counts as off and the comment says so.
 - **At a lower level:** no comment appears. The check `Factory / merge-eligibility` says that the level leaves the merge to people.
 
@@ -200,12 +201,28 @@ This happens only where the owner [allows it](configuration.md#let-the-factory-m
 - **A merge by a person counts too:** the factory waits for its checks. The same is true for any other commit on the default branch. If checks fail on a commit that did not come from a ticket, the factory merges only repairs until they pass there or on a later commit. A commit on which no checks run holds nothing back.
 - **The ticket stays open until the result is checked:** if its author or a commit closes it before that, the factory opens it again. Somebody with write access can close it by hand. That says that the work is fine although no check gives a result. The others still wait while a check can give one, for [as long as for any merge](#after-a-merge), and while one has failed.
 - **When the ticket was edited:** the work was approved for other words, so the factory does not merge it. Put the old words back, or add `ready-for-agent` again. Then the change gets new reviews against the new words.
-- **When one cannot be merged:** the comment on the pull request says why, such as a conflict, a rule, or something that GitHub does not show the factory. The others go ahead. The factory tries again when something happens on the pull request or its ticket, when the default branch changes, or after about an hour.
+- **When one cannot be merged:** the comment on the pull request says why, such as a rule, or something that GitHub does not show the factory. The others go ahead. The factory tries again when something happens on the pull request or its ticket, when the default branch changes, or after about an hour, once no other is left.
 - **When GitHub's answer gets lost:** nothing else is merged until it is clear what happened. The factory looks at the pull request and the default branch. If the merge went through, it checks the result. If 15 minutes later GitHub still shows that nothing was merged, it decides anew, and never repeats the old request. The same happens when a job was stopped halfway.
 - **When nobody can tell:** the ticket goes to a person, and the others wait. Look at the pull request and the default branch. Then close the ticket if its work is there, or add `ready-for-agent` yourself if it is not.
 - **When a merge breaks the default branch:** merges [pause](security.md#pauses). The [repair](#after-a-merge) can still be merged, and goes first, until the broken work is fine some other way. The others go on only after a person ended the pause.
 
 The records of a ticket say [why its change qualified and what became of the merge](security.md#audit-records). [A decision record](adr/0017-one-merge-at-a-time.md) has the reasons.
+
+#### When a pull request is behind or conflicts
+
+Neither keeps the others waiting for good. The factory never overwrites a branch: it only adds commits.
+
+| | `requireUpToDate: false`, the default | `requireUpToDate: true` |
+| --- | --- | --- |
+| **It is behind** | The factory merges it as it is. The comment says that it was behind, and so does the record of the merge. If GitHub did not answer that question, only the log of the job says so. Problems between the two can show only afterwards, when the factory checks the result on the default branch | The factory [brings one at a time up to date](#keeping-pull-requests-up-to-date), in the order of merges. The checks, reviews and any approval start again, and only then is it merged |
+| **It conflicts** | When its turn comes and GitHub shows that both sides changed the same lines, it goes back to the agent that wrote it | The same, when the factory brings it up to date |
+
+- **While the agent works:** the others go on. The resolution then goes through the checks and reviews like any correction, and a protected change needs a new approval. The pull request keeps its place, so it is next again once it is ready.
+- **What it costs:** one run of the agent and new reviews each time. The limits of the ticket and the project count as always, such as `maxAttempts` and `maxCostPerTicket`. [`IMPLEMENTATION_ENABLED`](delivery.md#stop-one-kind-of-work) stops these runs too.
+- **How often:** at most `maxUpdates` times for one ticket, counted together with updates. After that, a comment on the pull request asks a person to resolve the conflict, and the others go on.
+- **When an agent cannot do it:** if the pull request changes a workflow file, or the attempts are used up, the ticket goes to a person.
+
+[A decision record](adr/0012-one-update-at-a-time.md) has the reasons.
 
 ### Pull requests by people
 
@@ -234,7 +251,8 @@ For an update of the factory itself, [the guide does all of this](installation.m
 
 This happens only in projects that [ask for it](configuration.md#choose-whether-pull-requests-must-be-up-to-date) with `pullRequests.requireUpToDate`. When the default branch moves on, the factory merges its latest commit into a finished pull request. The checks, the reviews and, where needed, a human's approval then start again, because nothing that was decided before covers the new commit. An update does not count as an attempt of the author.
 
-- **One at a time:** only one pull request can be merged next, and that merge puts all others behind again. So the factory updates one and lets the others wait until it is merged, goes to a human or is given up. Otherwise every merge would pay for new reviews of every open pull request. Those that can be merged come first, and then those that wait for an approval, so that a human sees the commit they can merge.
+- **One at a time:** only one pull request can be merged next, and that merge puts all others behind again. So the factory updates one and lets the others wait until it is merged, goes to a human or is given up. Otherwise every merge would pay for new reviews of every open pull request. Those that can be merged come first, from level 4 on in [the order of merges](#the-order-of-merges), and then those that wait for an approval, so that a human sees the commit they can merge.
+- **Where the factory [merges by itself](#merges-by-the-factory):** the others also go on while an agent corrects the updated one, and when GitHub does not take one that is up to date. Nobody knows how long either lasts.
 - **Conflicts:** when both sides changed the same lines, the change goes back to the agent that wrote it. It gets a copy in which Git has marked the conflicts. Git cannot mark some of them, for example in a file that one side deleted, so the agent has to change such a file or say that it is right as it is. A result that leaves a conflict open is refused and uses up an attempt. Any other goes through the same validation, checks and reviews as a correction, and the reviewers learn which files both sides had changed. When the attempts or the budget are used up, a human takes over. If the pull request changes a workflow file, a human gets the conflict at once.
 - **When GitHub refuses:** the factory's App may not change workflow files. If GitHub refuses an update for that reason, a comment asks a human to press **Update branch**.
 - **The limit:** after `maxUpdates` updates of one ticket, a comment asks a human to bring it up to date when they are ready to merge. This keeps a pull request that nobody merges from costing money each time. Handing a ticket back starts the count again.
@@ -242,7 +260,7 @@ This happens only in projects that [ask for it](configuration.md#choose-whether-
 
 The factory notices that the default branch moved when checks end on it, or within an hour.
 
-Without the setting, a pull request that conflicts with the default branch stays as it is. GitHub blocks its merge, and a human resolves the conflict on the pull request. The checks and reviews then start again.
+Without the setting, and where people merge, a pull request that conflicts with the default branch stays as it is. The factory tells nobody. GitHub shows the conflict on the pull request and blocks its merge, and a human resolves it there. The checks and reviews then start again. Where the factory merges by itself, [an agent does that](#when-a-pull-request-is-behind-or-conflicts).
 
 Once a ticket is with a human, in `ready-for-human`, a push alone starts nothing. Add `ready-for-agent` yourself when you want the factory to go on.
 

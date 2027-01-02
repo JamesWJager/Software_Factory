@@ -1,5 +1,6 @@
 import {
 	type Answer,
+	conflictOf,
 	operationOf,
 	type PullRequests,
 	type RunResult,
@@ -167,9 +168,13 @@ export function ticketPipeline(options: {
 	} = options;
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
-	const { updateNext } = updateSteps(options);
+	const { updateNext, settleConflict } = updateSteps(options);
 	const standing = standingSteps(options);
-	const { mergeNext } = mergeSteps({ ...options, standing });
+	const { mergeNext } = mergeSteps({
+		...options,
+		standing,
+		settleConflict,
+	});
 	const { showOrder } = orderSteps({ ...options, standing });
 	const clearances = clearanceSteps(options);
 
@@ -238,9 +243,7 @@ export function ticketPipeline(options: {
 		const findings = findingsOf(words.reviews, head, words.authorizedContent);
 		const canReview = authorize(config, "reviewer", "recommend-approval");
 		const failures = await review.failuresOn(head);
-		const update = words.updates.at(-1);
-		const conflict =
-			update?.head === head && update.conflict ? update.onto : undefined;
+		const conflict = conflictOf(words.updates, head);
 		if (
 			!findings.some(isBlocking) &&
 			!failures.length &&

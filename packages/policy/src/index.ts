@@ -1,6 +1,7 @@
 import type { ProjectConfig } from "../../config/src/index.js";
 
 export {
+	agentsSettleConflicts,
 	type BranchRule,
 	coversMerging,
 	mergesInto,

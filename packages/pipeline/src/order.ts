@@ -14,17 +14,17 @@ import { coversMerging } from "../../policy/src/index.js";
 import { unlessHeldBack } from "../../switches/src/index.js";
 import { messageOf } from "./handoff.js";
 import type { Reason, Standing } from "./standing.js";
+import type { BranchComparer } from "./updating.js";
 
 const named = ({ pullRequest }: { pullRequest: number | undefined }) =>
 	`pull request ${pullRequest}`;
 
 /** What only this change waits for. Nothing once it is ready to merge. */
-function ownReason({
-	state,
-	head,
-	ticket,
-	waitsForChecks,
-}: Turn): Reason | undefined {
+function ownReason(
+	{ state, head, ticket, waitsForChecks, hasConflict }: Turn,
+	/** Whether the factory goes on with the others while an agent works. */
+	isAllowed: boolean,
+): Reason | undefined {
 	switch (state) {
 		case "ready-to-merge":
 			return undefined;
@@ -46,10 +46,15 @@ function ownReason({
 		case "needs-rework":
 		case "ready-for-agent":
 		case "in-progress":
-			return {
-				what: "Correction",
-				why: "a check failed, a review found a problem, or it conflicts with the default branch. An agent corrects that first.",
-			};
+			return hasConflict
+				? {
+						what: "Conflict",
+						why: `it and the default branch changed the same lines. The agent that wrote it settles that, and then the checks and reviews run again.${isAllowed ? " The others go ahead meanwhile." : ""}`,
+					}
+				: {
+						what: "Correction",
+						why: "a check failed or a review found a problem. An agent corrects that first.",
+					};
 		case "needs-triage":
 			return {
 				what: "Ticket",
@@ -73,6 +78,8 @@ function ownReason({
 	}
 }
 
+/** Pull requests that one comment names. */
+const mostListed = 10;
 const nothingYet =
 	"*The factory only shows this order. It merges nothing until the project lets it, with `pullRequests.mergeInto`, so a person still merges.*";
 const byItself =
@@ -86,11 +93,12 @@ const pause: Reason = {
 export function orderSteps(options: {
 	config: ProjectConfig;
 	factory: ReturnType<typeof ticketOrchestrator>;
-	pulls: Pick<PullRequests, "commentInPlace">;
+	pulls: Pick<PullRequests, "commentInPlace"> & BranchComparer;
 	standing: Standing;
 }) {
 	const { config, factory, pulls, standing } = options;
 	const { branch, isAllowed } = standing;
+	const { requireUpToDate = false } = config.pullRequests ?? {};
 
 	/** What the project itself lacks for any merge at the moment. */
 	async function projectReasons() {
@@ -129,13 +137,37 @@ export function orderSteps(options: {
 			why: `the factory cannot read what it wrote down about ticket ${ticket}. The log of its last run says why.`,
 		})),
 	];
+	const outdated: Reason = {
+		what: "Up to date",
+		why: `it lacks the latest commits of \`${branch}\`. The factory brings one pull request at a time up to date, at most as often for each ticket as \`pullRequests.maxUpdates\` says. The checks, the reviews and any approval then start again. One that is up to date already can go ahead.`,
+	};
+	/**
+	 * Tickets of changes that lack the latest commit of the branch. Where that
+	 * holds nothing back, only the next one matters.
+	 */
+	async function findBehind(order: Order, notes: string[]) {
+		const line = inOrder(order).slice(0, requireUpToDate ? mostListed : 1);
+		const found = await Promise.all(
+			line.map(({ head, ticket }) =>
+				pulls.missing(head).catch((error) => {
+					notes.push(
+						`Nobody knows whether #${ticket} is behind: ${messageOf(error)}`,
+					);
+					return undefined;
+				}),
+			),
+		);
+		return line.flatMap(({ ticket }, index) =>
+			found[index] === undefined ? [] : [ticket],
+		);
+	}
 	/** What came of the last attempt, which somebody may have to do something about. */
 	const refusal = ({ refused, head }: Turn): Reason[] =>
 		refused && refused.head === head
 			? [
 					{
 						what: "Merge",
-						why: `the factory could not merge this commit: ${refused.why.replace(/\s+/g, " ")}. The others go ahead meanwhile. The factory tries again when something happens on this pull request or its ticket, when \`${branch}\` gets a new commit, or after about an hour. You can also merge it yourself, if GitHub lets you.`,
+						why: `the factory could not merge this commit: ${refused.why.replace(/\s+/g, " ")}. The others go ahead meanwhile. The factory tries again when something happens on this pull request or its ticket, when \`${branch}\` gets a new commit, or after about an hour once no other is left. You can also merge it yourself, if GitHub lets you.`,
 					},
 				]
 			: [];
@@ -144,9 +176,10 @@ export function orderSteps(options: {
 		turn: Turn,
 		order: Order,
 		project: (turn: Turn) => Reason[],
+		behind: number[],
 	) {
 		if (turn.isMerged)
-			return "**This pull request was merged, so it has no turn any more.** Its ticket says what the checks found afterwards.";
+			return `**This pull request was merged, so it has no turn any more.** ${turn.mergedBehind ? `At that moment it lacked the latest commits of \`${branch}\`, which the project allows. So nobody had checked the two together before. ` : ""}Its ticket says what the checks found afterwards.`;
 		if (turn.isOver)
 			return "**This pull request has no turn.** Its ticket is closed, so the factory does nothing more with it.";
 		if (!coversMerging(config))
@@ -158,8 +191,10 @@ export function orderSteps(options: {
 		const isPaused = order.isPaused && !turn.isRepair;
 		const line = inOrder(order);
 		const place = line.findIndex(({ ticket }) => ticket === turn.ticket);
+		const isBehind = behind.includes(turn.ticket);
 		const reasons = [
-			ownReason(turn) ?? [],
+			ownReason(turn, isAllowed) ?? [],
+			isBehind && requireUpToDate ? outdated : [],
 			isPaused ? pause : [],
 			mergeReasons(order, turn),
 			project(turn),
@@ -173,9 +208,14 @@ export function orderSteps(options: {
 					]
 				: place === 0
 					? [
-							"Nothing holds it back that the factory looks at so far. It does not look yet at whether the pull request is behind the default branch or conflicts with it.",
+							`Nothing holds it back that the factory looks at.${isAllowed ? "" : ` GitHub shows further down on this page whether it conflicts with \`${branch}\`.`}`,
 						]
 					: []),
+			...(isBehind && !requireUpToDate
+				? [
+						`It lacks the latest commits of \`${branch}\`. The project allows a merge like that, so a problem between the two can show only afterwards. The factory checks the result on \`${branch}\`.`,
+					]
+				: []),
 			isAllowed ? byItself : nothingYet,
 		].join("\n\n");
 	}
@@ -189,9 +229,8 @@ export function orderSteps(options: {
 			: "This pull request is not in line to merge yet.";
 	}
 	function listOf(line: Eligible[]) {
-		const most = 10;
-		const others = line.length - most;
-		return `The order now: ${line.slice(0, most).map(named).join(", then ")}${others > 0 ? `, and ${others} more` : ""}. Whichever was ready first goes first, one at a time.${line[0]?.isRepair ? " A repair of the default branch goes before the others." : ""}`;
+		const others = line.length - mostListed;
+		return `The order now: ${line.slice(0, mostListed).map(named).join(", then ")}${others > 0 ? `, and ${others} more` : ""}. Whichever was ready first goes first, one at a time.${line[0]?.isRepair ? " A repair of the default branch goes before the others." : ""}`;
 	}
 
 	/** Says it on one pull request. Answers false when it has to look again. */
@@ -224,10 +263,11 @@ export function orderSteps(options: {
 			);
 			const project =
 				isCovered && isAnyWaiting ? await projectReasons() : () => [];
+			const behind = isCovered ? await findBehind(order, notes) : [];
 			let isSettled = true;
 			for (const turn of order.turns)
 				try {
-					const text = textFor(turn, order, project);
+					const text = textFor(turn, order, project, behind);
 					const isDone = await show(turn, text, attempt === 1 && !again);
 					isSettled &&= isDone;
 				} catch (error) {

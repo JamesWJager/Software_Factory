@@ -132,6 +132,8 @@ const entrySchema = z.discriminatedUnion("type", [
 		policy: text.optional(),
 		reviews: z.array(z.strictObject({ agent: text, runId: text })),
 		isRepair: z.literal(true).optional(),
+		/** It lacked the latest commit of the branch, which the project allows. */
+		isBehind: z.literal(true).optional(),
 	}),
 	z.strictObject({
 		type: z.literal("merge-ended"),

@@ -111,7 +111,10 @@ export const projectConfigSchema = z
 			.strictObject({
 				/** Whether it must contain the latest default branch before a merge. */
 				requireUpToDate: z.boolean().default(false),
-				/** How often the factory brings one up to date by itself. */
+				/**
+				 * How often the factory brings one up to date by itself, or has an
+				 * agent settle a conflict.
+				 */
 				maxUpdates: positiveInteger.default(3),
 				/**
 				 * The branch into which the factory may merge by itself. Without it, the

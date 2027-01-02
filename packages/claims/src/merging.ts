@@ -4,6 +4,7 @@ import { type HeldBack, unlessHeldBack } from "../../switches/src/index.js";
 import { auditText, type MergeOutcome, switchBehind } from "./audit.js";
 import {
 	change,
+	conflictOf,
 	known,
 	load,
 	loadLine,
@@ -138,6 +139,7 @@ export function mergeKeeper(options: {
 					isMerged: !isCurrent || mergeCommit !== undefined,
 					isOver: isOver || !isCurrent,
 					waitsForChecks: waiting !== undefined && waiting.head === head,
+					hasConflict: conflictOf(document.updates, head) !== undefined,
 				});
 			} catch (error) {
 				unlessHeldBack(error);
@@ -310,17 +312,23 @@ export function mergeKeeper(options: {
 	const plan = ({
 		target,
 		retries,
+		behind,
+		isBehind,
 		...wanted
 	}: Pick<Merging, "id" | "ticket" | "pullRequest" | "head" | "onto"> & {
 		/** The name of the branch that it goes into. */
 		target: string;
 		/** A ticket for which an earlier refusal does not count any more. */
 		retries?: number | undefined;
+		/** Tickets whose changes have to be brought up to date first. */
+		behind?: number[];
+		/** Whether this one lacks the latest commit of the target. */
+		isBehind: boolean;
 	}): Promise<Merging | undefined> =>
 		options.update(wanted.ticket, async (state, base) => {
 			const message = `Plan the merge of pull request ${wanted.pullRequest}`;
 			const next = nextToMerge(await orderIn(base), {
-				...{ onto: wanted.onto, now: now(), retries },
+				...{ onto: wanted.onto, now: now(), retries, behind },
 			});
 			if (next?.ticket !== wanted.ticket || next.head !== wanted.head)
 				return { message, result: undefined };
@@ -329,7 +337,8 @@ export function mergeKeeper(options: {
 			const { isRepair } = next;
 			const { policy } = options;
 			const at = now().toISOString();
-			const merging = { ...wanted, at };
+			const risk = isBehind && { isBehind: true as const };
+			const merging = { ...wanted, ...risk, at };
 			return {
 				message,
 				result: merging,
@@ -357,6 +366,7 @@ export function mergeKeeper(options: {
 						)
 						.map(({ agent, runId }) => ({ agent, runId })),
 					...(isRepair && { isRepair: true }),
+					...risk,
 				}),
 			};
 		});
@@ -429,7 +439,11 @@ export function mergeKeeper(options: {
 				if (!isTaken && document === current) return outcome;
 				return {
 					...outcome,
-					line: freed(line, id),
+					line: freed(line, id, {
+						// Somebody can have merged a newer commit meanwhile.
+						...(merging.isBehind &&
+							end.head === merging.head && { mergedBehind: true }),
+					}),
 					document: ended(document, merging, end, passed),
 				};
 			}
@@ -450,7 +464,11 @@ export function mergeKeeper(options: {
 			}
 			return {
 				...outcome,
-				line: freed(line, id, end.kind === "refused" ? end.why : undefined),
+				line: freed(line, id, {
+					...(end.kind === "refused" && {
+						refused: refusalOf(merging, end.why),
+					}),
+				}),
 				document: ended(current, merging, end, passed),
 			};
 		});
@@ -512,23 +530,28 @@ export function mergeKeeper(options: {
 		return next.document;
 	}
 
-	/** Frees the turn, and remembers on the place what the Git host refused. */
-	function freed(line: Line, id: string, why?: string): Line {
+	/** Frees the turn, and remembers on the place what came of it. */
+	function freed(
+		line: Line,
+		id: string,
+		outcome: Pick<Place, "refused" | "mergedBehind">,
+	): Line {
 		const { merging, ...rest } = line;
 		if (merging?.id !== id) return line;
-		const { ticket, pullRequest, head, onto } = merging;
-		const at = now().toISOString();
-		return why === undefined
-			? rest
-			: {
-					...rest,
-					places: rest.places.map((place) =>
-						place.ticket === ticket && place.pullRequest === pullRequest
-							? { ...place, refused: { head, onto, at, why: auditText(why) } }
-							: place,
-					),
-				};
+		const { ticket, pullRequest } = merging;
+		return {
+			...rest,
+			places: rest.places.map((place) =>
+				place.ticket === ticket && place.pullRequest === pullRequest
+					? { ...place, ...outcome }
+					: place,
+			),
+		};
 	}
+	const refusalOf = ({ head, onto }: Merging, why: string) => {
+		const at = now().toISOString();
+		return { head, onto, at, why: auditText(why) };
+	};
 
 	const ended = (
 		document: TicketDocument,
