@@ -101,6 +101,10 @@
 	},
 	"answers": [],
 	"judgedUnder": "eebf94324b38240ce37ccd35c01c31c4665e06134a8b7da132f7f8e56f0f3924",
+	"waiting": {
+		"head": "aeb3498e9dc6cfec68853b4da5c441cf7b77dd9d",
+		"since": "2027-01-02T17:36:02.632Z"
+	},
 	"scheduled": {
 		"operation": {
 			"type": "schedule",
