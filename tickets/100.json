@@ -12,7 +12,15 @@
 			"run:actions-53329644385-1:published"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "cost-7d7ebbf615ac62a6",
+			"operation": {
+				"type": "show-cost"
+			},
+			"at": "2027-01-02T17:32:23.005Z"
+		}
+	],
 	"authorized": {
 		"grant": "41563202891",
 		"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
@@ -75,7 +83,21 @@
 			"runId": "actions-53331548296-1/typescript",
 			"agent": "typescript",
 			"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
-			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44"
+			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
+			"result": {
+				"at": "2027-01-02T17:32:23.005Z",
+				"summary": "The change makes the factory write one comment per commit on a finished pull request that conflicts with the default branch, where no agent will resolve it. I trust it: it meets the ticket's six criteria, and the project's checks pass. The one remark below is about wording and need not hold up the merge.\n\n**What I checked**\n- Lint, build, validation and all 1664 tests, run as the separate steps of `pnpm check`, passed. Lint reported one informational note.\n- The comment is posted only on pull requests that are `ready-to-merge` or `needs-approval`. Its hidden marker includes the commit and collides with no other comment's marker.\n- Nothing is said while GitHub has no answer, or when the pull request's head has moved or it is closed. No agent is started.\n- With `requireUpToDate` on, or where the factory merges by itself, the new step returns at once.\n- A failure on one pull request is reported and does not stop the others.\n- Both documents named in the ticket now describe the comment.\n\n**What I could not check**\n- Behaviour against real GitHub. The tests use the fake GitHub, and no live run was authorized.",
+				"findings": [
+					{
+						"severity": "suggestion",
+						"path": "packages/pipeline/src/conflicts.ts",
+						"line": 36,
+						"problem": "The comment always says that the default branch and the pull request \"changed the same lines\". GitHub also reports a conflict when one side deleted or renamed a file that the other changed. A person would then look for conflicting lines that do not exist.",
+						"evidence": "The code posts the comment whenever `conflictsWith` returns a value, which happens when GitHub answers `mergeable: false` and the branch is behind. That answer does not say what kind of conflict it is. `docs/ticket-lifecycle.md` also notes that Git cannot mark some conflicts, for example in a file that one side deleted.",
+						"expected": "Use wording that holds for every conflict, such as \"changed the same parts of the project in ways that Git cannot combine\", and adjust the matching sentence in `docs/ticket-lifecycle.md` and the test."
+					}
+				]
+			}
 		}
 	],
 	"delivered": {

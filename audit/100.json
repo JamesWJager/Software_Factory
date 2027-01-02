@@ -344,6 +344,20 @@
 			"estimated": true,
 			"type": "run-ended",
 			"at": "2027-01-02T17:32:13.033Z"
+		},
+		{
+			"runId": "actions-53331548296-1/typescript",
+			"outcome": "succeeded",
+			"usage": {
+				"tokens": 407829,
+				"requests": 10,
+				"aiCost": 0.276914,
+				"infrastructureCost": 0,
+				"generatedTickets": 0
+			},
+			"estimated": true,
+			"type": "run-ended",
+			"at": "2027-01-02T17:32:23.005Z"
 		}
 	]
 }
