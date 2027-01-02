@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import {
 	another,
 	asked,
+	commitToMain,
 	one,
 	said,
 	turnOn,
@@ -116,6 +117,22 @@ it("asks for the same checks and reviews before it merges a repair", async () =>
 	turnOn(world, true);
 	await world.tell("schedule");
 	expect(asked(world)).toHaveLength(1);
+});
+
+it("holds a repair back like any other change once the broken work is fine some other way", async () => {
+	const world = await broken();
+	const { github, healthy } = world;
+	turnOn(world, false);
+	const repair = await doRepair(world);
+	// Somebody repaired the branch by hand, so the first ticket is done.
+	healthy.add(commitToMain(world, { "fix.md": "x" }));
+	await world.tell("schedule");
+	await world.settle();
+	expect(github.issues.get(7)?.state).toBe("closed");
+	turnOn(world, true);
+	await world.tell("schedule");
+	expect(asked(world)).toHaveLength(1);
+	expect(said(world, repair.number)[0]).toContain("**Pause:**");
 });
 
 it("puts a repair before the others while the project's limit for failed merges is not reached", async () => {

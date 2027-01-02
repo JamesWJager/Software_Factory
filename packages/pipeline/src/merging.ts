@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
 	type MergeResult,
 	type Merging,
@@ -8,7 +9,7 @@ import {
 import type { TicketRecord } from "../../lifecycle/src/index.js";
 import type { HeldBack, MayStart } from "../../switches/src/index.js";
 import { messageOf } from "./handoff.js";
-import { needed, type Standing } from "./standing.js";
+import { operationsForMerge, type Standing } from "./standing.js";
 
 /** Merges pull requests of the factory, and finds out what became of it. */
 export type PullRequestMerger = {
@@ -51,17 +52,20 @@ export function mergeSteps(options: {
 	 * Merges the pull request whose turn it is, if nothing holds it back. What
 	 * became of an earlier merge is settled first, whatever is allowed by now.
 	 */
-	async function mergeNext(runId: string): Promise<string | undefined> {
+	async function mergeNext(
+		runId: string,
+		/** The ticket on which something just happened, so a refusal can be over. */
+		changed?: number,
+	): Promise<string | undefined> {
 		const order = await factory.mergeOrder();
 		if (!order) return undefined;
-		const notes = order.merging
-			? [await settleEarlier(order.merging, order)]
-			: [];
+		const notes = order.merging ? [await settleEarlier(order.merging)] : [];
 		if (standing.isAllowed)
 			for (let attempt = 1; attempt <= mostTries; attempt++) {
 				const { note, isDone } = await tryNext(
-					`${runId}.${attempt}`,
+					runId,
 					attempt > 1 || order.merging ? await factory.mergeOrder() : order,
+					attempt > 1 ? undefined : changed,
 				);
 				if (note !== undefined) notes.push(note);
 				if (isDone) break;
@@ -70,9 +74,8 @@ export function mergeSteps(options: {
 	}
 
 	/** Finds out what became of a merge whose job did not write that down. */
-	async function settleEarlier(merging: Merging, order: Order) {
+	async function settleEarlier(merging: Merging) {
 		const { ticket, at, isStuck } = merging;
-		const turn = order.turns.find((found) => found.ticket === ticket);
 		const found = await pulls.whatBecameOf(merging);
 		if (found.kind === "merged") {
 			await factory.settleMerge(merging, found);
@@ -85,9 +88,8 @@ export function mergeSteps(options: {
 			await factory.settleMerge(merging, found);
 			return `Nothing came of the merge of ${named(merging)}`;
 		}
-		const hasPersonLooked =
-			!turn || turn.isOver || (isStuck && turn.state !== "ready-for-human");
-		if (hasPersonLooked) {
+		// Nobody can have looked before the ticket said what to look for.
+		if (isStuck && (await hasPersonDecided(ticket))) {
 			await factory.settleMerge(merging, { kind: "settled-by-person" });
 			return `A person settled the merge of ${named(merging)}`;
 		}
@@ -95,13 +97,24 @@ export function mergeSteps(options: {
 		return `Nobody knows what became of the merge of ${named(merging)}: ${found.why}`;
 	}
 
+	/** Somebody with the authority to handed the ticket back, or closed it. */
+	async function hasPersonDecided(ticket: number) {
+		const { record } = await factory.read(ticket);
+		return (
+			record?.state !== "ready-for-human" ||
+			(await factory.hasPersonClosed(ticket))
+		);
+	}
+
 	/** Tries the one that is next. `isDone` says that no other may follow now. */
 	async function tryNext(
-		id: string,
+		runId: string,
 		order: Order | undefined,
+		retries: number | undefined,
 	): Promise<{ note?: string; isDone: boolean }> {
-		const { latest: onto, hasNewSettings } = await standing.target();
-		const next = order && nextToMerge(order, onto, new Date());
+		const { latest: onto, hasNewSettings } = await standing.latestTarget();
+		const next =
+			order && nextToMerge(order, { onto, now: new Date(), retries });
 		if (!next) return { isDone: true };
 		if (hasNewSettings)
 			return {
@@ -117,15 +130,37 @@ export function mergeSteps(options: {
 				note: `#${next.ticket} is next, but not merged now: ${reasons.map(({ what, why }) => `${what}: ${why}`).join(" ")}`,
 				isDone: true,
 			};
-		// Somebody may have changed, approved or merged it just now.
-		await factory.sync(next.ticket);
 		const { ticket, pullRequest, head } = next;
+		// Somebody may have changed, approved or merged it just now.
+		const problem = await factory.sync(ticket).then(
+			() => undefined,
+			(error) => {
+				if (isLasting(error)) return error;
+				throw error;
+			},
+		);
 		const merging = await factory.planMerge({
-			...{ id, ticket, pullRequest, head, onto },
+			// Two jobs of one run can both come here.
+			id: `${runId}.${randomUUID().slice(0, 8)}`,
+			...{ ticket, pullRequest, head, onto, retries },
 			target: standing.branch,
 		});
-		return merging ? merge(merging) : { isDone: false };
+		if (!merging) return { isDone: false };
+		if (!problem) return merge(merging);
+		await setAside(merging, problem);
+		throw problem;
 	}
+
+	/** What GitHub does not show of one must not keep the others waiting. */
+	const isLasting = (error: unknown) =>
+		["forbidden", "not-found", "invalid"].includes(
+			String((error as { kind?: unknown }).kind),
+		);
+	const setAside = (merging: Merging, error: unknown) =>
+		factory.settleMerge(merging, {
+			kind: "refused",
+			why: `something about it could not be read: ${messageOf(error)}`,
+		});
 
 	/** Asks for one planned merge, after a last look at all it rests on. */
 	async function merge(merging: Merging) {
@@ -154,7 +189,10 @@ export function mergeSteps(options: {
 			answer = await pulls.merge(merging);
 		} catch (error) {
 			// GitHub was not asked, so nothing has to wait for an answer.
-			await withdraw(messageOf(error)).catch(() => {});
+			await (isLasting(error)
+				? setAside(merging, error)
+				: withdraw(messageOf(error))
+			).catch(() => {});
 			throw error;
 		}
 		switch (answer.kind) {
@@ -192,8 +230,9 @@ export function mergeSteps(options: {
 	}
 
 	/**
-	 * Reads everything again that the merge rests on, the switch last. A change
-	 * that arrived since the plan stops it here.
+	 * Reads everything again that the merge rests on. A change that arrived since
+	 * the plan stops it here. The branch that the pull request goes into and the
+	 * switches come last, because nothing in the request itself names them.
 	 */
 	async function lookAgain(merging: Merging): Promise<
 		| { passed: string[] }
@@ -205,19 +244,19 @@ export function mergeSteps(options: {
 		  }
 	> {
 		const { ticket, pullRequest, onto, at } = merging;
+		const ready = await factory.isStillReady(merging);
+		if ("problem" in ready) return ready;
+		const { latest, hasNewSettings } = await standing.latestTarget();
+		if (latest !== onto || hasNewSettings)
+			return { problem: `${standing.branch} moved on meanwhile` };
+		const [reason] = await standing.ruleReasons();
+		if (reason) return { problem: `${reason.what}: ${reason.why}` };
 		const { record } = await factory.read(ticket);
 		const notOwn = record
 			? await pulls.whyNotOwn(record, pullRequest)
 			: "its ticket is gone";
 		if (notOwn) return { problem: notOwn, isLasting: true };
-		const ready = await factory.isStillReady(merging);
-		if ("problem" in ready) return ready;
-		const { latest, hasNewSettings } = await standing.target();
-		if (latest !== onto || hasNewSettings)
-			return { problem: `${standing.branch} moved on meanwhile` };
-		const [reason] = await standing.ruleReasons();
-		if (reason) return { problem: `${reason.what}: ${reason.why}` };
-		for (const operation of needed) {
+		for (const operation of operationsForMerge) {
 			const { refusal } = await mayStart(operation);
 			if (refusal) return { problem: refusal.message, heldBy: refusal.found };
 		}

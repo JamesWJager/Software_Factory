@@ -523,8 +523,10 @@ const commands: Record<
 				throw Error("--authorize only applies to --live");
 			const ticket = readJson(ticketPath);
 			const config = loadProjectConfig(join(root, configPath));
+			const merging = previewMerging({ config, projectRoot: root });
 			const report = await simulate({
 				config,
+				mergesItself: merging?.isAllowed ?? false,
 				team: resolveProjectTeam(factoryRoot(), root, config),
 				checks: discoverRepository(root).testCommands.map((t) => t.command),
 				ticket,
@@ -547,10 +549,7 @@ const commands: Record<
 					},
 				}),
 			});
-			print({
-				...report,
-				merging: previewMerging({ config, projectRoot: root }),
-			});
+			print({ ...report, merging });
 		},
 	},
 	uninstall: {

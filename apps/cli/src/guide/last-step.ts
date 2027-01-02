@@ -8,7 +8,7 @@ import {
 } from "../../../../packages/config/src/index.js";
 import { mergeCheck } from "../../../../packages/contracts/src/index.js";
 import { configPath } from "../../../../packages/installation/src/index.js";
-import { mergeTarget } from "../../../../packages/policy/src/index.js";
+import { mergesInto } from "../../../../packages/policy/src/index.js";
 import {
 	masterSwitch,
 	switches,
@@ -197,7 +197,7 @@ async function tryTicket(
 		];
 	const isDone = await follow(walk, project, ticket, {
 		isReviewed: reviewApp !== undefined,
-		mergesItself: mergeTarget(config) === project.branch,
+		mergesItself: mergesInto(config, project.branch),
 	});
 	if (!isDone) return [`When ticket #${ticket} is done, ${again}.`, ...offer];
 	if ((await findWorked(project, reviewApp)) !== undefined) return [];

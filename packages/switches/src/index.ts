@@ -44,7 +44,7 @@ export const switches: readonly [Switch, ...Switch[]] = [
 	{
 		name: "MERGE_ENABLED",
 		operation: "merge",
-		stops: `automatic merges, which need autonomy level ${mergingLevel}`,
+		stops: `automatic merges, which need autonomy level ${mergingLevel} and pullRequests.mergeInto`,
 		off: "The factory merges nothing by itself",
 		meanwhile:
 			"Whatever else allows a merge, it makes none while this is off. People can still merge, and the factory still checks the result.",

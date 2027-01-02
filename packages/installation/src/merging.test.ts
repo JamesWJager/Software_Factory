@@ -62,7 +62,7 @@ it("says first that the owner lets the factory merge, and how to stop that", () 
 	for (const files of [cloned, {}]) {
 		const text = preview(files, allowing("trunk")) ?? "";
 		expect(text.split("\n")[1]).toContain(
-			"YOU LET THE FACTORY MERGE INTO trunk BY ITSELF",
+			"You let the factory merge into trunk by itself",
 		);
 		expect(text).toContain("set the switch below to false");
 		expect(text).not.toContain("merges nothing");

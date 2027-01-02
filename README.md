@@ -64,7 +64,7 @@ Specialists will combine three sources of guidance:
 - [Approval through named Apps](docs/adr/0011-approvals-through-named-apps.md)
 - [Keeping one PR up to date at a time](docs/adr/0012-one-update-at-a-time.md)
 - [Why an admin can let a pull request through with a label](docs/adr/0016-clearances.md)
-- [Why the factory merges one pull request at a time, and only after a yes of its own](docs/adr/0017-one-merge-at-a-time.md)
+- [Why the factory merges one pull request at a time, and only where the owner allows it](docs/adr/0017-one-merge-at-a-time.md)
 - [Proposed self-maintenance decision](docs/adr/0013-trusted-predecessor.md)
 - [Stop the factory and start it again](docs/delivery.md#stop-the-factory-and-start-it-again)
 - [Why switches are repository variables](docs/adr/0014-switches-in-repository-variables.md)

@@ -22,11 +22,13 @@ import {
 	type Turn,
 	type UnverifiedMerge,
 } from "./line.js";
-import type {
-	MergeResult,
-	Snapshot,
-	StateStore,
-	TicketTracker,
+import {
+	type Gate,
+	type MergeResult,
+	mergeMethod,
+	type Snapshot,
+	type StateStore,
+	type TicketTracker,
 } from "./ports.js";
 
 /** What became of a planned merge, as far as the factory found out. */
@@ -51,7 +53,10 @@ const messageOf = (error: unknown) =>
 export function mergeKeeper(options: {
 	/** Asks before it saves whether the factory may work. */
 	store: StateStore;
-	tracker: Pick<TicketTracker, "read" | "open">;
+	tracker: Pick<
+		TicketTracker,
+		"read" | "open" | "closing" | "reopen" | "commentOnce"
+	>;
 	wait: (milliseconds: number) => Promise<void>;
 	now: () => Date;
 	policy: string | undefined;
@@ -64,10 +69,10 @@ export function mergeKeeper(options: {
 		document: TicketDocument,
 		event: TicketEvent,
 	): { result: Transition; document: TicketDocument };
-	missedEvent(
-		document: TicketDocument,
-		onPassed: (checks: string[]) => void,
-	): Promise<TicketEvent | undefined>;
+	compare(document: TicketDocument): Promise<{
+		missed?: TicketEvent | undefined;
+		gate?: Awaited<ReturnType<Gate["read"]>> | undefined;
+	}>;
 }) {
 	const { store, tracker, wait, now, isCovered, advance } = options;
 
@@ -98,15 +103,19 @@ export function mergeKeeper(options: {
 		for (const ticket of tickets)
 			try {
 				const document = known(await load(snapshot, ticket), ticket);
-				const { record, waiting, verifications, isRepair = false } = document;
+				const { record, waiting } = document;
 				const { state, head, mergeCommit, pullRequest } = record;
-				// Whoever closed a ticket decided about it.
-				const isOver = !open.includes(ticket) && !(await isOpen(ticket));
-				const last = verifications?.findLast(
-					(verification) => verification.mergeCommit === mergeCommit,
-				);
+				const isClosed = !open.includes(ticket) && !(await isOpen(ticket));
+				const isOver =
+					isClosed &&
+					(!hasOpenMerge(document, merging) || (await hasPersonClosed(ticket)));
 				// What a failure stops is up to the pause that it can lead to.
-				if (mergeCommit && state !== "completed" && !isOver && !last)
+				if (
+					mergeCommit &&
+					state !== "completed" &&
+					!isOver &&
+					!hasResult(document)
+				)
 					unverified.push({
 						ticket,
 						pullRequest,
@@ -120,7 +129,7 @@ export function mergeKeeper(options: {
 					...place,
 					state,
 					head,
-					isRepair,
+					isRepair: await isRepairing(snapshot, document),
 					isMerged: !isCurrent || mergeCommit !== undefined,
 					isOver: isOver || !isCurrent,
 					waitsForChecks: waiting !== undefined && waiting.head === head,
@@ -142,6 +151,63 @@ export function mergeKeeper(options: {
 				throw error;
 			},
 		);
+
+	/** Whether nobody knows yet that the merge for a ticket works. */
+	const hasOpenMerge = (
+		{ record: { ticket, state, mergeCommit } }: TicketDocument,
+		merging: Merging | undefined,
+	) =>
+		merging?.ticket === ticket ||
+		(mergeCommit !== undefined && state !== "completed");
+	const hasResult = ({ record, verifications }: TicketDocument) =>
+		verifications?.some(
+			({ mergeCommit }) => mergeCommit === record.mergeCommit,
+		) ?? false;
+
+	/**
+	 * Whether somebody who may decide for the project closed a ticket. Its author
+	 * can close it too, and so can words in a commit. Where the factory merges,
+	 * neither may end the wait for the checks of a merge.
+	 */
+	async function hasPersonClosed(ticket: number) {
+		if (!isCovered) return !(await isOpen(ticket));
+		const closing = await tracker.closing(ticket);
+		if (closing === undefined) return false;
+		return closing === "missing" || closing.by !== undefined;
+	}
+
+	/** Opens a ticket again that was closed before its merge was checked. */
+	async function keepOpen(ticket: number) {
+		if (!isCovered) return;
+		const snapshot = await store.snapshot();
+		const { document } = await load(snapshot, ticket);
+		const { merging } = await loadLine(snapshot);
+		if (!document || !hasOpenMerge(document, merging)) return;
+		const closing = await tracker.closing(ticket);
+		if (!closing || closing === "missing" || closing.by !== undefined) return;
+		await tracker.reopen(ticket);
+		await tracker.commentOnce(
+			ticket,
+			`reopened-${closing.id}`,
+			"The factory opened this ticket again, because nothing shows yet that its merged work is fine. It closes the ticket itself once the checks on the default branch pass. Somebody with write access can also look at the work and close it by hand.",
+		);
+	}
+
+	/**
+	 * Whether a change still repairs the default branch. Once the merges that it
+	 * was opened for turned out fine some other way, it is a change like any other.
+	 */
+	async function isRepairing(
+		snapshot: Snapshot,
+		{ isRepair, repairs = [] }: TicketDocument,
+	): Promise<boolean> {
+		if (!isRepair || !repairs.length) return isRepair ?? false;
+		for (const ticket of repairs) {
+			const { document } = await load(snapshot, ticket);
+			if (document?.record.state !== "completed") return true;
+		}
+		return false;
+	}
 
 	/**
 	 * Remembers what people read about the turn of a pull request. Answers false
@@ -182,18 +248,24 @@ export function mergeKeeper(options: {
 	 */
 	const plan = ({
 		target,
+		retries,
 		...wanted
 	}: Pick<Merging, "id" | "ticket" | "pullRequest" | "head" | "onto"> & {
 		/** The name of the branch that it goes into. */
 		target: string;
+		/** A ticket for which an earlier refusal does not count any more. */
+		retries?: number | undefined;
 	}): Promise<Merging | undefined> =>
 		options.update(wanted.ticket, async (state, base) => {
 			const message = `Plan the merge of pull request ${wanted.pullRequest}`;
-			const next = nextToMerge(await orderIn(base), wanted.onto, now());
+			const next = nextToMerge(await orderIn(base), {
+				...{ onto: wanted.onto, now: now(), retries },
+			});
 			if (next?.ticket !== wanted.ticket || next.head !== wanted.head)
 				return { message, result: undefined };
 			const current = known(state, wanted.ticket);
-			const { record, reviews = [], authorized, isRepair } = current;
+			const { record, reviews = [], authorized } = current;
+			const { isRepair } = next;
 			const { policy } = options;
 			const at = now().toISOString();
 			const merging = { ...wanted, at };
@@ -209,7 +281,7 @@ export function mergeKeeper(options: {
 					revision: wanted.head,
 					target,
 					targetRevision: wanted.onto,
-					method: "merge",
+					method: mergeMethod,
 					...(record.authorizedBy && { initiator: record.authorizedBy }),
 					...(record.approvedBy && { approvedBy: record.approvedBy }),
 					...(authorized && { contentDigest: authorized.content }),
@@ -223,7 +295,7 @@ export function mergeKeeper(options: {
 								!answered,
 						)
 						.map(({ agent, runId }) => ({ agent, runId })),
-					...(isRepair && { isRepair }),
+					...(isRepair && { isRepair: true }),
 				}),
 			};
 		});
@@ -232,28 +304,46 @@ export function mergeKeeper(options: {
 	 * Compares a planned merge once more with everything it rests on. Answers
 	 * with the checks that passed, or with the reason why it is off.
 	 */
-	async function isStillReady({
-		id,
-		ticket,
-		head,
-	}: Merging): Promise<{ passed: string[] } | { problem: string }> {
+	async function isStillReady({ id, ticket, head }: Merging): Promise<
+		| { passed: string[] }
+		| {
+				problem: string;
+				/** Looking again does not help, so the others go ahead. */
+				isLasting?: true;
+		  }
+	> {
 		const snapshot = await store.snapshot();
 		const { merging } = await loadLine(snapshot);
 		if (merging?.id !== id)
 			return { problem: "another job settled this merge meanwhile" };
 		const state = await load(snapshot, ticket);
 		const document = known(state, ticket);
-		const { record, isRepair } = document;
-		if (pauseOf(state.operations, "merge") && !isRepair)
+		const { record, authorized } = document;
+		if (
+			pauseOf(state.operations, "merge") &&
+			!(await isRepairing(snapshot, document))
+		)
 			return { problem: "merges were paused meanwhile" };
 		const problem = "something about the pull request or its ticket changed";
 		if (record.state !== "ready-to-merge" || record.head !== head)
 			return { problem };
-		let passed: string[] | undefined;
-		const missed = await options.missedEvent(document, (checks) => {
-			passed = checks;
-		});
-		return missed || !passed ? { problem } : { passed };
+		const { missed, gate } = await options.compare(document);
+		if (missed || !gate) return { problem };
+		// A check can lose its result, and then a person has to vouch for it.
+		if (!gate.isProven && !gate.approvedBy)
+			return {
+				problem:
+					"its checks do not show any more that it works, and nobody approved it. Run them again, or approve the commit in a review",
+				isLasting: true,
+			};
+		const { contentDigest } = await tracker.read(ticket);
+		if (contentDigest !== authorized?.content)
+			return {
+				problem:
+					"somebody changed the words of its ticket after the work was approved. Put the old words back, or add `ready-for-agent` to the ticket again. Then the factory reviews the change against the new words",
+				isLasting: true,
+			};
+		return { passed: gate.passed };
 	}
 
 	/**
@@ -290,11 +380,7 @@ export function mergeKeeper(options: {
 					...outcome,
 					line: { ...line, merging: { ...merging, isStuck: true } },
 					document: ended(
-						advance(current, {
-							id: `merge:${id}:unknown`,
-							type: "escalated",
-							reason,
-						}).document,
+						handedOver(current, id, reason),
 						merging,
 						end,
 						passed,
@@ -307,6 +393,29 @@ export function mergeKeeper(options: {
 				document: ended(current, merging, end, passed),
 			};
 		});
+	}
+
+	/** Gives the ticket to a person, who reads why even if they had it before. */
+	function handedOver(document: TicketDocument, id: string, reason: string) {
+		const next = advance(document, {
+			id: `merge:${id}:unknown`,
+			type: "escalated",
+			reason,
+		});
+		if (next.result.kind === "applied") return next.document;
+		const operation = {
+			type: "notify-owner" as const,
+			reason: "escalated" as const,
+			detail: reason,
+		};
+		const at = now().toISOString();
+		return {
+			...document,
+			pending: [
+				...document.pending,
+				{ id: `merge-${id}-unknown`, operation, at },
+			],
+		};
 	}
 
 	/** The ticket after its merge, unless the factory noticed that before. */
@@ -376,16 +485,37 @@ export function mergeKeeper(options: {
 				end.heldBy && { heldBy: switchBehind(end.heldBy) }),
 		});
 
-	/** Whether a commit came of the merge for a ticket, which the factory checks. */
-	async function isOwn(commit: string) {
+	/**
+	 * Whether a commit came of the merge for a ticket. `isJudged` says that the
+	 * factory knows its result, or still waits for it.
+	 */
+	async function findOwn(
+		commit: string,
+	): Promise<{ isJudged: boolean } | undefined> {
 		const snapshot = await store.snapshot();
 		for (const ticket of ticketsIn(snapshot).reverse()) {
 			const { document } = await load(snapshot, ticket);
 			const { mergeCommit, pastMerges } = document?.record ?? {};
-			if (mergeCommit === commit || pastMerges?.includes(commit)) return true;
+			if (pastMerges?.includes(commit)) return { isJudged: true };
+			if (!document || mergeCommit !== commit) continue;
+			return {
+				isJudged:
+					hasResult(document) ||
+					document.record.state === "completed" ||
+					!(await hasPersonClosed(ticket)),
+			};
 		}
-		return false;
+		return undefined;
 	}
 
-	return { order, noteShown, plan, isStillReady, settle, isOwn };
+	return {
+		order,
+		noteShown,
+		plan,
+		isStillReady,
+		settle,
+		findOwn,
+		keepOpen,
+		hasPersonClosed,
+	};
 }

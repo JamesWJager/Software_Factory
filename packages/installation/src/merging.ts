@@ -175,15 +175,15 @@ function consent(
 ): string[] {
 	if (isAllowed)
 		return [
-			`YOU LET THE FACTORY MERGE INTO ${branch} BY ITSELF. Nobody is asked before each merge.`,
+			`You let the factory merge into ${branch} by itself. Nobody is asked before each merge.`,
 			"It merges its own pull requests, one at a time, once their checks and reviews have passed. What needs a person's approval still waits for it. After each merge it checks the result before it goes on, and it stops when something broke.",
-			"To stop it, set the switch below to false. To take your yes back, remove pullRequests.mergeInto. It needs all of this:",
+			"To stop it, set the switch below to false. To stop allowing it, remove pullRequests.mergeInto. To merge, the factory needs all of this:",
 		];
 	return [
 		otherBranch === undefined
 			? "The factory merges nothing yet. It shows in which order it would merge its pull requests, and why each one waits. A person still merges."
 			: `The factory merges nothing, because you let it merge into ${printable(otherBranch)}, and that is not the default branch.`,
-		`To let it merge by itself, without asking you each time, set pullRequests.mergeInto to ${branch}. It then needs all of this:`,
+		`To let it merge by itself, without asking you each time, set pullRequests.mergeInto to ${branch}. To merge, the factory then needs all of this:`,
 	];
 }
 

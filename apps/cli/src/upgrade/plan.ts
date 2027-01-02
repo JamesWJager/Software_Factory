@@ -39,7 +39,7 @@ export type UpgradeInput = {
 };
 
 /** With this setting, an owner lets the factory merge. */
-export const mergeSetting = "pullRequests.mergeInto";
+const mergeSetting = "pullRequests.mergeInto";
 
 /** What a lockfile pins, by a name for people. */
 function pinsOf(source: string) {
@@ -154,7 +154,7 @@ export async function planUpgrade(upgradeInput: UpgradeInput) {
 		settings: needs?.settings ?? [],
 		switches: needs?.switches ?? [],
 		/** Level 4 was chosen for a version in which it could not merge yet. */
-		canMergeFromNow:
+		mergingBecomesPossible:
 			coversMerging(config) &&
 			(needs?.settings ?? []).some(({ name }) => name === mergeSetting),
 		permissions: needs?.permissions ?? [],

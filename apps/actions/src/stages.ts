@@ -186,7 +186,7 @@ async function prepare(
 		baseBranch,
 		nameOf,
 	});
-	const reviews = await reviewsBy(connect, config);
+	const reviews = await reviewsBy(connect, config, baseBranch);
 	// What people are shown decides nothing, so changing it reopens no decision.
 	const { showCosts: _, ...rules } = config;
 	const base = headOf(projectRoot);
@@ -246,7 +246,11 @@ const appsOf = ({ identities }: ProjectConfig) =>
 	);
 
 /** What the review App does, if the project has one. */
-async function reviewsBy(connect: Connect, config: ProjectConfig) {
+async function reviewsBy(
+	connect: Connect,
+	config: ProjectConfig,
+	defaultBranch: string,
+) {
 	const { review } = config.identities;
 	if (!review) return undefined;
 	const { client, login } = await connect("publish-review");
@@ -263,14 +267,21 @@ async function reviewsBy(connect: Connect, config: ProjectConfig) {
 				name: mergeDecision,
 				evidence,
 				decidedAt,
-				...gateCheck({ head, evidence, decidedAt, ...decision }, config),
+				...gateCheck(
+					{ head, evidence, decidedAt, ...decision },
+					...([config, defaultBranch] as const),
+				),
 			}),
 		async read(pullRequest, head) {
-			const { allowMerge, passed } = judgeChecks(config, await checks(head));
+			const { allowMerge, passed, skipped } = judgeChecks(
+				config,
+				await checks(head),
+			);
 			const { approvedBy, objections } = await people(pullRequest, head);
 			return {
 				checksHold: allowMerge,
 				passed,
+				isProven: passed.length > 0 && !skipped.length,
 				approvedBy,
 				isDisputed: objections.length > 0,
 			};

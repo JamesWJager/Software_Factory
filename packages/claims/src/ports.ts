@@ -75,9 +75,9 @@ export type TicketTracker = {
 	}): Promise<{ number: number; isNew: boolean }>;
 	/** Whether `openOnce` would find such a ticket, and open none. */
 	hasOpened(input: { kind: string; keys: string[] }): Promise<boolean>;
-	/** Who closed a notice. Nothing while it is open. */
-	closing(notice: number): Promise<Closing | "missing" | undefined>;
-	reopen(notice: number): Promise<void>;
+	/** Who closed an issue. Nothing while it is open. */
+	closing(issue: number): Promise<Closing | "missing" | undefined>;
+	reopen(issue: number): Promise<void>;
 };
 export type Closing = {
 	id: string;
@@ -105,6 +105,8 @@ export type PullRequests = {
 	): Promise<{ pullRequest: number; head: string } | undefined>;
 };
 
+/** The only way in which the factory merges. */
+export const mergeMethod = "merge";
 /** What the Git host shows about a merge that somebody asked for. */
 export type MergeResult =
 	| {
@@ -140,6 +142,8 @@ export type Gate = {
 		checksHold: boolean;
 		/** Names of those that passed. */
 		passed: string[];
+		/** Whether the checks alone show that it works. Some passed, and the project requires none that was skipped. */
+		isProven: boolean;
 		/** Who approved exactly this commit. */
 		approvedBy?: string | undefined;
 		/** Whether somebody with a say asks for changes. */

@@ -48,7 +48,7 @@ export const settings = {
 	},
 	"autonomy-level": {
 		question:
-			"Autonomy level (1 plans only, 2 also implements, 3 also reviews, 4 also shows the order in which pull requests get merged, and can merge them itself if you allow that separately)",
+			"Autonomy level (1 plans only, 2 also implements, 3 also reviews, 4 also shows the order of merges)",
 		path: ["autonomyLevel"],
 		parse: Number,
 	},

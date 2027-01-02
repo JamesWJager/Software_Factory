@@ -155,7 +155,7 @@ it("says that an upgrade starts no automatic merges where level 4 could not merg
 	const config = read(project, configPath);
 	const text = await preview();
 	expect(text).toMatch(
-		/Automatic merges: this upgrade does not turn them on[\s\S]*can merge its own pull requests by itself[\s\S]*People go on merging until you allow it[\s\S]*mergeInto: main/,
+		/Automatic merges: this upgrade does not turn them on[\s\S]*can merge its own pull requests by itself[\s\S]*People go on merging until you allow it[\s\S]*run the guide/,
 	);
 	await applyUpgrade(input(), (await planUpgrade(input())).digest);
 	expect(read(project, configPath)).toBe(config);

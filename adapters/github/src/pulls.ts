@@ -1,8 +1,9 @@
 import { z } from "zod";
-import type {
-	MergeResult,
-	Merging,
-	PullRequests,
+import {
+	type MergeResult,
+	type Merging,
+	mergeMethod,
+	type PullRequests,
 } from "../../../packages/claims/src/index.js";
 import type { Change } from "../../../packages/contracts/src/index.js";
 import { workflowPath } from "../../../packages/distribution/src/index.js";
@@ -400,7 +401,7 @@ export function pullRequests(
 					`/pulls/${pullRequest}/merge`,
 					{
 						sha: head,
-						merge_method: "merge",
+						merge_method: mergeMethod,
 						// Words of an agent or a stranger here could close a ticket.
 						commit_title: `Merge pull request #${pullRequest} for ticket ${ticket}`,
 						commit_message: ticketTrailer(ticket),
@@ -411,13 +412,17 @@ export function pullRequests(
 			} catch (error) {
 				if (error instanceof HeldBack) throw error;
 				why = error instanceof Error ? error.message : String(error);
-				if (error instanceof GitHubError && !error.mayHaveSucceeded)
+				if (error instanceof GitHubError && !error.mayHaveSucceeded) {
+					// GitHub says so while it still works on the branch itself.
+					const isPassing =
+						["rate-limited", "unauthorized"].includes(error.kind) ||
+						(error.kind !== "conflict" &&
+							/try the merge again/i.test(error.answer ?? ""));
 					return {
-						kind: ["rate-limited", "unauthorized"].includes(error.kind)
-							? "unavailable"
-							: "refused",
+						kind: isPassing ? "unavailable" : "refused",
 						why: error.answer || why,
 					};
+				}
 			}
 			// The answer got lost. It usually shows after a moment what happened.
 			for (let attempt = 0; attempt < 4; attempt++) {

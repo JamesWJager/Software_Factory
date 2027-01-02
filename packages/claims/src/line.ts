@@ -57,8 +57,14 @@ export function withPlaceOf(
 	{ ticket, pullRequest, state }: TicketRecord,
 	now: Date,
 ): Place[] {
-	if (pullRequest === undefined || !noted.includes(state)) return places;
+	if (pullRequest === undefined) return places;
 	const isItsOwn = (place: Place) => place.ticket === ticket;
+	// Whoever decides anew decides about another attempt to merge it too.
+	if (state !== "ready-to-merge" && places.find(isItsOwn)?.refused)
+		places = places.map(({ refused, ...place }) =>
+			isItsOwn(place) || !refused ? place : { ...place, refused },
+		);
+	if (!noted.includes(state)) return places;
 	// A fix after a merge has another pull request, which starts anew.
 	const known = places.find(
 		(place) => isItsOwn(place) && place.pullRequest === pullRequest,
@@ -78,7 +84,7 @@ export function withPlaceOf(
 export type Turn = Place & {
 	state: TicketState;
 	head: string | undefined;
-	/** It repairs the development branch, so a pause does not hold it. */
+	/** It repairs the default branch, so a pause does not hold it. */
 	isRepair: boolean;
 	isMerged: boolean;
 	/** Nothing about it changes any more, so this is the last look at it. */
@@ -135,6 +141,16 @@ export const waitsFor = (
 /** After this long, the Git host is asked again for a merge that it refused. */
 const refusalLasts = 3_600_000;
 
+/** Whether the last attempt to merge exactly this said no not long ago. */
+const isRefused = (
+	{ refused, head }: Turn,
+	{ onto, now }: { onto: string; now: Date },
+) =>
+	refused !== undefined &&
+	refused.head === head &&
+	refused.onto === onto &&
+	now.getTime() - Date.parse(refused.at) < refusalLasts;
+
 /**
  * The pull request whose turn it is, if one may be merged at all as far as the
  * factory's records go. One that the Git host refused lets the others go ahead
@@ -142,17 +158,20 @@ const refusalLasts = 3_600_000;
  */
 export function nextToMerge(
 	order: Order,
-	onto: string,
-	now: Date,
+	{
+		retries,
+		...moment
+	}: {
+		onto: string;
+		now: Date;
+		/** A ticket for which an earlier refusal does not count any more. */
+		retries?: number | undefined;
+	},
 ): Eligible | undefined {
 	if (order.merging || order.problems.length) return undefined;
 	return inOrder(order).find(
 		(turn) =>
 			!waitsFor(order, turn).length &&
-			!(
-				turn.refused?.head === turn.head &&
-				turn.refused.onto === onto &&
-				now.getTime() - Date.parse(turn.refused.at) < refusalLasts
-			),
+			(turn.ticket === retries || !isRefused(turn, moment)),
 	);
 }

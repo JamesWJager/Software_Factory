@@ -95,10 +95,14 @@ export function orderSteps(options: {
 	/** What the project itself lacks for any merge at the moment. */
 	async function projectReasons() {
 		const settings = await standing.settingReasons();
-		const ofTarget = isAllowed
-			? await standing.targetReasons((await standing.target()).latest)
-			: () => [];
-		return (turn: Turn): Reason[] => [...settings, ...ofTarget(turn)];
+		if (!isAllowed) return () => settings;
+		const { latest } = await standing.latestTarget();
+		const ofTarget = await standing.targetReasons(latest);
+		return (turn: Turn): Reason[] => [
+			...refusal(turn),
+			...settings,
+			...ofTarget(turn),
+		];
 	}
 
 	/** What earlier merges still hold back. */
@@ -125,12 +129,13 @@ export function orderSteps(options: {
 			why: `the factory cannot read what it wrote down about ticket ${ticket}. The log of its last run says why.`,
 		})),
 	];
+	/** What came of the last attempt, which somebody may have to do something about. */
 	const refusal = ({ refused, head }: Turn): Reason[] =>
 		refused && refused.head === head
 			? [
 					{
 						what: "Merge",
-						why: `the factory could not merge this commit: ${refused.why.replace(/\s+/g, " ")}. The others go ahead meanwhile. The factory tries again about once an hour. You can also merge it yourself, if GitHub lets you.`,
+						why: `the factory could not merge this commit: ${refused.why.replace(/\s+/g, " ")}. The others go ahead meanwhile. The factory tries again when something happens on this pull request or its ticket, when \`${branch}\` gets a new commit, or after about an hour. You can also merge it yourself, if GitHub lets you.`,
 					},
 				]
 			: [];
@@ -157,7 +162,6 @@ export function orderSteps(options: {
 			ownReason(turn) ?? [],
 			isPaused ? pause : [],
 			mergeReasons(order, turn),
-			refusal(turn),
 			project(turn),
 		].flat();
 		return [

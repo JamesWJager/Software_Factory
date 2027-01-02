@@ -175,6 +175,8 @@ At [autonomy level 4](configuration.md#see-the-order-of-merges), the factory sho
 > It also waits for this:
 >
 > - **Branch rule:** no active rule for `main` requires the check `Factory / merge-eligibility` from the review App. Turn on the ruleset "Software Factory" in the settings of the repository, or run setup again if it is missing.
+>
+> *The factory merges it by itself when its turn comes and nothing holds it back.*
 
 - **The order:** a repair of the default branch goes before everything else. Of the others, whichever was ready to merge first goes first. If two became ready at the same moment, the lower number of the pull request does. A pull request keeps that moment when its checks run again, or when it gets a new commit. Until it is ready again, it lets the others go ahead.
 - **What it can wait for:** a person's approval, the project's checks, another look by the factory, a correction, a person who has to take over its ticket, a [pause](security.md#pauses), another merge that is not verified yet, a [switch](delivery.md#stop-one-kind-of-work) that is off, and a branch rule that is missing or does not fit. If the factory merges itself, it also waits for the checks of the latest commit on the default branch, whoever put it there. The comment names all that apply. While merges are paused, only the repair keeps its turn.
@@ -183,25 +185,27 @@ At [autonomy level 4](configuration.md#see-the-order-of-merges), the factory sho
 - **When it changes:** the comment is brought up to date each time the factory starts, which is at least once an hour. GitHub tells nobody about such a change. If GitHub does not let the factory read the switch, it counts as off and the comment says so.
 - **At a lower level:** no comment appears. The check `Factory / merge-eligibility` says that the level leaves the merge to people.
 
+The order, and the merge that is under way, are in `line.json`, beside the factory's [other records](adr/0009-state-on-a-git-reference.md).
+
 ### Merges by the factory
 
 This happens only where the owner [allows it](configuration.md#let-the-factory-merge-by-itself). The factory then merges the pull request that is next, waits until the checks passed on the merged commit, and goes on with the one after it. When something breaks, it is clear which change did it.
 
-1. **It picks the next one.** Only pull requests count that the factory opened for a ticket that is still open, and whose checks and reviews have passed. A protected change needs a person's approval of exactly that commit.
+1. **It picks the next one.** Only pull requests count that the factory opened for a ticket that is still open, and whose words are still the approved ones, and whose checks and reviews have passed. A protected change needs a person's approval of exactly that commit.
 2. **It writes down the plan.** From then on, no other job can merge.
-3. **It looks at everything again:** the pull request, its checks, reviews, approvals and objections, the project's settings, the branch rule, the default branch, and the switches last. If anything changed, nothing is merged and the factory decides anew.
+3. **It looks at everything again:** the pull request, its checks, reviews, approvals and objections, the project's settings, the branch rule, the default branch, then the branch that the pull request goes into, and the switches last. If anything changed, nothing is merged and the factory decides anew.
 4. **It asks GitHub** to merge exactly this commit, with a merge commit. GitHub enforces the branch rule as for anybody else.
 5. **It checks the result** [like any other merge](#after-a-merge). Until that has ended, nothing else is merged. The ticket closes only then.
 
 - **A merge by a person counts too:** the factory waits for its checks. The same is true for any other commit on the default branch. If checks fail on a commit that did not come from a ticket, the factory merges only repairs until they pass.
-- **When GitHub refuses:** the comment on the pull request says why, such as a conflict or a rule. The others go ahead. The factory asks again when the pull request or the default branch changes, or after about an hour.
+- **The ticket stays open until the result is checked:** if its author or a commit closes it before that, the factory opens it again. Somebody with write access can close it by hand. That says that the work is fine when no check gives a result. Checks that are still running or failed hold the others back all the same.
+- **When the ticket was edited:** the work was approved for other words, so the factory does not merge it. Put the old words back, or add `ready-for-agent` again. Then the change gets new reviews against the new words.
+- **When one cannot be merged:** the comment on the pull request says why, such as a conflict, a rule, or something that GitHub does not show the factory. The others go ahead. The factory tries again when something happens on the pull request or its ticket, when the default branch changes, or after about an hour.
 - **When GitHub's answer gets lost:** nothing else is merged until it is clear what happened. The factory looks at the pull request and the default branch. If the merge went through, it checks the result. If 15 minutes later GitHub still shows that nothing was merged, it decides anew, and never repeats the old request. The same happens when a job was stopped halfway.
 - **When nobody can tell:** the ticket goes to a person, and the others wait. Look at the pull request and the default branch. Then close the ticket if its work is there, or add `ready-for-agent` yourself if it is not.
-- **When a merge breaks the default branch:** merges [pause](security.md#pauses). The [repair](#after-a-merge) can still be merged, and goes first. The others go on only after a person ended the pause.
+- **When a merge breaks the default branch:** merges [pause](security.md#pauses). The [repair](#after-a-merge) can still be merged, and goes first, until the broken work is fine some other way. The others go on only after a person ended the pause.
 
 The records of a ticket say [why its change qualified and what became of the merge](security.md#audit-records). [A decision record](adr/0017-one-merge-at-a-time.md) has the reasons.
-
-The order is in `line.json`, beside the factory's [other records](adr/0009-state-on-a-git-reference.md).
 
 ### Pull requests by people
 

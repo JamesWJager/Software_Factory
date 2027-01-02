@@ -178,6 +178,41 @@ it("gives a person what it cannot settle, and waits for that", async () => {
 	expect(asked(world).at(-1)?.pullRequest).toBe(second.number);
 });
 
+it("keeps waiting when somebody without a say closes the ticket of such a merge", async () => {
+	const world = await two();
+	const { github, first } = world;
+	turnOn(world, true);
+	await stopAfterMerge(world);
+	Object.assign(first, { state: "open", merged: false });
+	// The first time, nobody has been asked yet to look at it.
+	for (const isStuck of [undefined, true]) {
+		github.close(7, "reporter");
+		if (!isStuck) later(world);
+		await world.tell("schedule");
+		expect(github.issues.get(7)?.state).toBe("open");
+		expect(github.said(7).join("\n")).toContain("nothing shows for sure");
+		expect(slot(world)).toMatchObject({ ticket: 7, isStuck: true });
+	}
+	expect(asked(world)).toHaveLength(1);
+});
+
+it("tells the owner about such a merge also when they closed its ticket before", async () => {
+	const world = await two();
+	const { github, first } = world;
+	turnOn(world, true);
+	await stopAfterMerge(world);
+	Object.assign(first, { state: "open", merged: false });
+	github.close(7, "owner");
+	later(world);
+	await world.tell("schedule");
+	expect(github.said(7).join("\n")).toContain("nothing shows for sure");
+	expect(asked(world)).toHaveLength(1);
+	await world.tell("schedule");
+	expect(audited(world, 7).at(-1)).toMatchObject({
+		outcome: "settled-by-person",
+	});
+});
+
 it("goes on with a ticket that a person handed back after such a merge", async () => {
 	const world = await one();
 	const { github, pull } = world;

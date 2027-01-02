@@ -521,6 +521,21 @@ export function ticketPipeline(options: {
 		return { note: `${note}\nIt does not start after all. ${refusal.message}` };
 	}
 
+	const nextAfter = async (runId: string, event?: FactoryEvent) =>
+		mergeNext(runId, event && (await ticketOf(event)));
+	/** The ticket that an event is about, if the records know it. */
+	async function ticketOf(event: FactoryEvent) {
+		switch (event.kind) {
+			case "ticket":
+			case "checks":
+				return event.ticket;
+			case "pull-request":
+				return pulls.ticketOf(event.pullRequest);
+			default:
+				return undefined;
+		}
+	}
+
 	/**
 	 * Whatever just happened can make it the turn of another pull request, or
 	 * matter for one that an admin cleared. If this fails, what was done before
@@ -537,7 +552,7 @@ export function ticketPipeline(options: {
 		// A project at a lower level can only have something left over from before.
 		const isAboutMerges = coversMerging(config) || event?.kind === "recover";
 		const merged = isAboutMerges
-			? await mergeNext(runId).catch(
+			? await nextAfter(runId, event).catch(
 					(error) => `No pull request was merged: ${messageOf(error)}`,
 				)
 			: undefined;

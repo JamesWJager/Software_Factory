@@ -129,7 +129,7 @@ it("says what it may do, and what is wrong with the branch that the project name
 	expect(text).toMatch(
 		/\*\*Target:\*\* the project lets the factory merge into `release`, and its default branch is `main`/,
 	);
-	expect(text).toContain("The factory merges it by itself when its turn comes");
+	expect(text).toContain("It merges nothing until the project lets it");
 });
 
 it.each([

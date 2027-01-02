@@ -136,6 +136,8 @@ export const ticketDocumentSchema = z.strictObject({
 		.optional(),
 	/** It repairs the development branch, so its merge must stay possible. */
 	isRepair: z.literal(true).optional(),
+	/** The tickets whose merges it repairs. */
+	repairs: z.array(z.number().int().positive()).optional(),
 	/** Digest of the settings and the team that the last decision went by. */
 	judgedUnder: z.string().optional(),
 	/** Since when the project's checks on a commit are waited for. */

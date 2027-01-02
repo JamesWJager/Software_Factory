@@ -19,7 +19,7 @@ import {
 	type TicketState,
 	transition,
 } from "../../lifecycle/src/index.js";
-import { authorize, mergeTarget } from "../../policy/src/index.js";
+import { authorize } from "../../policy/src/index.js";
 import type { resolveProjectTeam } from "../../registry/src/index.js";
 import {
 	coverReview,
@@ -78,6 +78,8 @@ export type SimulationInput = {
 	ticket: TicketInput;
 	scenario?: Partial<Scenario>;
 	assessment?: Assessment;
+	/** Whether the owner lets the factory merge. Otherwise people do. */
+	mergesItself?: boolean;
 };
 
 export type SimulationReport = {
@@ -330,8 +332,7 @@ export async function simulate(
 		if (state === "needs-approval")
 			return send({ type: "approved", head, approvedBy: "a human" });
 		if (state === "ready-to-merge") {
-			if (mergeTarget(config) === undefined)
-				humanActions.push("Merge the pull request");
+			if (!input.mergesItself) humanActions.push("Merge the pull request");
 			return send({
 				type: "merged",
 				pullRequest,

@@ -196,7 +196,7 @@ To go back, choose level 3. The comments then say that people merge. If you choo
 
 ## Let the factory merge by itself
 
-This takes a yes of your own, besides level 4. Name your default branch:
+Level 4 alone does not allow this. To allow it, name your default branch:
 
 ```yaml
 autonomyLevel: 4
@@ -208,7 +208,7 @@ From then on, **the factory merges its own pull requests into that branch, and n
 
 Without `mergeInto` the factory merges nothing. So an upgrade never starts automatic merges, not even in a project that chose level 4 when that only showed the order. The guide asks this as a question of its own when you choose level 4.
 
-**To stop it:** set [`MERGE_ENABLED`](delivery.md#stop-one-kind-of-work) to `false`, which works at once. To take your yes back, remove `mergeInto`.
+**To stop it:** set [`MERGE_ENABLED`](delivery.md#stop-one-kind-of-work) to `false`, which works at once. To stop allowing it, remove `mergeInto`.
 
 The guide, `setup`, `plan`, `provision` and [`simulate`](simulation.md) name what automatic merging needs:
 

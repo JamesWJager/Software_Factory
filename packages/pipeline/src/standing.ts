@@ -7,6 +7,7 @@ import {
 } from "../../contracts/src/index.js";
 import {
 	type BranchRule,
+	mergesInto,
 	mergeTarget,
 	problemWith,
 } from "../../policy/src/index.js";
@@ -57,18 +58,18 @@ function ruleReason(
 	}
 }
 
-/** Where the branch stands that merges go into. */
+/** Finds the latest commit of the branch that merges go into. */
 export type TargetReader = {
 	target(since: string): Promise<{ latest: string; hasNewSettings: boolean }>;
 };
 
 /** Kinds of work that have to be allowed for a merge. */
-export const needed = ["review", "merge"] as const;
+export const operationsForMerge = ["review", "merge"] as const;
 
 /** Finds what the project itself lacks for a merge, whichever is next. */
 export function standingSteps(options: {
 	config: ProjectConfig;
-	factory: Pick<ReturnType<typeof ticketOrchestrator>, "isOwnMerge">;
+	factory: Pick<ReturnType<typeof ticketOrchestrator>, "findOwnMerge">;
 	pulls: TargetReader;
 	results: ResultReader;
 	rule: RuleReader;
@@ -78,14 +79,15 @@ export function standingSteps(options: {
 }) {
 	const { config, factory, pulls, results, rule, base, mayStart } = options;
 	const { branch } = rule;
-	const target = mergeTarget(config);
+	const named = mergeTarget(config);
+	const isAllowed = mergesInto(config, branch);
 
 	/** Switches that are off. The one for reviews counts for real merges only. */
 	async function switchReasons(): Promise<Reason[]> {
 		const reasons: Reason[] = [];
-		for (const operation of target === undefined
-			? (["merge"] as const)
-			: needed) {
+		for (const operation of isAllowed
+			? operationsForMerge
+			: (["merge"] as const)) {
 			const { refusal } = await mayStart(operation);
 			if (refusal)
 				reasons.push({
@@ -101,11 +103,11 @@ export function standingSteps(options: {
 	/** Whether the owner named the right branch, and GitHub protects it. */
 	async function ruleReasons(): Promise<Reason[]> {
 		return [
-			...(target !== undefined && target !== branch
+			...(named !== undefined && !isAllowed
 				? [
 						{
 							what: "Target",
-							why: `the project lets the factory merge into \`${target}\`, and its default branch is \`${branch}\`. Write the right name in \`pullRequests.mergeInto\`.`,
+							why: `the project lets the factory merge into \`${named}\`, and its default branch is \`${branch}\`. Write the right name in \`pullRequests.mergeInto\`.`,
 						},
 					]
 				: []),
@@ -115,7 +117,8 @@ export function standingSteps(options: {
 
 	/**
 	 * Why the latest commit of the target holds a merge back. The factory checks
-	 * its own merges one by one, so this is about what others put there.
+	 * the merges for its tickets one by one, so this is about what others put
+	 * there, and about a merge whose ticket was closed before its checks ended.
 	 */
 	async function targetReasons(
 		latest: string,
@@ -124,10 +127,13 @@ export function standingSteps(options: {
 		const checks = await results.checks(latest, { isNew });
 		const { state, failed, incomplete } = judgeChecks(config, checks);
 		const isFine = !checks.length || state === "passed" || state === "none";
-		if (isFine || (await factory.isOwnMerge(latest))) return () => [];
+		if (isFine) return () => [];
+		const own = await factory.findOwnMerge(latest);
+		// Without a result, whoever closed the ticket of that merge vouched for it.
+		if (own && (own.isJudged || state === "incomplete")) return () => [];
 		const because = {
 			pending: `the checks of its latest commit ${latest} have not ended yet.`,
-			failed: `these checks failed on its latest commit ${latest}: ${failed.map(({ name }) => name).join(", ")}. It did not come from a ticket of the factory. Merges go on once they pass, or after a later commit on which they do.`,
+			failed: `these checks failed on its latest commit ${latest}: ${failed.map(({ name }) => name).join(", ")}. Merges go on once they pass, or once a newer commit passes them.`,
 			incomplete: `these checks gave no result on its latest commit ${latest}: ${incomplete.join(", ")}. Run them again, or merge the next pull request yourself.`,
 		}[state];
 		return ({ isRepair }) =>
@@ -139,7 +145,7 @@ export function standingSteps(options: {
 
 	return {
 		/** Whether the owner said yes to automatic merges. */
-		isAllowed: target !== undefined,
+		isAllowed,
 		branch,
 		ruleReasons,
 		/** All that the owner decides. */
@@ -148,7 +154,7 @@ export function standingSteps(options: {
 			...(await ruleReasons()),
 		],
 		targetReasons,
-		target: () => pulls.target(base),
+		latestTarget: () => pulls.target(base),
 	};
 }
 export type Standing = ReturnType<typeof standingSteps>;
