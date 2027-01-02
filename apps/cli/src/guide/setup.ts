@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { credentialKind } from "../../../../adapters/claude-code/src/credential.js";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
@@ -15,12 +17,14 @@ import {
 } from "../../../../packages/installation/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
 import { masterSwitch } from "../../../../packages/switches/src/index.js";
+import { findMove } from "../upgrade/plan.js";
 import { connectApp } from "./apps.js";
 import { type Choices, openChoices, settleChoices } from "./choices.js";
 import { showWhatIsLeft, takeLastStep } from "./last-step.js";
 import {
 	checkFolder,
 	type Factory,
+	gitIn,
 	ignoredFiles,
 	isOnGitHub,
 	type Project,
@@ -352,6 +356,12 @@ const stages = [
 ] as const;
 
 export async function setUp(walk: Walk, project: Project, factory: Factory) {
+	// An older copy must not take a project back, and not after half of the steps.
+	if (existsSync(join(project.root, manifestPath)))
+		await findMove({
+			factory: { ...factory, git: gitIn(walk.machine, factory.root) },
+			projectRoot: project.root,
+		});
 	const start = (index: number) =>
 		walk.heading(
 			`Step ${index + 1} of ${stages.length}: ${stages[index] ?? ""}`,

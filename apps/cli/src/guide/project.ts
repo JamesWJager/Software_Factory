@@ -31,7 +31,8 @@ export const reasonOf = (
 		.split(/\s*\n\s*/)
 		.join(" ");
 
-function gitIn(machine: Machine, cwd: string) {
+/** Git in one folder. */
+export function gitIn(machine: Machine, cwd: string) {
 	const run = (...args: string[]) => machine.run("git", args, { cwd });
 	return {
 		run,
@@ -43,7 +44,7 @@ function gitIn(machine: Machine, cwd: string) {
 		},
 	};
 }
-type Git = ReturnType<typeof gitIn>;
+export type Git = ReturnType<typeof gitIn>;
 
 export type Project = {
 	root: string;
@@ -273,6 +274,15 @@ export async function findProject(
 	return result;
 }
 
+/** Fails when the folder of the factory holds more than the commit it is at. */
+export async function requireUnchanged(git: Git, factoryRoot: string) {
+	const changed = await git.read("status", "--porcelain", "-uno");
+	if (changed)
+		throw Error(
+			`Somebody changed files of the factory in ${factoryRoot}. Your project can only run a version that is on GitHub. Undo the changes there, then start again:\n${changed}`,
+		);
+}
+
 /**
  * A project's workflow names the exact version of the factory it runs. So this
  * copy has to be one that GitHub has, without changes of its own.
@@ -284,12 +294,7 @@ export async function checkFactory(
 	token: Secret,
 ) {
 	const { machine } = walk;
-	const git = gitIn(machine, factoryRoot);
-	const changed = await git.read("status", "--porcelain", "-uno");
-	if (changed)
-		throw Error(
-			`Somebody changed files of the factory in ${factoryRoot}. Your project can only run a version that is on GitHub. Undo the changes there, then start again:\n${changed}`,
-		);
+	await requireUnchanged(gitIn(machine, factoryRoot), factoryRoot);
 	const { repository } = readCompatibility(factoryRoot);
 	const client = createClient({
 		transport: machine.github,

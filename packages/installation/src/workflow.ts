@@ -5,13 +5,14 @@ import {
 	readAdjustments,
 	renderEntryPoint,
 	timeoutsOf,
+	withCommentsOf,
 	workflowPath,
 	writtenSecrets,
 } from "../../distribution/src/index.js";
 import { readProjectFile } from "./files.js";
 import { type RecordedFile, recordOf } from "./manifest.js";
 
-/** What setup would write, keeping the project's own time limits if it can. */
+/** What setup would write, keeping the project's time limits and comments if it can. */
 export function proposeWorkflow(
 	factoryRoot: string,
 	config: ProjectConfig,
@@ -36,16 +37,21 @@ export function proposeWorkflow(
 			current !== undefined &&
 			recorded?.unadjusted !== undefined &&
 			recordOf(workflowPath, current).unadjusted === recorded.unadjusted;
-		const timeouts = isOurs ? timeoutsOf(current) : {};
-		return { content: renderEntryPoint(entryPoint, { timeouts }), isOurs };
+		if (!isOurs) return { content: renderEntryPoint(entryPoint), isOurs };
+		const timeouts = timeoutsOf(current);
+		const content = renderEntryPoint(entryPoint, { timeouts });
+		return { content: withCommentsOf(current, content), isOurs };
 	}
 	return {
-		// Comments and formatting stay until there is something to change.
+		// The formatting stays until there is something to change, comments always.
 		content:
 			current !== undefined &&
 			!("problem" in readAdjustments(current, entryPoint))
 				? current
-				: renderEntryPoint(entryPoint, read.adjustments),
+				: withCommentsOf(
+						current ?? "",
+						renderEntryPoint(entryPoint, read.adjustments),
+					),
 		isOurs: true,
 	};
 }

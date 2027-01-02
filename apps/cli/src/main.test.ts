@@ -13,6 +13,12 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
+import {
+	earlierProject,
+	twoVersions,
+	write,
+} from "../../../tests/support/upgrade-world.js";
+
 // Each test starts whole processes, which take longer on a busy machine.
 vi.setConfig({ testTimeout: 20_000 });
 
@@ -37,12 +43,13 @@ function start(
 	args: string[],
 	{ cwd = process.cwd(), input = "", token = "" } = {},
 	nodeOptions: string[] = [],
+	program = cli,
 ) {
 	return new Promise<{ status: number; stdout: string; stderr: string }>(
 		(done) => {
 			const child = execFile(
 				process.execPath,
-				[...nodeOptions, cli, ...args],
+				[...nodeOptions, program, ...args],
 				{
 					cwd,
 					encoding: "utf8",
@@ -505,6 +512,98 @@ it.concurrent("previews GitHub settings with the owner's token and changes nothi
 	expect(preview.stdout).toContain("files that setup wrote to trunk");
 	expect(preview.stdout).toMatch(/provision again with --approve [a-f0-9]{64}/);
 	expect(preview.stdout).not.toContain("ghp_owner");
+});
+
+/** A project of v0.1.0, and a newer factory to upgrade it with. */
+function upgradeProject(name: string) {
+	const factory = twoVersions(join(workspace, name, "factory"));
+	cpSync(join(workspace, "compiled"), join(factory.root, "dist"), {
+		recursive: true,
+	});
+	const project = earlierProject(
+		join(workspace, name, "project"),
+		factory.earlier,
+	);
+	const program = join(factory.root, "dist/apps/cli/src/main.js");
+	const run = (args: string[], input = "") =>
+		start(["upgrade", ...args], { cwd: project, input }, [], program);
+	const workflow = () =>
+		readFileSync(
+			join(project, ".github/workflows/software-factory.yml"),
+			"utf8",
+		);
+	return { factory, project, run, workflow };
+}
+
+it.concurrent("upgrades a v0.1.0 project once its exact plan is approved", async () => {
+	const { factory, project, run, workflow } = upgradeProject("upgrade-flags");
+	execFileSync("git", [
+		...["-C", project, "remote", "add", "origin"],
+		"https://github.com/acme/shop.git",
+	]);
+	const before = contentOf(project);
+	const proposed = await run([]);
+	expect(proposed.stderr).toBe("");
+	expect(proposed.status).toBe(3);
+	expect(proposed.stdout).toContain("Nothing was written");
+	expect(proposed.stdout).toContain("https://github.com/acme/shop/actions");
+	const json = JSON.parse((await run(["--json"])).stdout);
+	const digest = digestOf(proposed.stdout) ?? "";
+	expect(json.digest).toBe(digest);
+	expect((await run(["--approve", "a".repeat(64)])).stderr).toContain(
+		"Approval does not match",
+	);
+	expect(contentOf(project)).toEqual(before);
+
+	const applied = await run(["--approve", digest]);
+	expect(applied.status).toBe(0);
+	expect(applied.stdout).toContain("Go on with step 1");
+	expect(workflow()).toContain(`runtime@${factory.latest}`);
+	const again = await run([]);
+	expect(again.status).toBe(0);
+	expect(again.stdout).toContain("there is nothing to change");
+	const fits = await start(
+		["verify-runtime", "--revision", factory.latest, "--entry-point", "1"],
+		{ cwd: project },
+		[],
+		join(factory.root, "dist/apps/cli/src/main.js"),
+	);
+	expect(fits).toMatchObject({ status: 0, stderr: "" });
+});
+
+it.concurrent("upgrades for a person who reads every line first, and only after a yes", async () => {
+	const { factory, project, run, workflow } = upgradeProject("upgrade-person");
+	const before = contentOf(project);
+	const refused = await run(["--interactive"], "2\n\nno\n");
+	expect(refused.status).toBe(3);
+	expect(refused.stdout.split("Type yes or no")).toHaveLength(4);
+	expect((await run(["--interactive"], "show\n")).stderr).toContain(
+		"Nothing was written",
+	);
+	expect(contentOf(project)).toEqual(before);
+	const agreed = await run(["--interactive"], "show\nyes\n");
+	expect(agreed.stdout).toContain(`+  "factory": "${factory.latest}"`);
+	expect(agreed.status).toBe(0);
+	expect(workflow()).toContain(factory.latest);
+});
+
+it.concurrent("upgrades nothing where that would be wrong", async () => {
+	const { factory, project, run, workflow } = upgradeProject("upgrade-refused");
+	const path = ".github/workflows/software-factory.yml";
+	write(project, path, workflow().replace("ubuntu-24.04", "self-hosted"));
+	const edited = contentOf(project);
+	const conflict = await run([]);
+	expect(conflict.status).toBe(2);
+	expect(conflict.stdout).toContain(`conflict ${path} (Edited since`);
+	expect((await run(["--json"])).status).toBe(2);
+	expect(contentOf(project)).toEqual(edited);
+
+	// A version that only this computer has can't run on GitHub.
+	write(factory.root, "compatibility.json", "{}");
+	const changed = await run([]);
+	expect(changed.status).toBe(1);
+	expect(changed.stderr).toContain("Somebody changed files of the factory");
+	expect((await run(["--json", "--interactive"])).status).toBe(1);
 });
 
 it.concurrent("guides only a person at a terminal", async () => {

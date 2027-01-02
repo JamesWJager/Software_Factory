@@ -1,0 +1,101 @@
+# Written by Software Factory. You may change the time limits. Run its setup for everything else.
+name: Software Factory
+on:
+  issues:
+    types:
+      - opened
+      - edited
+      - labeled
+      - reopened
+      - closed
+  issue_comment:
+    types:
+      - created
+  pull_request_target:
+    types:
+      - synchronize
+      - closed
+  repository_dispatch:
+    types:
+      - factory-work
+  schedule:
+    - cron: 17 * * * *
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  decide:
+    name: Software Factory / decide
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    if: contains(fromJSON('["repository_dispatch", "workflow_run"]'),
+      github.event_name) || github.event.sender.type != 'Bot'
+    environment: factory-trusted
+    permissions: &a1
+      contents: read
+    outputs:
+      trusted: ${{ steps.factory.outputs.trusted }}
+      base: ${{ steps.factory.outputs.base }}
+      history: ${{ steps.factory.outputs.history }}
+      request: ${{ steps.factory.outputs.request }}
+      runs: ${{ steps.factory.outputs.runs }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - id: factory
+        uses: JamesWJager/Software_Factory/.github/actions/runtime@ffffffffffffffffffffffffffffffffffffffff
+        with:
+          revision: ffffffffffffffffffffffffffffffffffffffff
+          entry-point: 1
+          stage: decide
+          engineering-key: ${{ secrets.FACTORY_ENGINEERING_KEY }}
+          review-key: ${{ secrets.FACTORY_REVIEW_KEY }}
+  agent:
+    name: Software Factory / agent
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    needs: decide
+    if: needs.decide.outputs.request != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.decide.outputs.runs) }}
+    environment: factory-agents
+    permissions: *a1
+    steps:
+      - uses: JamesWJager/Software_Factory/.github/actions/runtime@ffffffffffffffffffffffffffffffffffffffff
+        with:
+          revision: ffffffffffffffffffffffffffffffffffffffff
+          entry-point: 1
+          stage: agent
+          base: ${{ needs.decide.outputs.base }}
+          history: ${{ needs.decide.outputs.history }}
+          request: ${{ needs.decide.outputs.request }}
+          run: ${{ matrix.run }}
+          provider-key: ${{ secrets.CLAUDE_KEY }}
+  publish:
+    name: Software Factory / publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs:
+      - decide
+      - agent
+    if: always() && needs.decide.outputs.request != ''
+    environment: factory-trusted
+    permissions: *a1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.decide.outputs.trusted }}
+          persist-credentials: false
+      - uses: JamesWJager/Software_Factory/.github/actions/runtime@ffffffffffffffffffffffffffffffffffffffff
+        with:
+          revision: ffffffffffffffffffffffffffffffffffffffff
+          entry-point: 1
+          stage: publish
+          base: ${{ needs.decide.outputs.base }}
+          history: ${{ needs.decide.outputs.history }}
+          request: ${{ needs.decide.outputs.request }}
+          engineering-key: ${{ secrets.FACTORY_ENGINEERING_KEY }}
+          review-key: ${{ secrets.FACTORY_REVIEW_KEY }}

@@ -1,5 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
-import { parse, stringify } from "yaml";
+import {
+	isDocument,
+	isMap,
+	isNode,
+	isScalar,
+	isSeq,
+	parse,
+	parseDocument,
+	stringify,
+} from "yaml";
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
 import { clearingLabel } from "../../contracts/src/index.js";
@@ -329,6 +338,44 @@ export const renderEntryPoint = (
 	adjustments: Adjustments = { timeouts: {} },
 ) =>
 	`# Written by Software Factory. You may change the time limits. Run its setup for everything else.\n${stringify(workflow(entryPoint, adjustments))}`;
+
+const canHaveComment = (part: unknown) => isNode(part) || isDocument(part);
+/** Copies the comments of one part of a workflow to the same part of another. */
+function copyComments(from: unknown, to: unknown) {
+	if (!canHaveComment(from) || !canHaveComment(to)) return;
+	if (from.commentBefore) to.commentBefore = from.commentBefore;
+	if (from.comment) to.comment = from.comment;
+	if (isMap(from) && isMap(to))
+		for (const pair of to.items) {
+			const name = isScalar(pair.key) ? pair.key.value : pair.key;
+			const same = from.items.find(
+				({ key }) => isScalar(key) && key.value === name,
+			);
+			copyComments(same?.key, pair.key);
+			copyComments(same?.value, pair.value);
+		}
+	if (isSeq(from) && isSeq(to))
+		for (const [index, item] of to.items.entries())
+			copyComments(from.items[index], item);
+}
+
+/**
+ * A workflow with what its owner noted in the one before. A comment goes only
+ * when the part that it was about does.
+ */
+export function withCommentsOf(before: string, workflow: string) {
+	// The first line is the factory's, and says what this version allows.
+	const [own = ""] = workflow.split("\n");
+	const from = parseDocument(before);
+	const to = parseDocument(workflow);
+	if (from.errors.length) return workflow;
+	copyComments(from, to);
+	copyComments(from.contents, to.contents);
+	const text = to.toString();
+	return /^# Written by Software Factory\./.test(text)
+		? text.replace(/^.*/, () => own)
+		: `${own}\n${text}`;
+}
 
 /** The time limits of a workflow, whichever factory wrote it. */
 export function timeoutsOf(text: string): Adjustments["timeouts"] {

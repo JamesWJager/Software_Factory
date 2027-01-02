@@ -100,6 +100,8 @@ export class GuideWorld {
 	hasGh = true;
 	isSignedIn = true;
 	factoryChanges = "";
+	/** The commits of the factory's folder, the first one first. */
+	factoryCommits = [factoryRevision];
 	credential: Awaited<ReturnType<Machine["checkCredential"]>> = "works";
 	runConclusion = "success";
 	/** Whether the guide just dropped what was typed before its question. */
@@ -540,6 +542,20 @@ export class GuideWorld {
 				this.meanwhile.push(() => this.answerLabel(number));
 	}
 
+	/** What Git says in the factory's folder. Every version there is the same. */
+	#inFactory([command, ...args]: string[]) {
+		const ended = (code: number, stdout = "") => ({ code, stdout, stderr: "" });
+		const place = (commit = "") => this.factoryCommits.indexOf(commit);
+		if (command === "rev-parse") return ended(0, this.factoryRoot);
+		if (command === "status") return ended(0, this.factoryChanges);
+		if (command === "merge-base")
+			return ended(place(args[1]) <= place(args[2]) ? 0 : 1);
+		if (command === "log")
+			return ended(place(args[2]) < 0 ? 128 : 0, "2027-03-01\n");
+		const [, path = ""] = args[0]?.split(":") ?? [];
+		return ended(0, readFileSync(join(this.factoryRoot, path), "utf8"));
+	}
+
 	readonly machine: Machine = {
 		platform: process.platform,
 		home: this.folder,
@@ -565,8 +581,7 @@ export class GuideWorld {
 				if (!found.secrets.includes(name)) found.secrets.push(name);
 				return ended(0);
 			}
-			if (cwd === this.factoryRoot)
-				return ended(0, args[0] === "rev-parse" ? cwd : this.factoryChanges);
+			if (cwd === this.factoryRoot) return this.#inFactory(args);
 			const { status, stdout, stderr } = spawnSync(command, args, {
 				cwd,
 				env: this.#environment,

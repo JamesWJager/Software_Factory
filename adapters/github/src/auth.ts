@@ -9,8 +9,8 @@ import {
 	type Transport,
 } from "./http.js";
 
-type Level = "read" | "write";
-type IdentityName = keyof ProjectConfig["identities"];
+export type Level = "read" | "write";
+export type IdentityName = keyof ProjectConfig["identities"];
 
 /**
  * What each trusted step may do on GitHub, and as whom. Agents get none of this.

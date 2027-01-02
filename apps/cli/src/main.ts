@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -54,7 +54,14 @@ import { Secret } from "../../../packages/secrets/src/index.js";
 import { simulate } from "../../../packages/simulation/src/index.js";
 import { guide } from "./guide/index.js";
 import { machine } from "./guide/machine.js";
+import { gitIn, repositoryOf, requireUnchanged } from "./guide/project.js";
 import { createTerminal, Stopped } from "./guide/terminal.js";
+import {
+	applyUpgrade,
+	planUpgrade,
+	type UpgradeInput,
+} from "./upgrade/plan.js";
+import { renderLines, renderUpgrade } from "./upgrade/render.js";
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
@@ -125,11 +132,74 @@ function prompter() {
 		ask: async (question: string) => {
 			process.stdout.write(question);
 			const line = await lines.next();
-			if (line.done) throw Error("\nSetup stopped. Nothing was written.");
+			if (line.done) throw Error("\nStopped. Nothing was written.");
 			return line.value;
 		},
 		close: () => reader.close(),
 	};
+}
+
+/** What an upgrade goes by: this version, and the project's own folder. */
+async function upgradeInput(projectRoot: string): Promise<UpgradeInput> {
+	const root = factoryRoot();
+	const git = gitIn(machine, root);
+	await requireUnchanged(git, root);
+	const remote = await gitIn(machine, projectRoot).run(
+		...["config", "--get", "remote.origin.url"],
+	);
+	return {
+		factory: { root, revision: factoryRevision(), git },
+		projectRoot,
+		repository: repositoryOf(remote.stdout),
+	};
+}
+
+async function upgrade(
+	input: UpgradeInput,
+	{ isInteractive, approval }: { isInteractive: boolean; approval?: string },
+) {
+	const plan = await planUpgrade(input);
+	console.log(renderUpgrade(plan));
+	if (plan.conflicts.length) {
+		process.exitCode = 2;
+		return;
+	}
+	const write = async (digest: string) => {
+		await applyUpgrade(input, digest);
+		console.log(
+			`\nThe files are written in ${input.projectRoot}. Go on with step 1 above.`,
+		);
+	};
+	if (approval !== undefined) return write(approval);
+	if (plan.files.every(({ action }) => action === "unchanged")) return;
+	if (!isInteractive) {
+		console.log(
+			`\nPlan ${plan.digest}\nNothing was written. To write these files, run upgrade again with --approve ${plan.digest}`,
+		);
+		process.exitCode = 3;
+		return;
+	}
+	const { ask, close } = prompter();
+	try {
+		for (;;) {
+			const answer = (
+				await ask(
+					"\nShould I write these files to your project now? Nothing goes to GitHub yet. Type yes or no, or show to see every changed line: ",
+				)
+			)
+				.trim()
+				.toLowerCase();
+			if (answer === "show") console.log(`\n${renderLines(plan)}`);
+			else if (answer === "yes") return await write(plan.digest);
+			else if (answer === "no") {
+				console.log("\nNothing was written.");
+				process.exitCode = 3;
+				return;
+			}
+		}
+	} finally {
+		close();
+	}
 }
 
 function apply(input: Parameters<typeof applyInstallation>[0], digest: string) {
@@ -317,6 +387,33 @@ const commands: Record<
 					process.exitCode = 3;
 				} else apply(input, values.approve);
 			}
+		},
+	},
+	upgrade: {
+		usage: "upgrade [project] [--interactive | --approve <digest>] [--json]",
+		run: async (args) => {
+			const { values, positionals } = parseArgs({
+				args,
+				allowPositionals: true,
+				allowNegative: true,
+				options: { approve: text, interactive: flag, json: flag },
+			});
+			const { approve, interactive, json } = values;
+			if ([interactive, approve !== undefined, json].filter(Boolean).length > 1)
+				throw Error("Use only one of --interactive, --approve and --json");
+			const input = await upgradeInput(
+				resolve(positionals[0] ?? process.cwd()),
+			);
+			if (json) {
+				const { installation: _, ...plan } = await planUpgrade(input);
+				print(plan);
+				if (plan.conflicts.length) process.exitCode = 2;
+				return;
+			}
+			await upgrade(input, {
+				isInteractive: interactive ?? process.stdin.isTTY === true,
+				...(approve !== undefined && { approval: approve }),
+			});
 		},
 	},
 	provision: {

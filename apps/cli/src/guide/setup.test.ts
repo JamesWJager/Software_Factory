@@ -8,12 +8,14 @@ import {
 	engineering,
 	engineeringKey,
 	everything,
+	factoryRevision,
 	files,
 	GuideWorld,
 	github,
 	installed,
 	keepSaved,
 	later,
+	pick,
 	review,
 	reviewKey,
 	rule,
@@ -974,6 +976,34 @@ it.each([
 	arrange();
 	await expect(world.walk()).rejects.toThrow(
 		/your project could|can only run/i,
+	);
+});
+
+it("takes a project to a newer factory, and never back to an older one", async () => {
+	await world.walk(...everything);
+	const other = "ab".repeat(20);
+	world.write(
+		workflow,
+		world.read(workflow).replaceAll(factoryRevision, other),
+	);
+	world.commit("Another version", workflow);
+	world.git("push", "-q", "origin", "main");
+	const before = world.git("rev-parse", "origin/main");
+	world.github.requests.length = 0;
+	world.factoryCommits = [factoryRevision, other];
+	await expect(world.walk(pick(1))).rejects.toThrow(
+		/already uses a newer version.*Going back is not supported/,
+	);
+	expect(world.github.writes).toEqual([]);
+	expect(world.git("rev-parse", "origin/main")).toBe(before);
+
+	world.factoryCommits = [other, factoryRevision];
+	const { ending } = await world.walk(
+		...[pick(1), suggested, ...keepSaved, files, test, later],
+	);
+	expect(ending).toBe("finished");
+	expect(world.git("show", `origin/main:${workflow}`)).toContain(
+		factoryRevision,
 	);
 });
 

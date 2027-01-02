@@ -17,6 +17,7 @@ export {
 	runtimeOf,
 	timeoutsOf,
 	trustedEnvironment,
+	withCommentsOf,
 	withoutAdjustments,
 	workEvent,
 	workflowPath,
