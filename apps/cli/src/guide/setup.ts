@@ -17,7 +17,7 @@ import {
 } from "../../../../packages/installation/src/index.js";
 import { Secret } from "../../../../packages/secrets/src/index.js";
 import { masterSwitch } from "../../../../packages/switches/src/index.js";
-import { findMove } from "../upgrade/plan.js";
+import { findMove } from "../upgrade/versions.js";
 import { connectApp } from "./apps.js";
 import { type Choices, openChoices, settleChoices } from "./choices.js";
 import { showWhatIsLeft, takeLastStep } from "./last-step.js";
@@ -358,10 +358,10 @@ const stages = [
 export async function setUp(walk: Walk, project: Project, factory: Factory) {
 	// An older copy must not take a project back, and not after half of the steps.
 	if (existsSync(join(project.root, manifestPath)))
-		await findMove({
-			factory: { ...factory, git: gitIn(walk.machine, factory.root) },
-			projectRoot: project.root,
-		});
+		await findMove(
+			{ ...factory, git: gitIn(walk.machine, factory.root) },
+			project.root,
+		);
 	const start = (index: number) =>
 		walk.heading(
 			`Step ${index + 1} of ${stages.length}: ${stages[index] ?? ""}`,

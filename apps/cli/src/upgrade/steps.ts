@@ -5,10 +5,15 @@ import {
 	mergeCheck,
 } from "../../../../packages/contracts/src/index.js";
 import {
+	withoutAdjustments,
 	workflowPath,
 	writtenSecrets,
 } from "../../../../packages/distribution/src/index.js";
-import { rulesetName } from "../../../../packages/installation/src/index.js";
+import {
+	lockPath,
+	manifestPath,
+	rulesetName,
+} from "../../../../packages/installation/src/index.js";
 import type { Needs } from "./needs.js";
 
 /** Something the owner does on GitHub, or with Git, before or after the merge. */
@@ -21,7 +26,9 @@ export type Step = {
 	page?: string;
 };
 
-const branch = "upgrade-software-factory";
+/** All that an upgrade can write. Git leaves out what did not change. */
+const written = [lockPath, workflowPath, manifestPath].join(" ");
+const actions = `actions/workflows/${workflowPath.split("/").at(-1)}`;
 
 /**
  * What the owner does after the files are written, in the order that leaves
@@ -31,15 +38,15 @@ export function stepsFor({
 	config,
 	needs,
 	workflow,
-	changed,
+	revision,
 	repository,
 }: {
 	config: ProjectConfig;
 	needs: Needs;
 	/** The workflow that the project runs until the merge. */
 	workflow: string;
-	/** The files that the upgrade writes. */
-	changed: string[];
+	/** The commit of the new version. */
+	revision: string;
 	/** Its name on GitHub, when the project's folder says so. */
 	repository: string | undefined;
 }): Step[] {
@@ -48,7 +55,10 @@ export function stepsFor({
 	// Without its secrets, the workflow only checks itself when somebody starts it.
 	const isAtWork = writtenSecrets(workflow) !== undefined;
 	const hasRule = config.identities.review !== undefined;
-	const takesLabel = workflow.includes(clearingLabel);
+	// Not in a comment, which says nothing about what the version can do.
+	const takesLabel = withoutAdjustments(workflow)?.includes(clearingLabel);
+	// Each upgrade gets its own, because the last one may still be there.
+	const branch = `upgrade-software-factory-${revision.slice(0, 7)}`;
 	const { masterSwitch, permissions } = needs;
 
 	const propose: Step = {
@@ -56,15 +66,15 @@ export function stepsFor({
 		why: "The new version starts to work when you merge it, and a few things come first.",
 		commands: [
 			`git switch -c ${branch}`,
-			`git add ${changed.join(" ")}`,
-			'git commit -m "Upgrade Software Factory"',
+			`git add ${written}`,
+			`git commit -m "Upgrade Software Factory" -- ${written}`,
 			`git push -u origin ${branch}`,
 		],
 		todo: [
 			"Open the pull request on GitHub.",
 			...(isAtWork && hasRule && takesLabel
 				? [
-						`Only if the rule "${rulesetName}" is on: add the label ${clearingLabel} to the pull request, as an admin. In a public repository, also write any comment on it. Then wait until the check "${mergeCheck}" has passed. This lets these files in without a review by the factory, and the rule stays on. Do it now, because the factory can't answer the label while it is stopped.`,
+						`Only if the rule "${rulesetName}" is on: add the label ${clearingLabel} to the pull request, as an admin. In a public repository, also write any comment on it. This lets these files in without a review by the factory, and the rule stays on. Do it now, because the factory can't answer the label while it is stopped. Wait until your project's own checks and then "${mergeCheck}" have passed. If that one has not passed ten minutes after the others, go on anyway. The step for the merge says what to do then.`,
 					]
 				: []),
 		],
@@ -75,8 +85,9 @@ export function stepsFor({
 		todo: [
 			'Open "Actions" and choose "Software Factory" on the left.',
 			"Wait until no run in the list is queued or in progress.",
+			"If the latest run is red, open it and read why. Something may have been missing already, such as a permission, and the new version needs it too.",
 		],
-		...page(`actions/workflows/${workflowPath.split("/").at(-1)}`),
+		...page(actions),
 	};
 	const stop: Step = masterSwitch
 		? {
@@ -95,7 +106,7 @@ export function stepsFor({
 					'Open "Actions" and choose "Software Factory" on the left.',
 					'Press the button with the three dots at the top right, and choose "Disable workflow".',
 				],
-				...page(`actions/workflows/${workflowPath.split("/").at(-1)}`),
+				...page(actions),
 			};
 	const permit = permissions.map(
 		({ identity, appId, permissions: missing }): Step => ({
@@ -112,15 +123,13 @@ export function stepsFor({
 	const merge: Step = {
 		title: "Merge the pull request",
 		why: "From here on, the project uses the new version.",
-		todo:
-			hasRule && !takesLabel
-				? [
-						`Only if the rule "${rulesetName}" is on: turn it off for this one merge, because your version has no other way to let your own pull request in. Open "Settings", "Rules", "Rulesets" and "${rulesetName}", set "Enforcement status" to Disabled, and save.`,
-						"Merge the pull request.",
-						"If you turned the rule off, set it back to Active and save.",
-					]
-				: ["Merge the pull request."],
-		...(hasRule && !takesLabel && page("settings/rules")),
+		todo: hasRule
+			? [
+					`Press "Merge pull request". ${takesLabel ? "With the label from before, that works while the rule is on." : `If the rule "${rulesetName}" is off, that is all.`}`,
+					`Only if the rule "${rulesetName}" ${takesLabel ? "still holds it back" : "is on. Your version has no other way to let your own pull request in"}: turn it off for this one merge. Open "Settings", "Rules", "Rulesets" and "${rulesetName}", set "Enforcement status" to Disabled, and save. Merge, set it back to Active, and save again.`,
+				]
+			: ['Press "Merge pull request".'],
+		...(hasRule && page("settings/rules")),
 	};
 	const resume: Step = {
 		title: "Turn the factory on again, and see whether it starts",
@@ -131,7 +140,7 @@ export function stepsFor({
 				: 'Open "Actions" and "Software Factory" again, and press "Enable workflow".',
 			'Open "Actions", choose "Software Factory", and press "Run workflow". It also goes on with tickets that you approved before, and that costs money as usual.',
 		],
-		...page(`actions/workflows/${workflowPath.split("/").at(-1)}`),
+		...page(actions),
 	};
 	return [
 		propose,

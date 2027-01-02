@@ -7,6 +7,7 @@ import { readProjectFile } from "./files.js";
 import {
 	configPath,
 	isAsWritten,
+	isInterrupted,
 	lockPath,
 	manifestPath,
 	readManifest,
@@ -65,8 +66,7 @@ export function diagnose(input: {
 	const recorded = attempt("installation", () => {
 		if (readProjectFile(projectRoot, manifestPath) === undefined)
 			throw Error("Not installed. Run setup.");
-		const files = [...readManifest(projectRoot).values()];
-		if (files.some((file) => file.pending))
+		if (isInterrupted(projectRoot))
 			throw Error("Setup was interrupted. Run setup again to finish it.");
 		report("installation", "ok", "Recorded and complete");
 		return true;

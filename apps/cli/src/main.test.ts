@@ -598,7 +598,23 @@ it.concurrent("upgrades nothing where that would be wrong", async () => {
 	expect((await run(["--json"])).status).toBe(2);
 	expect(contentOf(project)).toEqual(edited);
 
+	write(project, path, workflow().replace("self-hosted", "ubuntu-24.04"));
+	const digest = digestOf((await run([])).stdout) ?? "";
+	await run(["--approve", digest]);
+	const upgraded = contentOf(project);
+	factory.git("checkout", "-q", factory.earlier);
+	const program = join(factory.root, "dist/apps/cli/src/main.js");
+	const setup = await start(["setup"], { cwd: project }, [], program);
+	for (const { status, stderr } of [await run([]), setup]) {
+		expect(status).toBe(1);
+		expect(stderr).toContain("already uses a newer version");
+	}
+	expect(contentOf(project)).toEqual(upgraded);
+
 	// A version that only this computer has can't run on GitHub.
+	factory.git("checkout", "-q", factory.latest);
+	factory.git("commit", "-q", "--allow-empty", "-m", "Mine");
+	expect((await run([])).stderr).toContain("is not on GitHub");
 	write(factory.root, "compatibility.json", "{}");
 	const changed = await run([]);
 	expect(changed.status).toBe(1);

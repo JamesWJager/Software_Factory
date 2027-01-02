@@ -4,6 +4,7 @@ import {
 	type Compatibility,
 	compatibilityPath,
 	pinnedRevision,
+	readCompatibility,
 	workflowPath,
 } from "../../../../packages/distribution/src/index.js";
 import {
@@ -38,7 +39,7 @@ export async function dateOf(git: Git, revision: string) {
  * Reads files of the version that a project runs. Git keeps every commit as it
  * was, so the folder of the new version can say what an earlier one had.
  */
-export async function readInstalled(git: Git, revision: string) {
+async function readInstalled(git: Git, revision: string) {
 	const date = await dateOf(git, revision);
 	if (date === undefined)
 		throw Error(
@@ -64,11 +65,7 @@ export async function readInstalled(git: Git, revision: string) {
 }
 
 /** Fails unless the installed version came before this one. */
-export async function requireEarlier(
-	git: Git,
-	installed: string,
-	next: string,
-) {
+async function requireEarlier(git: Git, installed: string, next: string) {
 	const isBefore = async (first: string, second: string) =>
 		(await git.run("merge-base", "--is-ancestor", first, second)).code === 0;
 	if (await isBefore(installed, next)) return;
@@ -91,10 +88,7 @@ const attempt = <T>(read: () => T) => {
 };
 const numbered = z.looseObject({ version: z.number() });
 /** Fails for a format that this version cannot read, before anything else. */
-export function requireKnownFiles(
-	projectRoot: string,
-	{ formats }: Compatibility,
-) {
+function requireKnownFiles(projectRoot: string, { formats }: Compatibility) {
 	const text = (path: string) => readProjectFile(projectRoot, path) ?? "";
 	const files = [
 		[configPath, formats.config, () => parse(text(configPath))],
@@ -111,10 +105,7 @@ export function requireKnownFiles(
 }
 
 /** The same for what the installed version writes, such as its own records. */
-export function requireKnownFormats(
-	installed: Formats,
-	{ formats }: Compatibility,
-) {
+function requireKnownFormats(installed: Formats, { formats }: Compatibility) {
 	for (const [name, known] of Object.entries(formats)) {
 		const found = installed[name];
 		if (found !== known)
@@ -134,4 +125,43 @@ export function installedRevision(projectRoot: string) {
 		pinnedRevision(text(workflowPath)) ??
 		attempt(() => lockSchema.parse(JSON.parse(text(lockPath))).factory)
 	);
+}
+
+/** The folder of a version of the factory, and its commit. */
+export type Source = { root: string; revision: string; git: Git };
+
+/** What a version says that came before this one. Anything else is refused. */
+export async function readEarlier(
+	{ root, revision, git }: Source,
+	installed: string,
+) {
+	const before = await readInstalled(git, installed);
+	await requireEarlier(git, installed, revision);
+	requireKnownFormats(before.formats, readCompatibility(root));
+	return before;
+}
+
+/**
+ * Compares the version a project runs with this one. Nothing when they are the
+ * same. It fails where going on would be wrong, and says why. Every way to
+ * another version asks here first.
+ */
+export async function findMove(factory: Source, projectRoot: string) {
+	requireKnownFiles(projectRoot, readCompatibility(factory.root));
+	const installed = installedRevision(projectRoot);
+	// Without one, an interrupted setup has only begun.
+	return installed === undefined || installed === factory.revision
+		? undefined
+		: readEarlier(factory, installed);
+}
+
+/** Fails for a commit that only this computer has, because no project gets it. */
+export async function requirePublished({ revision, git }: Source) {
+	const branches = await git.read(
+		...["for-each-ref", "--count=1", "--contains", revision, "refs/remotes"],
+	);
+	if (!branches)
+		throw Error(
+			`The version in the factory's folder (${revision.slice(0, 7)}) is not on GitHub as far as Git knows, and your project could not load it from there. In that folder, run git switch main and git pull, then try again.`,
+		);
 }

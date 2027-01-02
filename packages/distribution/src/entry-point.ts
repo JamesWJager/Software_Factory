@@ -339,24 +339,35 @@ export const renderEntryPoint = (
 ) =>
 	`# Written by Software Factory. You may change the time limits. Run its setup for everything else.\n${stringify(workflow(entryPoint, adjustments))}`;
 
+const ownComment = /^# Written by Software Factory\./;
+/** Programs disagree on where such a line ends, or on what it shows. */
+const ambiguous = /[^\P{Cc}\t\n]|[\u2028-\u202e\u2066-\u2069]/u;
 const canHaveComment = (part: unknown) => isNode(part) || isDocument(part);
+const scalarOf = (part: unknown) => (isScalar(part) ? part.value : undefined);
+
 /** Copies the comments of one part of a workflow to the same part of another. */
 function copyComments(from: unknown, to: unknown) {
 	if (!canHaveComment(from) || !canHaveComment(to)) return;
-	if (from.commentBefore) to.commentBefore = from.commentBefore;
-	if (from.comment) to.comment = from.comment;
+	for (const place of ["commentBefore", "comment"] as const) {
+		const comment = from[place];
+		if (comment && !ambiguous.test(comment)) to[place] = comment;
+	}
 	if (isMap(from) && isMap(to))
 		for (const pair of to.items) {
-			const name = isScalar(pair.key) ? pair.key.value : pair.key;
 			const same = from.items.find(
-				({ key }) => isScalar(key) && key.value === name,
+				({ key }) => scalarOf(key) === scalarOf(pair.key),
 			);
 			copyComments(same?.key, pair.key);
 			copyComments(same?.value, pair.value);
 		}
 	if (isSeq(from) && isSeq(to))
 		for (const [index, item] of to.items.entries())
-			copyComments(from.items[index], item);
+			copyComments(
+				isScalar(item)
+					? from.items.find((other) => scalarOf(other) === item.value)
+					: from.items[index],
+				item,
+			);
 }
 
 /**
@@ -364,17 +375,15 @@ function copyComments(from: unknown, to: unknown) {
  * when the part that it was about does.
  */
 export function withCommentsOf(before: string, workflow: string) {
-	// The first line is the factory's, and says what this version allows.
-	const [own = ""] = workflow.split("\n");
 	const from = parseDocument(before);
 	const to = parseDocument(workflow);
 	if (from.errors.length) return workflow;
 	copyComments(from, to);
 	copyComments(from.contents, to.contents);
-	const text = to.toString();
-	return /^# Written by Software Factory\./.test(text)
-		? text.replace(/^.*/, () => own)
-		: `${own}\n${text}`;
+	// The factory's own line says what this version allows, so the old one goes.
+	const lines = [to.toString(), workflow].map((text) => text.split("\n"));
+	const [rest = [], [own = ""] = []] = lines;
+	return [own, ...rest.filter((line) => !ownComment.test(line))].join("\n");
 }
 
 /** The time limits of a workflow, whichever factory wrote it. */

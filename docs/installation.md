@@ -185,7 +185,7 @@ The installation manifest does not record these settings yet. Once created they 
 
 ### Upgrade to a newer version
 
-A project stays at the version it was set up with until you move it. There are two ways, and both compare the versions and refuse the same mistakes:
+A project stays at the version it was set up with until you move it. There are two ways:
 
 - **The guide** brings a project to the version of your copy when you [go through the setup again](#check-change-or-remove-it-later). It writes the files and brings them to GitHub for you. It doesn't stop the factory first, and doesn't list what is new.
 - **The upgrade command** shows you first what is new and what changes. It only writes the files, and lists what is left for you on GitHub, in the right order.
@@ -207,10 +207,10 @@ To use the command:
    pnpm upgrade-project ../my-project
    ```
 
-The preview shows both versions, the files and pinned versions that change, new settings with their defaults, new permissions of your Apps, and new switches. It contacts nobody. Nothing is written until you answer `yes`, and `show` lists every changed line. Then follow the steps that it lists. In short: open a pull request, let the work under way end, stop the factory, give an App its new permission, merge, and turn the factory on again. It leaves out what an upgrade doesn't need.
+The preview shows both versions, the files and pinned versions that change, new settings with their defaults, new permissions of your Apps, and new switches. It contacts nobody. Nothing is written until you answer `yes`, and `show` lists every changed line. Then follow the steps that it lists. In short: open a pull request, let the work under way end, stop the factory, give an App its new permission, merge, and turn the factory on again. It leaves out what an upgrade doesn't need. If you lose sight of the steps, start the same command again. It shows them until the new version is on your default branch and you have pulled it.
 
 - **What stays:** your choices, your comments, the time limits of the workflow, and who may merge. The new version reads the records of earlier ones as they are.
-- **What it refuses:** a file of the factory that somebody edited, a project that already uses a newer version, a version that your copy of the factory doesn't know, and a format that it can't read. It says why, and changes nothing.
+- **What it refuses:** a file of the factory that somebody edited, a project that already uses a newer version, a version that your copy of the factory doesn't know, and a format that it can't read. It also runs only from a version that is on GitHub, because your project loads it from there. It says why, and changes nothing. The guide and `setup` refuse an older or unknown version and an unknown format in the same way.
 - **New permissions:** GitHub shows what an App may do in a project only to the App itself, and the command has no key. So it goes by what the two versions need, and asks you to look.
 - **Going back:** an older version may refuse what a newer one wrote to its records. So undoing the pull request is not always enough, and going back is not supported.
 

@@ -4,6 +4,7 @@ export { digest, readProjectFile } from "./files.js";
 export {
 	agentsPath,
 	configPath,
+	isInterrupted,
 	lockPath,
 	manifestPath,
 } from "./manifest.js";

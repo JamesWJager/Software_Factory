@@ -65,6 +65,10 @@ export function readManifest(root: string): Map<string, RecordedFile> {
 	return new Map(Object.entries(result.data.files));
 }
 
+/** Whether a write began whose end nobody recorded. */
+export const isInterrupted = (root: string) =>
+	[...readManifest(root).values()].some(({ pending }) => pending);
+
 export function writeManifest(root: string, files: Map<string, RecordedFile>) {
 	const manifest = { version: 2, files: Object.fromEntries(files) };
 	const content = `${JSON.stringify(manifest, null, 2)}\n`;

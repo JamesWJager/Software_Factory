@@ -8,6 +8,7 @@ import {
 	entryPointSecrets,
 	readAdjustments,
 	renderEntryPoint,
+	withCommentsOf,
 	writtenSecrets,
 } from "./index.js";
 
@@ -298,4 +299,18 @@ it("starts when a workflow ends that the project names", () => {
 	expect(workflow([]).on).not.toHaveProperty("workflow_run");
 	for (const [name, job] of Object.entries(jobs))
 		expect(job.name).toBe(`Software Factory / ${name}`);
+});
+
+it("carries an owner's comments over to another workflow, each to its own place", () => {
+	const head = "# Written by Software Factory.";
+	const before = `# Ours\n${head} Old.\n# Ask Kim\non:\n  names:\n    - Lint # slow\n    - CI # fast\njobs: # \u0085env\n  a: 1 # one\n  gone: 2 # two\n`;
+	const after = `${head} New.\non:\n  names:\n    - CI\njobs:\n  a: 3\n`;
+	const merged = withCommentsOf(before, after);
+	expect(merged.split("\n")[0]).toBe(`${head} New.`);
+	expect(merged.match(/Written by/g)).toHaveLength(1);
+	for (const note of ["# Ours", "# Ask Kim", "- CI # fast", "a: 3 # one"])
+		expect(merged).toContain(note);
+	expect(merged).not.toMatch(/slow|two|env/);
+	expect(parse(merged)).toEqual(parse(after));
+	expect(withCommentsOf(merged, after)).toBe(merged);
 });

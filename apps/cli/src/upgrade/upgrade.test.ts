@@ -22,7 +22,7 @@ import { machine } from "../guide/machine.js";
 import { gitIn } from "../guide/project.js";
 import { permissionsIn, switchesIn } from "./needs.js";
 import { applyUpgrade, planUpgrade } from "./plan.js";
-import { renderUpgrade } from "./render.js";
+import { renderLines, renderUpgrade } from "./render.js";
 
 // Git and the registry take longer on a busy machine.
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
@@ -265,8 +265,56 @@ it("goes on after an upgrade that was interrupted between two files", async () =
 	const resumed = await planUpgrade(input());
 	expect(resumed.from.revision).toBe(factory.earlier);
 	expect(resumed.steps).toHaveLength(6);
+	const text = renderUpgrade(resumed);
+	// The lockfile is written already, but no commit has it yet.
+	expect(text).toContain(`git add ${lockPath} ${workflowPath} ${manifestPath}`);
+	expect(text).toContain("an interrupted run already wrote the new ones");
 	await applyUpgrade(input(), resumed.digest);
 	expect(read(project, workflowPath)).toContain(factory.latest);
+});
+
+it("finishes the record of an upgrade that was interrupted at its end", async () => {
+	await applyUpgrade(input(), (await planUpgrade(input())).digest);
+	const complete = read(project, manifestPath);
+	const record = JSON.parse(complete);
+	const file = record.files[workflowPath];
+	record.files[workflowPath] = { ...file, digest: null, pending: file.digest };
+	write(project, manifestPath, JSON.stringify(record));
+	const upgrade = await planUpgrade(input());
+	expect(upgrade.isNeeded).toBe(true);
+	expect(renderUpgrade(upgrade)).toContain("an earlier run was interrupted");
+	await applyUpgrade(input(), upgrade.digest);
+	expect(JSON.parse(read(project, manifestPath))).toEqual(JSON.parse(complete));
+	expect((await planUpgrade(input())).isNeeded).toBe(false);
+});
+
+it("shows the steps again until GitHub has the new version", async () => {
+	const published = read(project, workflowPath);
+	const { steps } = await planUpgrade(input());
+	await applyUpgrade(input(), (await planUpgrade(input())).digest);
+	const waiting = await planUpgrade({ ...input(), published });
+	expect(waiting.isNeeded).toBe(false);
+	expect(waiting.steps).toEqual(steps);
+	expect(renderUpgrade(waiting)).toContain("Go on where you stopped");
+	const merged = { ...input(), published: read(project, workflowPath) };
+	expect((await planUpgrade(merged)).steps).toEqual([]);
+});
+
+it("shows what the project's files hold as text, never as signs to the terminal", async () => {
+	edit(workflowPath, "  schedule:", "  # \u001b[2K\u202eodd\n  schedule:");
+	const upgrade = await planUpgrade(input());
+	const text = renderLines(upgrade);
+	expect(text).toContain("\\u001b[2K\\u202eodd");
+	for (const sign of ["\u001b", "\u202e"]) expect(text).not.toContain(sign);
+	// Programs could disagree on what such a comment ends, so it goes.
+	await applyUpgrade(input(), upgrade.digest);
+	expect(read(project, workflowPath)).not.toContain("odd");
+});
+
+it("does not take a comment for something that the version can do", async () => {
+	edit(workflowPath, /^name:/m, "# No skip-factory-review here yet.\nname:");
+	const [propose] = (await planUpgrade(input())).steps;
+	expect(propose?.todo).toEqual(["Open the pull request on GitHub."]);
 });
 
 it("lists what the owner does on GitHub in an order that leaves nothing half upgraded", async () => {
@@ -282,6 +330,9 @@ it("lists what the owner does on GitHub in an order that leaves nothing half upg
 	// Every file that changed, and no other.
 	expect(text).toContain(
 		`git add ${lockPath} ${workflowPath} ${manifestPath}\n`,
+	);
+	expect(text).toContain(
+		`git switch -c upgrade-software-factory-${factory.latest.slice(0, 7)}\n`,
 	);
 	// It has no switch and no label yet.
 	expect(text).toContain('choose "Disable workflow"');
@@ -318,7 +369,8 @@ it("leaves out what an upgrade does not need, and uses the switch and the label 
 	const [propose = "", ...later] = text.split(/^Step \d of \d: .*$/m).slice(1);
 	expect(propose).toContain("skip-factory-review");
 	expect(later.join("")).not.toContain("skip-factory-review");
-	expect(text).not.toContain("turn it off");
+	// The factory may not have answered, as in an early version or a pause.
+	expect(later.join("")).toContain("still holds it back");
 	for (const heading of ["New settings", "New permissions", "New switches"])
 		expect(text).not.toContain(heading);
 });

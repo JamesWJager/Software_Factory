@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -17,12 +17,14 @@ import {
 } from "../../../packages/config/src/index.js";
 import { printable } from "../../../packages/contracts/src/index.js";
 import { discoverRepository } from "../../../packages/discovery/src/index.js";
+import { workflowPath } from "../../../packages/distribution/src/index.js";
 import {
 	applyInstallation,
 	changesOf,
 	configPath,
 	diagnose,
 	hasOwnConfig,
+	manifestPath,
 	modes,
 	planInstallation,
 	planProvisioning,
@@ -62,6 +64,7 @@ import {
 	type UpgradeInput,
 } from "./upgrade/plan.js";
 import { renderLines, renderUpgrade } from "./upgrade/render.js";
+import { findMove, requirePublished } from "./upgrade/versions.js";
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
@@ -139,18 +142,24 @@ function prompter() {
 	};
 }
 
+const thisVersion = () => {
+	const root = factoryRoot();
+	return { root, revision: factoryRevision(), git: gitIn(machine, root) };
+};
+
 /** What an upgrade goes by: this version, and the project's own folder. */
 async function upgradeInput(projectRoot: string): Promise<UpgradeInput> {
-	const root = factoryRoot();
-	const git = gitIn(machine, root);
-	await requireUnchanged(git, root);
-	const remote = await gitIn(machine, projectRoot).run(
-		...["config", "--get", "remote.origin.url"],
-	);
+	const factory = thisVersion();
+	await requireUnchanged(factory.git, factory.root);
+	await requirePublished(factory);
+	const { run } = gitIn(machine, projectRoot);
+	const remote = await run("config", "--get", "remote.origin.url");
+	const published = await run("show", `origin/HEAD:./${workflowPath}`);
 	return {
-		factory: { root, revision: factoryRevision(), git },
+		factory,
 		projectRoot,
 		repository: repositoryOf(remote.stdout),
+		published: published.code === 0 ? published.stdout : undefined,
 	};
 }
 
@@ -167,11 +176,11 @@ async function upgrade(
 	const write = async (digest: string) => {
 		await applyUpgrade(input, digest);
 		console.log(
-			`\nThe files are written in ${input.projectRoot}. Go on with step 1 above.`,
+			`\nThe files are written in ${input.projectRoot}. ${plan.steps.length ? "Go on with step 1 above." : "Commit them like any other change."}`,
 		);
 	};
 	if (approval !== undefined) return write(approval);
-	if (plan.files.every(({ action }) => action === "unchanged")) return;
+	if (!plan.isNeeded) return;
 	if (!isInteractive) {
 		console.log(
 			`\nPlan ${plan.digest}\nNothing was written. To write these files, run upgrade again with --approve ${plan.digest}`,
@@ -371,6 +380,8 @@ const commands: Record<
 			if (values.interactive && values.approve !== undefined)
 				throw Error("Use either --interactive or --approve, not both");
 			const root = positionals[0] ?? process.cwd();
+			if (existsSync(join(root, manifestPath)))
+				await findMove(thisVersion(), root);
 			const supplied = chosen(root, values);
 			const interactive =
 				values.interactive ??

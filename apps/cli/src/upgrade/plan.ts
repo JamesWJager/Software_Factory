@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { loadProjectConfig } from "../../../../packages/config/src/index.js";
 import {
+	pinnedRevision,
 	readCompatibility,
 	workflowPath,
 } from "../../../../packages/distribution/src/index.js";
@@ -9,30 +10,31 @@ import {
 	applyInstallation,
 	configPath,
 	digest,
+	isInterrupted,
 	lockPath,
 	manifestPath,
 	planInstallation,
 	projectLockSchema,
 	readProjectFile,
 } from "../../../../packages/installation/src/index.js";
-import type { Git } from "../guide/project.js";
 import { compareNeeds } from "./needs.js";
 import { stepsFor } from "./steps.js";
 import {
 	dateOf,
+	findMove,
 	installedRevision,
-	readInstalled,
-	requireEarlier,
-	requireKnownFiles,
-	requireKnownFormats,
+	readEarlier,
+	type Source,
 } from "./versions.js";
 
 export type UpgradeInput = {
 	/** The folder of the new version, and its commit. */
-	factory: { root: string; revision: string; git: Git };
+	factory: Source;
 	projectRoot: string;
 	/** The project's name on GitHub, when its folder says so. */
 	repository?: string | undefined;
+	/** The workflow on the default branch, as the folder last saw it on GitHub. */
+	published?: string | undefined;
 };
 
 /** What a lockfile pins, by a name for people. */
@@ -78,35 +80,17 @@ function comparePins(before: string, after: string) {
 }
 
 /**
- * Compares the version a project runs with this one. Nothing when they are the
- * same. It fails where going on would be wrong, and says why. Every way to
- * another version asks here first.
- */
-export async function findMove({ factory, projectRoot }: UpgradeInput) {
-	const { root, revision, git } = factory;
-	const compatibility = readCompatibility(root);
-	requireKnownFiles(projectRoot, compatibility);
-	const installed = installedRevision(projectRoot);
-	// Without one, an interrupted setup has only begun.
-	if (installed === undefined || installed === revision) return undefined;
-	const before = await readInstalled(git, installed);
-	await requireEarlier(git, installed, revision);
-	requireKnownFormats(before.formats, compatibility);
-	return before;
-}
-
-/**
  * Proposes the move of a project to this version, and writes nothing. The files
  * are planned the way setup plans them, from the choices that are there.
  */
 export async function planUpgrade(upgradeInput: UpgradeInput) {
-	const { factory, projectRoot, repository } = upgradeInput;
+	const { factory, projectRoot, repository, published } = upgradeInput;
 	const { root, revision, git } = factory;
 	if (!existsSync(join(projectRoot, manifestPath)))
 		throw Error(
 			`There is no factory in ${projectRoot} to upgrade. To set it up, run pnpm guide with the path of the project.`,
 		);
-	const before = await findMove(upgradeInput);
+	const before = await findMove(factory, projectRoot);
 	const isComplete =
 		installedRevision(projectRoot) !== undefined &&
 		existsSync(join(projectRoot, configPath));
@@ -128,35 +112,52 @@ export async function planUpgrade(upgradeInput: UpgradeInput) {
 	const lock = files.find(({ path }) => path === lockPath);
 	const currentLock = readProjectFile(projectRoot, lockPath);
 	const needs = before && (await compareNeeds(before.read, config));
-	const changed = files.flatMap(({ path, action }) =>
-		action === "unchanged" ? [] : [path],
-	);
+	const workflow = readProjectFile(projectRoot, workflowPath) ?? "";
+
+	// The files can be here already while GitHub still has the earlier ones.
+	const atWork = pinnedRevision(published ?? "");
+	const isWaiting =
+		!before && atWork !== undefined && atWork !== revision && !conflicts.length;
+	const open = isWaiting ? await readEarlier(factory, atWork) : undefined;
+	const steps = conflicts.length
+		? []
+		: needs
+			? stepsFor({ config, needs, workflow, revision, repository })
+			: open && published !== undefined
+				? stepsFor({
+						config,
+						needs: await compareNeeds(open.read, config),
+						workflow: published,
+						revision,
+						repository,
+					})
+				: [];
 	const upgrade = {
 		version: 1 as const,
 		from: before?.version ?? to,
 		to,
 		files,
 		conflicts,
+		/** An earlier run stopped halfway, so there is something left to write. */
+		isInterrupted: isInterrupted(projectRoot),
+		// Nothing when an interrupted run already replaced the earlier lockfile.
 		pins:
-			lock && lock.action === "update" && currentLock !== undefined
+			lock?.action === "update" && currentLock !== undefined
 				? comparePins(currentLock, lock.content)
-				: [],
+				: before
+					? undefined
+					: [],
 		settings: needs?.settings ?? [],
 		switches: needs?.switches ?? [],
 		permissions: needs?.permissions ?? [],
-		steps:
-			needs && changed.length && !conflicts.length
-				? stepsFor({
-						config,
-						needs,
-						workflow: readProjectFile(projectRoot, workflowPath) ?? "",
-						changed: [...changed, manifestPath],
-						repository,
-					})
-				: [],
+		steps,
 	};
 	return {
 		...upgrade,
+		/** Whether an approval would write anything. */
+		isNeeded:
+			upgrade.isInterrupted ||
+			files.some(({ action }) => action !== "unchanged"),
 		// Covers all of the preview, and what is in the project's files now.
 		digest: digest(JSON.stringify([upgrade, installation.digest])),
 		installation: { input, plan: installation },

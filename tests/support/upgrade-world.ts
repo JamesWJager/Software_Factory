@@ -78,6 +78,8 @@ export function twoVersions(root: string) {
 	for (const path of [schemaPath, switchesPath, authPath])
 		cpSync(path, join(root, path));
 	const latest = commit("Latest");
+	// As a clone of GitHub's repository would have it.
+	git(root, "update-ref", "refs/remotes/origin/main", latest);
 	return {
 		root,
 		earlier,
