@@ -14,23 +14,6 @@
 	},
 	"pending": [
 		{
-			"id": "fc1eba214dac6dd2-0",
-			"operation": {
-				"type": "set-state",
-				"state": "in-review"
-			},
-			"at": "2027-01-02T17:16:42.356Z"
-		},
-		{
-			"id": "fc1eba214dac6dd2-1",
-			"operation": {
-				"type": "schedule",
-				"task": "review",
-				"head": "86434c34c60b7089694f21a9a75af885d30ae94b"
-			},
-			"at": "2027-01-02T17:16:42.356Z"
-		},
-		{
 			"id": "cost-49e5b5b2d33b77f0",
 			"operation": {
 				"type": "show-cost"
@@ -56,8 +39,9 @@
 	"scheduled": {
 		"operation": {
 			"type": "schedule",
-			"task": "implement"
+			"task": "review",
+			"head": "86434c34c60b7089694f21a9a75af885d30ae94b"
 		},
-		"at": "2027-01-02T17:08:44.028Z"
+		"at": "2027-01-02T17:16:50.739Z"
 	}
 }
