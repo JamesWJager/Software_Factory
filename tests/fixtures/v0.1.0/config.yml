@@ -1,0 +1,35 @@
+version: 1
+team: fullstack-typescript
+securityProfile: team
+autonomyLevel: 3
+execution:
+  provider: claude-code
+budgets:
+  maxAttempts: 3
+  maxCostPerTicket: 5
+breakers:
+  failedImplementations: 5
+  failedChecks: 5
+  outages: 5
+  unresolvedDisputes: 3
+  failedVerifications: 1
+  createdTickets: 5
+complexity:
+  trivial:
+    files: 1
+    lines: 20
+  small:
+    files: 5
+    lines: 200
+  medium:
+    files: 20
+    lines: 800
+identities:
+  engineering:
+    appId: 11
+    privateKeySecret: FACTORY_ENGINEERING_KEY
+  review:
+    appId: 22
+    privateKeySecret: FACTORY_REVIEW_KEY
+credentials:
+  providerSecret: CLAUDE_KEY

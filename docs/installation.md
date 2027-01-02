@@ -73,7 +73,7 @@ Below level 3 there is no rule, and at level 1 there is no ticket either. While 
 
 ### Check, change or remove it later
 
-Start the guide again with the same command. It asks whether you want to go through the setup again, remove the factory, or go on with [the last step](#your-first-ticket-and-the-merge-rule). Going through it again finds what is missing, and lets you replace the engineering App, the review App or a key.
+Start the guide again with the same command. It asks whether you want to go through the setup again, remove the factory, or go on with [the last step](#your-first-ticket-and-the-merge-rule). Going through it again finds what is missing, brings the project to the version of your copy of the factory, and lets you replace the engineering App, the review App or a key. It never goes back to an [older version](#upgrade-to-a-newer-version).
 
 #### When your default branch takes only pull requests
 
@@ -110,7 +110,7 @@ pnpm guide ../software-factory-project
 | Every change needs your approval | In step 1, type the number of **Security** and answer `enterprise`. The suggested profile, `team`, asks for it only where it recognizes a protected file by its name. Here it would miss most of the code that decides what may be merged |
 | You merge, never the factory | Keep level 3, which step 1 suggests |
 | The merge rule comes last | It blocks every pull request that the factory did not open, until you [let it through with a label](ticket-lifecycle.md#pull-requests-by-people). Earlier versions don't notice that label in a public repository. So the guide offers the rule here only after you went through the setup with the version it runs from |
-| The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and say yes to the new files |
+| The version stays fixed | The project runs the version that your first copy had during the setup. Only you change it: update that copy, run the guide again, and say yes to the new files, or use the [upgrade command](#upgrade-to-a-newer-version) |
 | Small tickets only | Add `ready-for-agent` to small tickets only. Leave out work on what the factory may start, publish or merge |
 
 Keep the spending limits of step 1, too. Read each change yourself before you merge it, because a review by the factory is only advice here. To stop everything, disable the workflow **Software Factory** under **Actions** on GitHub, or [remove the factory](#check-change-or-remove-it-later) again.
@@ -183,9 +183,42 @@ GitHub does not offer environments and rulesets in every plan. The command repor
 
 The installation manifest does not record these settings yet. Once created they count as yours, and removing the factory leaves them in place.
 
+### Upgrade to a newer version
+
+A project stays at the version it was set up with until you move it. There are two ways:
+
+- **The guide** brings a project to the version of your copy when you [go through the setup again](#check-change-or-remove-it-later). It writes the files and brings them to GitHub for you. It doesn't stop the factory first, and doesn't list what is new.
+- **The upgrade command** shows you first what is new and what changes. It only writes the files, and lists what is left for you on GitHub, in the right order.
+
+To use the command:
+
+1. In your project's folder, go to the default branch and run `git pull`, so that it compares what your project really uses.
+2. In the factory's folder, get the new version:
+
+   ```sh
+   git switch main
+   git pull
+   pnpm install --frozen-lockfile
+   ```
+
+3. Start the upgrade there, with the path of your project. Note the name: `pnpm upgrade` is a command of pnpm itself, and would change the factory's own packages.
+
+   ```sh
+   pnpm upgrade-project ../my-project
+   ```
+
+The preview shows both versions, the files and pinned versions that change, new settings with their defaults, new permissions of your Apps, and new switches. It contacts nobody. Nothing is written until you answer `yes`, and `show` lists every changed line. Then follow the steps that it lists. In short: open a pull request, let the work under way end, stop the factory, give an App its new permission, merge, and turn the factory on again. It leaves out what an upgrade doesn't need. If you lose sight of the steps, start the same command again. It shows them until the new version is on your default branch and you have pulled it.
+
+- **What stays:** your choices, your comments, the time limits of the workflow, and who may merge. The new version reads the records of earlier ones as they are.
+- **What it refuses:** a file of the factory that somebody edited, a project that already uses a newer version, a version that your copy of the factory doesn't know, and a format that it can't read. It also runs only from a version that is on GitHub, because your project loads it from there. It says why, and changes nothing. The guide and `setup` refuse an older or unknown version and an unknown format in the same way.
+- **New permissions:** GitHub shows what an App may do in a project only to the App itself, and the command has no key. So it goes by what the two versions need, and asks you to look.
+- **Going back:** an older version may refuse what a newer one wrote to its records. So undoing the pull request is not always enough, and going back is not supported.
+
+For scripts, run `node dist/apps/cli/src/main.js upgrade [project]` after `pnpm build`. Without a terminal it shows the preview with a digest and exits with 3. Run it again with `--approve <digest>` to write the files. An approval lapses when the project or the plan changes. `--json` prints the whole plan. It exits with 2 when there is a conflict, and with 1 when it refuses.
+
 ### Diagnose and remove
 
-Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may change the time limits, comments and formatting of the workflow, and later updates keep your time limits. Any other edit fails the check and stops setup, because small changes can let a credential out. Undo it, or delete the file and run setup again. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither. [The guide](#set-up-with-the-guide) does check them.
+Run `node dist/apps/cli/src/main.js doctor [project] [--json]` to check the configuration, team, installation manifest, lockfile and workflow. You may change the time limits, comments and formatting of the workflow, and later updates keep your time limits and comments. Any other edit fails the check and stops setup, because small changes can let a credential out. Undo it, or delete the file and run setup again. Every check runs even when another fails, and the command exits with 1 if any did. GitHub and provider checks read `skipped` because the command contacts neither. [The guide](#set-up-with-the-guide) does check them.
 
 Run `node dist/apps/cli/src/main.js uninstall [project]` to preview a removal, then again with `--approve <digest>` to apply it. Files the factory created are deleted. A lockfile it replaced goes back to its earlier content. Files you edited stay, and so does everything the factory did not write. The workflow also goes when you changed only its time limits, comments or formatting. If you changed more, it stays. It can then go on starting the factory until you delete it, and the preview says so.
 
@@ -207,9 +240,7 @@ Run non-destructive diagnostics for configuration, skill and agent resolution, a
 
 ## Operate and maintain
 
-The planned CLI covers setup, diagnostics, upgrades, removal, agent and skill management, team import, configuration validation and explanation, status, pause, resume, execution, retries, audit, usage, and incidents. Provide JSON output for automation where appropriate. Start with GitHub Issues, PRs, Actions summaries, and CLI reports. Preserve structured reporting data for a later dashboard.
-
-The [upgrade command planned for v0.2.0](specs/v0.2.0.md) moves a project to a newer release. You run it from a checkout of that release. It previews the changes like setup does, and applies them to the project's files once you approve that exact plan. You commit them in a pull request, and the new release takes over when you merge it.
+The CLI covers setup, diagnostics, [upgrades](#upgrade-to-a-newer-version) and removal. Planned are agent and skill management, team import, configuration validation and explanation, status, pause, resume, execution, retries, audit, usage, and incidents. Provide JSON output for automation where appropriate. Start with GitHub Issues, PRs, Actions summaries, and CLI reports. Preserve structured reporting data for a later dashboard.
 
 The [stable release proposal](specs/v1.0.0.md) adds the npm package, and describes how consumers can decline an upgrade or recover manually. Offer updates through pull requests with release notes, compatibility results, migration previews, and rollback instructions. Keep installed behavior pinned until the update is approved and applied.
 

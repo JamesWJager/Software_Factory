@@ -279,7 +279,9 @@ export function renderProject({ mode, project, team }: InstallationPlan) {
 /** A preview for people. Automation should read the plan itself. */
 export function renderPlan(plan: InstallationPlan): string {
 	const row = (action: string, text: string) => `${action.padEnd(10)}${text}`;
-	const indent = (text: string) => text.split("\n").map((line) => `  ${line}`);
+	// What is there now can hold anything, and this is what people approve.
+	const indent = (text: string) =>
+		text.split("\n").map((line) => `  ${printable(line)}`);
 	const lines = [renderProject(plan), "", "Files"];
 	for (const file of plan.files) {
 		const name = `${file.path} (${file.owner})`;

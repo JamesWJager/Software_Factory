@@ -78,7 +78,7 @@ breakers:
 - **Claude subscriptions:** the amounts are what Claude Code estimates the work would cost through the API. Your plan does not bill them, and they do not say how much of your plan is used. Treat them as a way to say how much the factory may do.
 - **The week of your plan:** Claude gives each account [a day and time of its own](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work) for its weekly reset, and shows it under **Settings > Usage**. Set `weekStartsOn` to that day. The factory does not read your plan's limits and always starts at 00:00 UTC, so the two can be a day or a little more apart.
 
-Versions of the factory from before the weekly limit refuse a file that contains `maxWeeklyAiCost` or `weekStartsOn`, and do no work with it. So update the factory in your project first: update your copy of the factory, start the guide again and say yes to the new files.
+Versions of the factory from before the weekly limit refuse a file that contains `maxWeeklyAiCost` or `weekStartsOn`, and do no work with it. So [upgrade the factory in your project](installation.md#upgrade-to-a-newer-version) first.
 
 ## Connect the GitHub Apps
 

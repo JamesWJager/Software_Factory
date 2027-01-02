@@ -1,0 +1,1322 @@
+{
+	"tickets/8.json": {
+		"version": 1,
+		"record": {
+			"ticket": 8,
+			"state": "ready-for-human",
+			"authorizedBy": "owner",
+			"handled": [
+				"triage:actions-18-1",
+				"claim:actions-19-1",
+				"run:actions-19-1:failed",
+				"claim-refused:actions-20-1"
+			]
+		},
+		"pending": [],
+		"authorized": {
+			"grant": "1098",
+			"content": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec",
+			"reported": true
+		},
+		"assessedGrant": "1098",
+		"workers": ["typescript"],
+		"scheduled": {
+			"operation": {
+				"type": "schedule",
+				"task": "implement"
+			},
+			"at": "2027-01-02T00:04:31.146Z"
+		}
+	},
+	"tickets/7.json": {
+		"version": 1,
+		"record": {
+			"ticket": 7,
+			"state": "completed",
+			"pullRequest": 1028,
+			"head": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+			"pastHeads": [
+				"4112e3038b78a09f96ced5e7b6f1033229e7fa65",
+				"75a598b9ea3dedf96d0c80cc2f285f28c0598ded"
+			],
+			"mergeCommit": "2a152e643c75ba756ae14ace1133fb721da42c18",
+			"authorizedBy": "owner",
+			"approvedBy": "owner",
+			"handled": [
+				"triage:actions-4-1",
+				"claim:actions-5-1",
+				"run:actions-5-1:released",
+				"claim:actions-6-1",
+				"run:actions-6-1:published",
+				"checks:d28dbbbbf4a1002b:5",
+				"claim:actions-8-1",
+				"run:actions-8-1:published",
+				"review:4949ea3b1d6f0743:8",
+				"claim:actions-10-1",
+				"run:actions-10-1:published",
+				"review:582a45151558271a:11",
+				"recovered:12",
+				"recovered:13",
+				"verify:actions-16-1"
+			]
+		},
+		"pending": [],
+		"authorized": {
+			"grant": "1005",
+			"content": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec",
+			"reported": true
+		},
+		"assessedGrant": "1005",
+		"workers": ["typescript"],
+		"reviews": [
+			{
+				"runId": "actions-9-1/reviewer",
+				"agent": "reviewer",
+				"head": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded",
+				"content": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec",
+				"result": {
+					"at": "2027-01-02T00:04:29.022Z",
+					"summary": "Ran the tests.",
+					"findings": [
+						{
+							"severity": "major",
+							"path": "src/auth.ts",
+							"line": 1,
+							"problem": "It is 2. See #3 and @owner.",
+							"evidence": "The file says 2.",
+							"expected": "It says 3."
+						}
+					]
+				}
+			},
+			{
+				"runId": "actions-9-1/security",
+				"agent": "security",
+				"head": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded",
+				"content": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec",
+				"result": {
+					"at": "2027-01-02T00:04:29.026Z",
+					"summary": "Ran the tests.",
+					"findings": []
+				}
+			},
+			{
+				"runId": "actions-11-1/reviewer",
+				"agent": "reviewer",
+				"head": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+				"content": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec",
+				"result": {
+					"at": "2027-01-02T00:04:30.472Z",
+					"summary": "Ran the tests.",
+					"findings": []
+				}
+			},
+			{
+				"runId": "actions-11-1/security",
+				"agent": "security",
+				"head": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+				"content": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec",
+				"result": {
+					"at": "2027-01-02T00:04:30.475Z",
+					"summary": "Ran the tests.",
+					"findings": []
+				}
+			}
+		],
+		"delivered": {
+			"runId": "actions-10-1",
+			"agent": "typescript"
+		},
+		"answers": [
+			{
+				"runId": "actions-8-1",
+				"at": "2027-01-02T00:04:28.500Z",
+				"head": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded",
+				"correction": {
+					"title": "Correct a",
+					"description": "It is 3."
+				},
+				"disputes": []
+			},
+			{
+				"runId": "actions-10-1",
+				"at": "2027-01-02T00:04:29.878Z",
+				"head": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+				"correction": {
+					"title": "Correct a",
+					"description": "It is 4."
+				},
+				"disputes": []
+			}
+		],
+		"verifications": [
+			{
+				"at": "2027-01-02T00:04:30.645Z",
+				"mergeCommit": "2a152e643c75ba756ae14ace1133fb721da42c18",
+				"commit": "2a152e643c75ba756ae14ace1133fb721da42c18",
+				"passed": true,
+				"checks": [
+					{
+						"name": "ci",
+						"state": "passed",
+						"detail": "success"
+					}
+				]
+			}
+		],
+		"judgedUnder": "3c321184ae1b248c02285be8aac68af4fce9c75903838e39cdd30e605ea60a7a",
+		"scheduled": {
+			"operation": {
+				"type": "schedule",
+				"task": "verify",
+				"head": "2a152e643c75ba756ae14ace1133fb721da42c18"
+			},
+			"at": "2027-01-02T00:04:30.617Z"
+		}
+	},
+	"audit/7.json": {
+		"version": 1,
+		"ticket": 7,
+		"entries": [
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:26.733Z",
+				"event": "triaged",
+				"id": "triage:actions-4-1",
+				"by": "owner",
+				"from": "needs-triage",
+				"to": "ready-for-agent"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:26.766Z",
+				"event": "claimed",
+				"id": "claim:actions-5-1",
+				"runId": "actions-5-1",
+				"from": "ready-for-agent",
+				"to": "in-progress"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:26.785Z",
+				"runId": "actions-5-1",
+				"task": "implement",
+				"agent": "typescript",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"edit-files",
+					"run-tests",
+					"propose-tickets"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"runtimeSeconds": 4500
+				},
+				"revision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "typescript",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "699d8f8110b6b16dcaabf593d243a8b4c5e2401f2a3a6fbc8147ae5b7ea71014"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "tdd",
+						"origin": "factory",
+						"digest": "e40a9b9e45219555cb06ff82133d74748811f35ae92b54abb2b1f0eed085337d"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					},
+					{
+						"kind": "skill",
+						"name": "implement",
+						"origin": "factory",
+						"digest": "c84861cf6c9e4041c2e76d663331b44610068f5607dac3d75a35c70e080bab97"
+					},
+					{
+						"kind": "skill",
+						"name": "diagnosing-bugs",
+						"origin": "factory",
+						"digest": "033cd47ca2199a39f966f54bbb1de67ae1b667fdf9311c2b6ef36b6f2489bb0e"
+					}
+				],
+				"instructionsDigest": "4ebff4aae6839b20a32c88175438b7d67e9f7e761cd6a7af83d850b3bc65d8c3",
+				"promptDigest": "c3c8b84f38e3d367067be8c945c16300fa32c0b44341df2536d0dcfff79be755",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:26.949Z",
+				"event": "released",
+				"id": "run:actions-5-1:released",
+				"runId": "actions-5-1",
+				"from": "in-progress",
+				"to": "ready-for-agent"
+			},
+			{
+				"runId": "actions-5-1",
+				"outcome": "infrastructure-failure",
+				"usage": "unknown",
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:26.949Z",
+				"detail": "The run crashed"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:26.980Z",
+				"event": "claimed",
+				"id": "claim:actions-6-1",
+				"runId": "actions-6-1",
+				"from": "ready-for-agent",
+				"to": "in-progress"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:26.996Z",
+				"runId": "actions-6-1",
+				"task": "implement",
+				"agent": "typescript",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"edit-files",
+					"run-tests",
+					"propose-tickets"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"runtimeSeconds": 4500
+				},
+				"revision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "typescript",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "699d8f8110b6b16dcaabf593d243a8b4c5e2401f2a3a6fbc8147ae5b7ea71014"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "tdd",
+						"origin": "factory",
+						"digest": "e40a9b9e45219555cb06ff82133d74748811f35ae92b54abb2b1f0eed085337d"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					},
+					{
+						"kind": "skill",
+						"name": "implement",
+						"origin": "factory",
+						"digest": "c84861cf6c9e4041c2e76d663331b44610068f5607dac3d75a35c70e080bab97"
+					},
+					{
+						"kind": "skill",
+						"name": "diagnosing-bugs",
+						"origin": "factory",
+						"digest": "033cd47ca2199a39f966f54bbb1de67ae1b667fdf9311c2b6ef36b6f2489bb0e"
+					}
+				],
+				"instructionsDigest": "4ebff4aae6839b20a32c88175438b7d67e9f7e761cd6a7af83d850b3bc65d8c3",
+				"promptDigest": "c3c8b84f38e3d367067be8c945c16300fa32c0b44341df2536d0dcfff79be755",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:27.656Z",
+				"event": "published",
+				"id": "run:actions-6-1:published",
+				"runId": "actions-6-1",
+				"from": "in-progress",
+				"to": "in-review",
+				"pullRequest": 1028,
+				"revision": "4112e3038b78a09f96ced5e7b6f1033229e7fa65"
+			},
+			{
+				"runId": "actions-6-1",
+				"outcome": "succeeded",
+				"usage": {
+					"tokens": 10,
+					"requests": 1,
+					"aiCost": 0.1,
+					"infrastructureCost": 0,
+					"generatedTickets": 0
+				},
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:27.656Z"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:27.691Z",
+				"event": "reviewed",
+				"id": "checks:d28dbbbbf4a1002b:5",
+				"from": "in-review",
+				"to": "needs-rework",
+				"pullRequest": 1028,
+				"revision": "4112e3038b78a09f96ced5e7b6f1033229e7fa65",
+				"detail": "changes-requested"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:27.725Z",
+				"event": "claimed",
+				"id": "claim:actions-8-1",
+				"runId": "actions-8-1",
+				"from": "needs-rework",
+				"to": "in-progress",
+				"pullRequest": 1028,
+				"revision": "4112e3038b78a09f96ced5e7b6f1033229e7fa65"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:27.740Z",
+				"runId": "actions-8-1",
+				"task": "rework",
+				"agent": "typescript",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"edit-files",
+					"run-tests",
+					"propose-tickets"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"runtimeSeconds": 4500
+				},
+				"revision": "4112e3038b78a09f96ced5e7b6f1033229e7fa65",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "typescript",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "699d8f8110b6b16dcaabf593d243a8b4c5e2401f2a3a6fbc8147ae5b7ea71014"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "tdd",
+						"origin": "factory",
+						"digest": "e40a9b9e45219555cb06ff82133d74748811f35ae92b54abb2b1f0eed085337d"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					},
+					{
+						"kind": "skill",
+						"name": "implement",
+						"origin": "factory",
+						"digest": "c84861cf6c9e4041c2e76d663331b44610068f5607dac3d75a35c70e080bab97"
+					},
+					{
+						"kind": "skill",
+						"name": "diagnosing-bugs",
+						"origin": "factory",
+						"digest": "033cd47ca2199a39f966f54bbb1de67ae1b667fdf9311c2b6ef36b6f2489bb0e"
+					}
+				],
+				"instructionsDigest": "e7452bc2d039c7d1d5f2e8986578dd5a03b52a56a7fe3da11bd119acc66c1afa",
+				"promptDigest": "bdccb8e4b813536a59241f0de05193af8f423adfda43984d6d879aff64781aaa",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:28.504Z",
+				"event": "published",
+				"id": "run:actions-8-1:published",
+				"runId": "actions-8-1",
+				"from": "in-progress",
+				"to": "in-review",
+				"pullRequest": 1028,
+				"revision": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded"
+			},
+			{
+				"runId": "actions-8-1",
+				"outcome": "succeeded",
+				"usage": {
+					"tokens": 10,
+					"requests": 1,
+					"aiCost": 0.1,
+					"infrastructureCost": 0,
+					"generatedTickets": 0
+				},
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:28.504Z"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:28.536Z",
+				"event": "review-claimed",
+				"id": "claim:actions-9-1/reviewer",
+				"runId": "actions-9-1/reviewer",
+				"from": "in-review",
+				"to": "in-review",
+				"revision": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:28.536Z",
+				"event": "review-claimed",
+				"id": "claim:actions-9-1/security",
+				"runId": "actions-9-1/security",
+				"from": "in-review",
+				"to": "in-review",
+				"revision": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:28.557Z",
+				"runId": "actions-9-1/reviewer",
+				"task": "review",
+				"agent": "reviewer",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"run-tests",
+					"propose-tickets",
+					"recommend-approval"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"runtimeSeconds": 4500
+				},
+				"revision": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "reviewer",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "353114db330c08c116de75c38e0307cea2ffbf0884e67548d4362cd0ad046874"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "pr",
+						"origin": "factory",
+						"digest": "de0b065444ffefc1fcecab369c780f759cee0a51269306a8aa92d031d327c7e8"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					}
+				],
+				"instructionsDigest": "fc8a7f7d616f4fb8e748fa27e0a403b8c0b28d6d0cfc8475642345a2a7e751f1",
+				"promptDigest": "c1c92fb9a3efc39bf6a79a1c1e7681cd265857946cedae6fccb33349e39d48e5",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:28.557Z",
+				"runId": "actions-9-1/security",
+				"task": "review",
+				"agent": "security",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"run-tests",
+					"propose-tickets",
+					"recommend-approval"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"runtimeSeconds": 4500
+				},
+				"revision": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "security",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "b5f25d0c713007b52c989f20a3d3e471ec9875e60f96e3273245c4a5df65af18"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					}
+				],
+				"instructionsDigest": "5f71dbcbdfe4719e8224b228374a28e22a193e1797d294e24e2fde02cb888356",
+				"promptDigest": "c1c92fb9a3efc39bf6a79a1c1e7681cd265857946cedae6fccb33349e39d48e5",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"runId": "actions-9-1/reviewer",
+				"outcome": "succeeded",
+				"usage": {
+					"tokens": 10,
+					"requests": 1,
+					"aiCost": 0.1,
+					"infrastructureCost": 0,
+					"generatedTickets": 0
+				},
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:29.022Z"
+			},
+			{
+				"runId": "actions-9-1/security",
+				"outcome": "succeeded",
+				"usage": {
+					"tokens": 10,
+					"requests": 1,
+					"aiCost": 0.1,
+					"infrastructureCost": 0,
+					"generatedTickets": 0
+				},
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:29.026Z"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:29.034Z",
+				"event": "reviewed",
+				"id": "review:4949ea3b1d6f0743:8",
+				"from": "in-review",
+				"to": "needs-rework",
+				"pullRequest": 1028,
+				"revision": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded",
+				"detail": "changes-requested"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:29.064Z",
+				"event": "claimed",
+				"id": "claim:actions-10-1",
+				"runId": "actions-10-1",
+				"from": "needs-rework",
+				"to": "in-progress",
+				"pullRequest": 1028,
+				"revision": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:29.079Z",
+				"runId": "actions-10-1",
+				"task": "rework",
+				"agent": "typescript",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"edit-files",
+					"run-tests",
+					"propose-tickets"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"runtimeSeconds": 4500
+				},
+				"revision": "75a598b9ea3dedf96d0c80cc2f285f28c0598ded",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "typescript",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "699d8f8110b6b16dcaabf593d243a8b4c5e2401f2a3a6fbc8147ae5b7ea71014"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "tdd",
+						"origin": "factory",
+						"digest": "e40a9b9e45219555cb06ff82133d74748811f35ae92b54abb2b1f0eed085337d"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					},
+					{
+						"kind": "skill",
+						"name": "implement",
+						"origin": "factory",
+						"digest": "c84861cf6c9e4041c2e76d663331b44610068f5607dac3d75a35c70e080bab97"
+					},
+					{
+						"kind": "skill",
+						"name": "diagnosing-bugs",
+						"origin": "factory",
+						"digest": "033cd47ca2199a39f966f54bbb1de67ae1b667fdf9311c2b6ef36b6f2489bb0e"
+					}
+				],
+				"instructionsDigest": "e7452bc2d039c7d1d5f2e8986578dd5a03b52a56a7fe3da11bd119acc66c1afa",
+				"promptDigest": "4bd4e431af7af25fac3b688e419a198087527d69dd58e4cf6214f5f18f2f3221",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:29.881Z",
+				"event": "published",
+				"id": "run:actions-10-1:published",
+				"runId": "actions-10-1",
+				"from": "in-progress",
+				"to": "in-review",
+				"pullRequest": 1028,
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6"
+			},
+			{
+				"runId": "actions-10-1",
+				"outcome": "succeeded",
+				"usage": {
+					"tokens": 10,
+					"requests": 1,
+					"aiCost": 0.1,
+					"infrastructureCost": 0,
+					"generatedTickets": 0
+				},
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:29.881Z"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:29.912Z",
+				"event": "review-claimed",
+				"id": "claim:actions-11-1/reviewer",
+				"runId": "actions-11-1/reviewer",
+				"from": "in-review",
+				"to": "in-review",
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:29.912Z",
+				"event": "review-claimed",
+				"id": "claim:actions-11-1/security",
+				"runId": "actions-11-1/security",
+				"from": "in-review",
+				"to": "in-review",
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:29.933Z",
+				"runId": "actions-11-1/reviewer",
+				"task": "review",
+				"agent": "reviewer",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"run-tests",
+					"propose-tickets",
+					"recommend-approval"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"runtimeSeconds": 4500
+				},
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "reviewer",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "353114db330c08c116de75c38e0307cea2ffbf0884e67548d4362cd0ad046874"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "pr",
+						"origin": "factory",
+						"digest": "de0b065444ffefc1fcecab369c780f759cee0a51269306a8aa92d031d327c7e8"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					}
+				],
+				"instructionsDigest": "fc8a7f7d616f4fb8e748fa27e0a403b8c0b28d6d0cfc8475642345a2a7e751f1",
+				"promptDigest": "c2658b2bbb8cd8bf396ea79a2438bf255d2cf0924c1f95688c87d3a3abd128ac",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:29.933Z",
+				"runId": "actions-11-1/security",
+				"task": "review",
+				"agent": "security",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"run-tests",
+					"propose-tickets",
+					"recommend-approval"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"runtimeSeconds": 4500
+				},
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "security",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "b5f25d0c713007b52c989f20a3d3e471ec9875e60f96e3273245c4a5df65af18"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					}
+				],
+				"instructionsDigest": "5f71dbcbdfe4719e8224b228374a28e22a193e1797d294e24e2fde02cb888356",
+				"promptDigest": "c2658b2bbb8cd8bf396ea79a2438bf255d2cf0924c1f95688c87d3a3abd128ac",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"runId": "actions-11-1/reviewer",
+				"outcome": "succeeded",
+				"usage": {
+					"tokens": 10,
+					"requests": 1,
+					"aiCost": 0.1,
+					"infrastructureCost": 0,
+					"generatedTickets": 0
+				},
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:30.472Z"
+			},
+			{
+				"runId": "actions-11-1/security",
+				"outcome": "succeeded",
+				"usage": {
+					"tokens": 10,
+					"requests": 1,
+					"aiCost": 0.1,
+					"infrastructureCost": 0,
+					"generatedTickets": 0
+				},
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:30.475Z"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:30.483Z",
+				"event": "reviewed",
+				"id": "review:582a45151558271a:11",
+				"from": "in-review",
+				"to": "needs-approval",
+				"pullRequest": 1028,
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+				"detail": "approved"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:30.576Z",
+				"event": "approved",
+				"id": "recovered:12",
+				"by": "owner",
+				"from": "needs-approval",
+				"to": "ready-to-merge",
+				"pullRequest": 1028,
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:30.612Z",
+				"event": "merged",
+				"id": "recovered:13",
+				"by": "owner",
+				"from": "ready-to-merge",
+				"to": "verifying",
+				"pullRequest": 1028,
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+				"mergeCommit": "2a152e643c75ba756ae14ace1133fb721da42c18"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:30.645Z",
+				"event": "verified",
+				"id": "verify:actions-16-1",
+				"from": "verifying",
+				"to": "completed",
+				"pullRequest": 1028,
+				"revision": "04ea3476b0230da3970f8ec1632e1490203c67d6",
+				"mergeCommit": "2a152e643c75ba756ae14ace1133fb721da42c18",
+				"detail": "passed"
+			}
+		]
+	},
+	"ledger.json": {
+		"version": 1,
+		"ledger": {
+			"runs": [
+				{
+					"runId": "actions-5-1",
+					"ticket": 7,
+					"role": "implementer",
+					"agent": "typescript",
+					"at": "2027-01-02T00:04:26.766Z",
+					"until": "2027-01-02T02:54:26.766Z",
+					"limits": {
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "infrastructure-failure",
+						"usage": "unknown",
+						"at": "2027-01-02T00:04:26.948Z"
+					}
+				},
+				{
+					"runId": "actions-6-1",
+					"ticket": 7,
+					"role": "implementer",
+					"agent": "typescript",
+					"at": "2027-01-02T00:04:26.980Z",
+					"until": "2027-01-02T02:54:26.980Z",
+					"limits": {
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "succeeded",
+						"usage": {
+							"tokens": 10,
+							"requests": 1,
+							"aiCost": 0.1,
+							"infrastructureCost": 0,
+							"generatedTickets": 0
+						},
+						"reviewRejected": true,
+						"at": "2027-01-02T00:04:27.655Z"
+					}
+				},
+				{
+					"runId": "actions-8-1",
+					"ticket": 7,
+					"role": "implementer",
+					"agent": "typescript",
+					"at": "2027-01-02T00:04:27.725Z",
+					"until": "2027-01-02T02:54:27.725Z",
+					"limits": {
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "succeeded",
+						"usage": {
+							"tokens": 10,
+							"requests": 1,
+							"aiCost": 0.1,
+							"infrastructureCost": 0,
+							"generatedTickets": 0
+						},
+						"reviewRejected": true,
+						"at": "2027-01-02T00:04:28.504Z"
+					}
+				},
+				{
+					"runId": "actions-9-1/reviewer",
+					"ticket": 7,
+					"role": "reviewer",
+					"agent": "reviewer",
+					"at": "2027-01-02T00:04:28.536Z",
+					"until": "2027-01-02T02:54:28.536Z",
+					"limits": {
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "succeeded",
+						"usage": {
+							"tokens": 10,
+							"requests": 1,
+							"aiCost": 0.1,
+							"infrastructureCost": 0,
+							"generatedTickets": 0
+						},
+						"at": "2027-01-02T00:04:29.022Z"
+					}
+				},
+				{
+					"runId": "actions-9-1/security",
+					"ticket": 7,
+					"role": "reviewer",
+					"agent": "security",
+					"at": "2027-01-02T00:04:28.536Z",
+					"until": "2027-01-02T02:54:28.536Z",
+					"limits": {
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "succeeded",
+						"usage": {
+							"tokens": 10,
+							"requests": 1,
+							"aiCost": 0.1,
+							"infrastructureCost": 0,
+							"generatedTickets": 0
+						},
+						"at": "2027-01-02T00:04:29.026Z"
+					}
+				},
+				{
+					"runId": "actions-10-1",
+					"ticket": 7,
+					"role": "implementer",
+					"agent": "typescript",
+					"at": "2027-01-02T00:04:29.064Z",
+					"until": "2027-01-02T02:54:29.064Z",
+					"limits": {
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "succeeded",
+						"usage": {
+							"tokens": 10,
+							"requests": 1,
+							"aiCost": 0.1,
+							"infrastructureCost": 0,
+							"generatedTickets": 0
+						},
+						"at": "2027-01-02T00:04:29.880Z"
+					}
+				},
+				{
+					"runId": "actions-11-1/reviewer",
+					"ticket": 7,
+					"role": "reviewer",
+					"agent": "reviewer",
+					"at": "2027-01-02T00:04:29.912Z",
+					"until": "2027-01-02T02:54:29.912Z",
+					"limits": {
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "succeeded",
+						"usage": {
+							"tokens": 10,
+							"requests": 1,
+							"aiCost": 0.1,
+							"infrastructureCost": 0,
+							"generatedTickets": 0
+						},
+						"at": "2027-01-02T00:04:30.472Z"
+					}
+				},
+				{
+					"runId": "actions-11-1/security",
+					"ticket": 7,
+					"role": "reviewer",
+					"agent": "security",
+					"at": "2027-01-02T00:04:29.912Z",
+					"until": "2027-01-02T02:54:29.912Z",
+					"limits": {
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "succeeded",
+						"usage": {
+							"tokens": 10,
+							"requests": 1,
+							"aiCost": 0.1,
+							"infrastructureCost": 0,
+							"generatedTickets": 0
+						},
+						"at": "2027-01-02T00:04:30.475Z"
+					}
+				},
+				{
+					"runId": "actions-19-1",
+					"ticket": 8,
+					"role": "implementer",
+					"agent": "typescript",
+					"at": "2027-01-02T00:04:30.736Z",
+					"until": "2027-01-02T02:54:30.736Z",
+					"limits": {
+						"aiCost": 5,
+						"runtimeSeconds": 4500
+					},
+					"settled": {
+						"outcome": "rejected",
+						"usage": {
+							"tokens": 10,
+							"requests": 1,
+							"aiCost": 9,
+							"infrastructureCost": 0,
+							"generatedTickets": 0
+						},
+						"at": "2027-01-02T00:04:31.142Z"
+					}
+				}
+			]
+		}
+	},
+	"operations.json": {
+		"problems": [
+			{
+				"breaker": "failedImplementations",
+				"at": "2027-01-02T00:04:31.142Z",
+				"ticket": 8,
+				"detail": "It used up the money it was given"
+			}
+		],
+		"pauses": [],
+		"version": 1
+	},
+	"audit/8.json": {
+		"version": 1,
+		"ticket": 8,
+		"entries": [
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:30.708Z",
+				"event": "triaged",
+				"id": "triage:actions-18-1",
+				"by": "owner",
+				"from": "needs-triage",
+				"to": "ready-for-agent"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:30.736Z",
+				"event": "claimed",
+				"id": "claim:actions-19-1",
+				"runId": "actions-19-1",
+				"from": "ready-for-agent",
+				"to": "in-progress"
+			},
+			{
+				"type": "run-started",
+				"at": "2027-01-02T00:04:30.750Z",
+				"runId": "actions-19-1",
+				"task": "implement",
+				"agent": "typescript",
+				"initiator": "owner",
+				"permissions": [
+					"read-source",
+					"edit-files",
+					"run-tests",
+					"propose-tickets"
+				],
+				"provider": "claude-code",
+				"limits": {
+					"aiCost": 5,
+					"runtimeSeconds": 4500
+				},
+				"revision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"projectRevision": "501f217c0cfb2bbdb9bf2505f09ecea67748f459",
+				"factoryRevision": "ffffffffffffffffffffffffffffffffffffffff",
+				"skillsRevision": "558baad362af1352fb24c7998d758ba15ed8d581",
+				"sources": [
+					{
+						"kind": "agent",
+						"name": "typescript",
+						"origin": "factory",
+						"version": "0.1.0",
+						"digest": "699d8f8110b6b16dcaabf593d243a8b4c5e2401f2a3a6fbc8147ae5b7ea71014"
+					},
+					{
+						"kind": "guidance",
+						"name": "AGENTS.md",
+						"origin": "project",
+						"digest": "421875a281677dff1d5c156553932c302a3aafca9dedae370e3715e7dd116510"
+					},
+					{
+						"kind": "skill",
+						"name": "codebase-design",
+						"origin": "factory",
+						"digest": "f915ed4372f275ada8dd5d8faf95a19836f72328a6afd110734084d3a30e7c07"
+					},
+					{
+						"kind": "skill",
+						"name": "tdd",
+						"origin": "factory",
+						"digest": "e40a9b9e45219555cb06ff82133d74748811f35ae92b54abb2b1f0eed085337d"
+					},
+					{
+						"kind": "skill",
+						"name": "code-review",
+						"origin": "factory",
+						"digest": "596cb16535662d9d0ae5f11918f8d06a674db16efa8f2d26d5f141019b274e39"
+					},
+					{
+						"kind": "skill",
+						"name": "implement",
+						"origin": "factory",
+						"digest": "c84861cf6c9e4041c2e76d663331b44610068f5607dac3d75a35c70e080bab97"
+					},
+					{
+						"kind": "skill",
+						"name": "diagnosing-bugs",
+						"origin": "factory",
+						"digest": "033cd47ca2199a39f966f54bbb1de67ae1b667fdf9311c2b6ef36b6f2489bb0e"
+					}
+				],
+				"instructionsDigest": "4ebff4aae6839b20a32c88175438b7d67e9f7e761cd6a7af83d850b3bc65d8c3",
+				"promptDigest": "ec7539f73034ef1d251662e641a2a3ff89a61e05f01f195e231289507ea30d87",
+				"contentDigest": "1444f3e801638b247ca2edb4d20fb3b6eff41971161f0978d87be431275957ec"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:31.142Z",
+				"event": "failed",
+				"id": "run:actions-19-1:failed",
+				"runId": "actions-19-1",
+				"from": "in-progress",
+				"to": "ready-for-agent"
+			},
+			{
+				"runId": "actions-19-1",
+				"outcome": "rejected",
+				"usage": {
+					"tokens": 10,
+					"requests": 1,
+					"aiCost": 9,
+					"infrastructureCost": 0,
+					"generatedTickets": 0
+				},
+				"type": "run-ended",
+				"at": "2027-01-02T00:04:31.142Z",
+				"detail": "It used up the money it was given"
+			},
+			{
+				"type": "event",
+				"at": "2027-01-02T00:04:31.174Z",
+				"event": "escalated",
+				"id": "claim-refused:actions-20-1",
+				"from": "ready-for-agent",
+				"to": "ready-for-human",
+				"detail": "This ticket reached its limit of $5.00 (`maxCostPerTicket`). Its runs reported $9.00. To go on, raise the limit in `.factory/config.yml` and add `ready-for-agent` again yourself."
+			}
+		]
+	}
+}
