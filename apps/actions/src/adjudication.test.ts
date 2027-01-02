@@ -710,3 +710,23 @@ it("may be asked again after a person had the ticket", async () => {
 	await world.settle();
 	expect(world.labels()).toEqual(["ready-to-merge"]);
 });
+
+it("gives both sides all their rounds again after a person had the ticket", async () => {
+	const again = [disputed(1), reviewed(finding)];
+	const world = await published(
+		[
+			...standoff,
+			...again,
+			decided("undecided"),
+			...again,
+			corrected(),
+			...passed,
+		],
+		{ ...settling, budgets: { maxDisagreementRounds: 2, maxAttempts: 9 } },
+	);
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-for-human"]);
+	await world.run(world.authorize());
+	await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+});

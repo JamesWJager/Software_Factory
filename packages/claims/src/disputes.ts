@@ -279,9 +279,10 @@ export function afterReview(
 					: answer,
 			),
 		};
-	const isUndecided = decisions.some(
-		(found) => found?.decision === "undecided",
-	);
+	// Once a person had the ticket, an old answer no longer shortens anything.
+	const isUndecided =
+		hasDecided(document) &&
+		decisions.some((found) => found?.decision === "undecided");
 	// The change goes back whatever comes of the dispute, which nobody was asked
 	// to settle yet. Its next commit gets new reviews.
 	if (isByChecks && contested.length && config.adjudication && !isUndecided)

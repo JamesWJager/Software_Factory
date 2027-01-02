@@ -158,11 +158,11 @@ Some disputes do not end: the author stands by the change, and the reviewer by t
 
 The review App puts the decision and its reasons on the pull request. The check `Factory / review` names who decided, and [the audit record](security.md#audit-records) keeps it.
 
-- **It decides only about these findings.** Failed checks, [protected changes](security.md#profiles), somebody who asks for changes and every other finding count as before. If a check fails while it decides, the decision is recorded and the change still goes back. If one fails before that, the author corrects it first, and nobody is asked yet.
+- **It decides only about these findings.** Failed checks, [protected changes](security.md#profiles), somebody who asks for changes and every other finding count as before. If a check fails while it decides, the decision is recorded, and the change still goes back or to a person. If one fails before that, the author corrects it first, and nobody is asked yet.
 - **Critical findings and those of the security review go to a person.** No agent can set one aside. If one of them is part of the dispute, a person gets all of it. The same happens with more than 10 findings, and with one by an agent that left the team.
-- **Only what was disputed:** the finding has to be one that the author answered and the reviewer then repeated. The same words show that, and so does the same line while the commit is the same and the reviewer names nothing else there. Any other finding, also in the same file, goes to the author first.
+- **Only what was disputed:** the finding has to be one that the author answered and the reviewer then repeated. The same words show that, and so does the same line while the commit is the same and the reviewer names only one problem to fix there. Any other finding, also in the same file, goes to the author first.
 - **It covers one commit and one version of the ticket's words.** A new commit gets all its reviews again. The reviewers learn what was decided and why, but what they find counts.
-- **It decides once.** If the author and a reviewer disagree again later, a person decides. After a person handed the ticket back, an agent can be asked once more, but not about the same finding on the same commit.
+- **It decides once.** If the author and a reviewer disagree again later, a person decides. After a person handed the ticket back, an agent can be asked once more, but not on a commit about which one has decided.
 - **When nothing comes of it:** it is tried again. After three times in a row, a human has to look.
 - **A conflict with the default branch** is no finding, so nobody disputes it or decides about it.
 
