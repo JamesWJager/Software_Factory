@@ -2,17 +2,44 @@
 	"version": 1,
 	"record": {
 		"ticket": 100,
-		"state": "in-review",
+		"state": "needs-approval",
 		"pullRequest": 117,
 		"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
 		"authorizedBy": "JamesWJager",
 		"handled": [
 			"triage:actions-53329571121-1",
 			"claim:actions-53329644385-1",
-			"run:actions-53329644385-1:published"
+			"run:actions-53329644385-1:published",
+			"review:585b26a154780548:3"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "ce76b346c25a1b17-0",
+			"operation": {
+				"type": "set-state",
+				"state": "needs-approval"
+			},
+			"at": "2027-01-02T17:32:40.229Z"
+		},
+		{
+			"id": "ce76b346c25a1b17-1",
+			"operation": {
+				"type": "request-approval",
+				"head": "86434c34c60b7089694f21a9a75af885d30ae94b"
+			},
+			"at": "2027-01-02T17:32:40.229Z"
+		},
+		{
+			"id": "ce76b346c25a1b17-2",
+			"operation": {
+				"type": "set-gate",
+				"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
+				"state": "needs-approval"
+			},
+			"at": "2027-01-02T17:32:40.229Z"
+		}
+	],
 	"authorized": {
 		"grant": "41563202891",
 		"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
@@ -97,10 +124,7 @@
 		"agent": "general"
 	},
 	"answers": [],
-	"waiting": {
-		"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
-		"since": "2027-01-02T17:17:14.600Z"
-	},
+	"judgedUnder": "eebf94324b38240ce37ccd35c01c31c4665e06134a8b7da132f7f8e56f0f3924",
 	"scheduled": {
 		"operation": {
 			"type": "schedule",

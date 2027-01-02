@@ -358,6 +358,17 @@
 			"estimated": true,
 			"type": "run-ended",
 			"at": "2027-01-02T17:32:23.005Z"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-02T17:32:40.229Z",
+			"event": "reviewed",
+			"id": "review:585b26a154780548:3",
+			"from": "in-review",
+			"to": "needs-approval",
+			"pullRequest": 117,
+			"revision": "86434c34c60b7089694f21a9a75af885d30ae94b",
+			"detail": "approved"
 		}
 	]
 }
