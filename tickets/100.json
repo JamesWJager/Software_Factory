@@ -2,18 +2,46 @@
 	"version": 1,
 	"record": {
 		"ticket": 100,
-		"state": "needs-approval",
+		"state": "verifying",
 		"pullRequest": 117,
 		"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
+		"mergeCommit": "aeb3498e9dc6cfec68853b4da5c441cf7b77dd9d",
 		"authorizedBy": "JamesWJager",
 		"handled": [
 			"triage:actions-53329571121-1",
 			"claim:actions-53329644385-1",
 			"run:actions-53329644385-1:published",
-			"review:585b26a154780548:3"
+			"review:585b26a154780548:3",
+			"recovered:4"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "35fc463a136877d1-0",
+			"operation": {
+				"type": "set-state",
+				"state": "verifying"
+			},
+			"at": "2027-01-02T17:35:20.656Z"
+		},
+		{
+			"id": "35fc463a136877d1-1",
+			"operation": {
+				"type": "schedule",
+				"task": "verify",
+				"head": "aeb3498e9dc6cfec68853b4da5c441cf7b77dd9d"
+			},
+			"at": "2027-01-02T17:35:20.656Z"
+		},
+		{
+			"id": "35fc463a136877d1-2",
+			"operation": {
+				"type": "notify-owner",
+				"reason": "merged-before-ready"
+			},
+			"at": "2027-01-02T17:35:20.656Z"
+		}
+	],
 	"authorized": {
 		"grant": "41563202891",
 		"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
