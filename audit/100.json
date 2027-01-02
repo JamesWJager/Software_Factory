@@ -330,6 +330,20 @@
 			"estimated": true,
 			"type": "run-ended",
 			"at": "2027-01-02T17:32:02.010Z"
+		},
+		{
+			"runId": "actions-53331548296-1/security",
+			"outcome": "succeeded",
+			"usage": {
+				"tokens": 396455,
+				"requests": 10,
+				"aiCost": 0.29502039999999996,
+				"infrastructureCost": 0,
+				"generatedTickets": 0
+			},
+			"estimated": true,
+			"type": "run-ended",
+			"at": "2027-01-02T17:32:13.033Z"
 		}
 	]
 }

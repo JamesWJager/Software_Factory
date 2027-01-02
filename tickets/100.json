@@ -12,7 +12,15 @@
 			"run:actions-53329644385-1:published"
 		]
 	},
-	"pending": [],
+	"pending": [
+		{
+			"id": "cost-bccd5b2c173a6900",
+			"operation": {
+				"type": "show-cost"
+			},
+			"at": "2027-01-02T17:32:13.033Z"
+		}
+	],
 	"authorized": {
 		"grant": "41563202891",
 		"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
@@ -55,7 +63,21 @@
 			"runId": "actions-53331548296-1/security",
 			"agent": "security",
 			"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
-			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44"
+			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44",
+			"result": {
+				"at": "2027-01-02T17:32:13.033Z",
+				"summary": "The change posts one comment per commit on a finished pull request that conflicts with the default branch, where people merge and pull requests need not be up to date. It starts no agent. From reading the code I trust it: nothing I found blocks the merge, though I could not run it.\n\n**What I checked**\n- The comment is posted only for open pull requests that the factory's records show as `ready-to-merge` or `needs-approval`, at the same commit.\n- Nothing is said while GitHub has no answer on the conflict.\n- A hidden marker per commit, matched only on the factory's own comments, prevents repeats. Another user cannot suppress the comment by copying the marker.\n- The text contains no content that a ticket or pull request author controls.\n- Projects with `requireUpToDate` on, or with `pullRequests.mergeInto` at level 4, are skipped.\n- A failure on one pull request does not stop the others.\n- Both documents named in the ticket describe the comment.\n\n**What I could not check**\n- Neither the new tests nor `pnpm check` ran, because the dependencies are not installed here.\n- Nothing was tried against real GitHub.",
+				"findings": [
+					{
+						"severity": "minor",
+						"path": "docs/ticket-lifecycle.md",
+						"line": 283,
+						"problem": "The text promises that a new commit which conflicts again gets its own comment once it is finished. In a project whose required checks run on `pull_request`, such a commit may never finish. Someone can push to an already conflicting pull request without resolving the conflict. GitHub then starts no `pull_request` workflows for that commit, so it does not become `ready-to-merge` or `needs-approval`, and no new comment appears.",
+						"evidence": "`tellConflicts` in `packages/pipeline/src/conflicts.ts` skips every state other than `ready-to-merge` and `needs-approval`. GitHub's documentation says that `pull_request` workflows do not run while a pull request has a merge conflict. The test for a second conflicting commit passes through `world.settle()` with fake checks, so it does not cover this. The change description names this limit, but the project documentation does not.",
+						"expected": "The document should say that a newly pushed commit which still conflicts may get no comment, because its checks do not run. Covering that case in the code could be a separate ticket."
+					}
+				]
+			}
 		},
 		{
 			"runId": "actions-53331548296-1/typescript",
