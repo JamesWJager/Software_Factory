@@ -4,7 +4,7 @@ import { type HeldBack, unlessHeldBack } from "../../switches/src/index.js";
 import { auditText, type MergeOutcome, switchBehind } from "./audit.js";
 import {
 	change,
-	hasOpenConflict,
+	conflictOf,
 	known,
 	load,
 	loadLine,
@@ -139,7 +139,7 @@ export function mergeKeeper(options: {
 					isMerged: !isCurrent || mergeCommit !== undefined,
 					isOver: isOver || !isCurrent,
 					waitsForChecks: waiting !== undefined && waiting.head === head,
-					hasConflict: hasOpenConflict(document),
+					hasConflict: conflictOf(document.updates, head) !== undefined,
 				});
 			} catch (error) {
 				unlessHeldBack(error);
@@ -548,9 +548,10 @@ export function mergeKeeper(options: {
 			),
 		};
 	}
-	const refusalOf = ({ head, onto }: Merging, why: string) => ({
-		...{ head, onto, at: now().toISOString(), why: auditText(why) },
-	});
+	const refusalOf = ({ head, onto }: Merging, why: string) => {
+		const at = now().toISOString();
+		return { head, onto, at, why: auditText(why) };
+	};
 
 	const ended = (
 		document: TicketDocument,

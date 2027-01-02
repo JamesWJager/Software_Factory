@@ -59,7 +59,6 @@ import {
 	change,
 	type Decide,
 	type Decision,
-	hasOpenConflict,
 	known,
 	load,
 	loadLine,
@@ -87,7 +86,7 @@ import type {
 } from "./ports.js";
 
 export type { RunDescription } from "./audit.js";
-export type { Answer, Review } from "./documents.js";
+export { type Answer, conflictOf, type Review } from "./documents.js";
 export {
 	byTurn,
 	type Eligible,
@@ -1742,6 +1741,9 @@ export function ticketOrchestrator(options: {
 		lineIn(snapshot ?? (await store.snapshot()));
 	async function lineIn(snapshot: Snapshot) {
 		const isPaused = pauseOf(await loadOperations(snapshot), "merge");
+		// Nobody knows when an agent starts, or how often it has to. Where the
+		// factory merges, the others go on meanwhile.
+		const holding = mergeTarget(config) ? ["in-review"] : inProgress;
 		const line: InLine[] = [];
 		const problems: { ticket: number; message: string }[] = [];
 		for (const ticket of ticketsIn(snapshot)) {
@@ -1765,11 +1767,7 @@ export function ticketOrchestrator(options: {
 			const isBegun = isInterrupted
 				? // One that fails again and again must not keep the others waiting.
 					now().getTime() - Date.parse(last.at) < longestUpdate
-				: updates.length > 0 &&
-					inProgress.includes(state) &&
-					// An agent can need long for a conflict. Where the factory merges,
-					// the others go on meanwhile.
-					!(mergeTarget(config) && hasOpenConflict(document));
+				: updates.length > 0 && holding.includes(state);
 			line.push({
 				...{ ticket, state, head, pullRequest, updates },
 				...{ isInterrupted, isBegun },
@@ -1844,36 +1842,51 @@ export function ticketOrchestrator(options: {
 
 	/**
 	 * Gives a commit that conflicts with this one of the default branch to its
-	 * author. It counts like an update, which it is once the author is done.
+	 * author. It counts like an update, which it is once the author is done. With
+	 * a reason why no agent can do that, a person gets it.
 	 */
 	async function returnConflict(input: {
 		ticket: number;
 		id: string;
 		head: string;
 		onto: string;
-	}) {
-		const { ticket, id, head, onto } = input;
-		const result = await update(ticket, (state) => {
+		reason?: string | undefined;
+	}): Promise<boolean> {
+		const { ticket, id, head, onto, reason } = input;
+		const isGiven = await update(ticket, (state) => {
 			const current = known(state, ticket);
-			const next = advance(current, { id, type: "conflicted", head });
 			const message = `Return the conflict of #${ticket}`;
-			if (next.result.kind !== "applied") return { message, ...next };
-			const { updates = [] } = current;
+			const { updates = [], record } = current;
+			// Somebody pushed or merged meanwhile, so it is about something old.
+			if (record.head !== head || !finished.includes(record.state))
+				return { message, result: false };
+			const next = advance(current, {
+				id,
+				...(reason === undefined
+					? { type: "conflicted", head }
+					: { type: "escalated", reason }),
+			});
+			const result = next.result.kind === "applied";
+			if (!result || reason !== undefined)
+				return { message, result, ...(result && { document: next.document }) };
 			const last = updates.at(-1);
-			const isBegun = last?.head === head;
-			const at = isBegun ? last.at : now().toISOString();
-			const entry = { at, head, onto, conflict: true as const };
+			// An update that turned into this, and not an earlier conflict.
+			const begun = last?.head === head && !last.conflict ? last : undefined;
+			const entry = {
+				at: begun?.at ?? now().toISOString(),
+				...{ head, onto, conflict: true as const },
+			};
 			return {
 				message,
-				result: next.result,
+				result,
 				document: {
 					...next.document,
-					updates: [...(isBegun ? updates.slice(0, -1) : updates), entry],
+					updates: [...(begun ? updates.slice(0, -1) : updates), entry],
 				},
 			};
 		});
 		await carryOut(ticket);
-		return result;
+		return isGiven;
 	}
 
 	/** Says since when somebody waits for the checks of a commit. */

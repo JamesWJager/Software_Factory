@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+	finding,
 	reviewed,
 	usage,
 	works,
@@ -31,6 +32,12 @@ afterEach(() => {
 		}
 });
 
+const start = async (...about: Parameters<typeof one>) => {
+	const world = await one(...about);
+	worlds.push(world);
+	return world;
+};
+
 /** What an agent makes of a conflict about `src/a.ts`. */
 const resolved = (content: string) => ({
 	edit: { "src/a.ts": content },
@@ -53,12 +60,11 @@ async function conflicting(
 	rest: object[] = [resolved("export const a = 11;\n"), ...reviews],
 	settings: object = merging,
 ) {
-	const world = await one(settings, works, [
+	const world = await start(settings, works, [
 		changing("src/3.ts"),
 		...reviews,
 		...rest,
 	] as never);
-	worlds.push(world);
 	const second = await another(world, 3);
 	const old = world.head();
 	const main = commitToMain(world, theirs);
@@ -97,8 +103,7 @@ it("gives a conflict to the agent that wrote the change, and merges the others m
 });
 
 it("says that it merges one that is behind, and checks the result", async () => {
-	const world = await one(merging, works, []);
-	worlds.push(world);
+	const world = await start(merging, works, []);
 	const { github, pull } = world;
 	const main = commitToMain(world, { "other.md": "x" });
 	await world.tell("schedule");
@@ -128,7 +133,7 @@ it("says that it merges one that is behind, and checks the result", async () => 
 });
 
 it("says nothing like that about one that is up to date", async () => {
-	const world = await one(merging, works, []);
+	const world = await start(merging, works, []);
 	const { pull } = world;
 	await world.tell("schedule");
 	expect(said(world, pull.number)[0]).not.toContain("lacks");
@@ -163,7 +168,7 @@ it("asks a person once an agent settled as many conflicts as the project allows"
 		"could not merge this commit: it and `main` changed the same lines",
 	);
 	expect(
-		comments(world, first.number).split("settled such a conflict here once"),
+		comments(world, first.number).split("had a conflict in it settled, once"),
 	).toHaveLength(2);
 });
 
@@ -225,13 +230,12 @@ it.each([
 });
 
 it("wants a new approval of a protected change after an agent settled its conflict", async () => {
-	const world = await one(merging, migration, [
+	const world = await start(merging, migration, [
 		// A third one looks at the database.
 		reviewed(),
 		resolved("export const a = 11;\n"),
 		...Array(3).fill(reviewed()),
 	]);
-	worlds.push(world);
 	const { github, pull } = world;
 	github.review(pull.number, "APPROVED", world.head());
 	commitToMain(world, theirs);
@@ -263,11 +267,10 @@ const strict = {
 };
 
 it("brings the one up to date that is next in the order of merges, and asks for no other", async () => {
-	const world = await one(strict, works, [
+	const world = await start(strict, works, [
 		changing("src/3.ts"),
 		...Array(6).fill(reviewed()),
 	]);
-	worlds.push(world);
 	const { github, pull } = world;
 	// Its ticket has the lower number, but it was ready later.
 	const second = await another(world, 3);
@@ -325,7 +328,7 @@ it("goes on with the others while an agent settles a conflict of one that has to
 });
 
 it("brings others up to date when GitHub does not take one that already is", async () => {
-	const world = await one(strict, works, [
+	const world = await start(strict, works, [
 		changing("src/3.ts"),
 		...Array(6).fill(reviewed()),
 	]);
@@ -344,4 +347,76 @@ it("brings others up to date when GitHub does not take one that already is", asy
 	}
 	expect(pull.merged).toBe(false);
 	expect(second.merged).toBe(true);
+});
+
+it("merges one of which GitHub does not say whether it is behind", async () => {
+	const world = await start(merging, works, []);
+	const { github, pull } = world;
+	const main = commitToMain(world, { "other.md": "x" });
+	github.refuse("GET", `/compare/${main}...${world.head()}`, () => ({
+		status: 500,
+		headers: {},
+		body: { message: "Server Error" },
+	}));
+	turnOn(world, true);
+	const notes = await world.tell("schedule");
+	expect(pull.merged).toBe(true);
+	expect(notes.join("\n")).toContain("Nobody knows whether #7 is behind");
+});
+
+it("brings the others up to date while nobody may correct the one that was updated", async () => {
+	const world = await start(strict, works, [
+		changing("src/3.ts"),
+		...reviews,
+		...[reviewed(finding), reviewed()],
+		...reviews,
+	]);
+	const { github } = world;
+	const second = await another(world, 3);
+	commitToMain(world, { "other.md": "x" });
+	turnOn(world, true);
+	github.variables.put("IMPLEMENTATION_ENABLED", "false");
+	for (const _ of [1, 2, 3]) {
+		await world.tell("schedule");
+		await world.settle();
+	}
+	expect(world.labels(7)).toEqual(["needs-rework"]);
+	expect(second.merged).toBe(true);
+});
+
+it.each([
+	["a person", false, "ready-for-human"],
+	["nobody, if somebody pushes at that moment", true, "in-review"],
+])("gives a conflict beside a workflow file to %s", async (_, isPushed, state) => {
+	const world = await start(merging, works, Array(4).fill(reviewed()));
+	const { github, pull } = world;
+	const files = new Map(
+		github.trees.get(github.commits.get(world.head())?.tree ?? ""),
+	);
+	files.set(".github/workflows/x.yml", {
+		mode: "100644",
+		sha: github.addBlob("on: push"),
+	});
+	const { sha } = github.addCommit(
+		github.addTree(files),
+		[world.head()],
+		"By hand",
+	);
+	github.refs.set("refs/heads/factory/ticket-7", sha);
+	await world.tell("schedule");
+	await world.settle();
+	github.review(pull.number, "APPROVED", sha);
+	commitToMain(world, theirs);
+	turnOn(world, true);
+	// The factory reads what the pull request changes to decide who can do it.
+	github.beforeNext("PUT", `/pulls/${pull.number}/merge`, async () => {
+		if (isPushed)
+			github.beforeNext("GET", `/compare/main...${sha}`, async () => {
+				world.push();
+			});
+	});
+	await world.tell("schedule");
+	expect(asked(world)).toHaveLength(1);
+	expect(world.labels()).toEqual([state]);
+	expect(world.given.some((run) => run.includes(" rework "))).toBe(false);
 });

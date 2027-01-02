@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
 import { type RunTask, runTaskSchema } from "../../execution/src/index.js";
-import { mergeTarget } from "../../policy/src/index.js";
+import { agentsSettleConflicts } from "../../policy/src/index.js";
 import { guidanceFor, withoutFrontmatter } from "../../registry/src/index.js";
 import {
 	type Correction,
@@ -143,10 +143,6 @@ const rulesForChanges = ({
 - Run the project's own checks before you finish, and say which ones ran and how they ended.
 ${rulesForWords}`;
 
-/** Whether the factory gives conflicts with the default branch to agents. */
-const canConflict = (config: ProjectConfig) =>
-	config.pullRequests?.requireUpToDate === true ||
-	mergeTarget(config) !== undefined;
 const rulesForConflicts = `- If the task says that your change conflicts with the default branch, resolve that first: understand what both sides are for, keep both, and leave none of Git's marks. Change nothing else for it. If the default branch already does what your change does, keep only the part that is missing. Git cannot mark every conflict, for example in a file that one side deleted or that is not text. Decide about those too, and name in "kept" each file in conflict that is right the way it is now. Say in your description how you settled each one. You cannot dispute a conflict.
 `;
 
@@ -157,11 +153,11 @@ ${rulesForChanges(config)}
 - Answer "completed" with a title and a description for the pull request. Give the description these sections: ${sections}. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,
 	rework: (
 		config,
-	) => `Your task is to correct a change that you proposed for one ticket. ${canConflict(config) ? "The project's checks or its reviewers found problems, or it conflicts with the default branch." : "The project's checks or its reviewers found problems."}
+	) => `Your task is to correct a change that you proposed for one ticket. ${agentsSettleConflicts(config) ? "The project's checks or its reviewers found problems, or it conflicts with the default branch." : "The project's checks or its reviewers found problems."}
 
 ${rulesForChanges(config)}
 - Your change is already applied. Correct it instead of starting again.
-${canConflict(config) ? rulesForConflicts : ""}- Settle every blocking finding: correct what it describes, wherever it occurs. The others are optional.
+${agentsSettleConflicts(config) ? rulesForConflicts : ""}- Settle every blocking finding: correct what it describes, wherever it occurs. The others are optional.
 - Make every check that failed pass. Find out why it failed, and run it yourself where you can. You cannot dispute a check.
 - If a blocking finding is wrong, leave that part and dispute the finding: give its number and what shows that it is wrong. The reviewers judge it again. A finding that is only inconvenient is not wrong.
 - Answer "completed" with a title and a description of the correction, and with your disputes. In a few sentences, say what you changed for each problem and how you tested it. Answer "disputed" if every blocking finding is wrong and nothing has to change. Answer "blocked" with the numbers of the tickets that have to come first, if the work cannot be done without them.`,

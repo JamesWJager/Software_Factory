@@ -13,20 +13,18 @@ import type { ProjectConfig } from "../../config/src/index.js";
 import { coversMerging } from "../../policy/src/index.js";
 import { unlessHeldBack } from "../../switches/src/index.js";
 import { messageOf } from "./handoff.js";
-import type { PullRequestMerger } from "./merging.js";
 import type { Reason, Standing } from "./standing.js";
+import type { BranchComparer } from "./updating.js";
 
 const named = ({ pullRequest }: { pullRequest: number | undefined }) =>
 	`pull request ${pullRequest}`;
 
 /** What only this change waits for. Nothing once it is ready to merge. */
-function ownReason({
-	state,
-	head,
-	ticket,
-	waitsForChecks,
-	hasConflict,
-}: Turn): Reason | undefined {
+function ownReason(
+	{ state, head, ticket, waitsForChecks, hasConflict }: Turn,
+	/** Whether the factory goes on with the others while an agent works. */
+	isAllowed: boolean,
+): Reason | undefined {
 	switch (state) {
 		case "ready-to-merge":
 			return undefined;
@@ -51,7 +49,7 @@ function ownReason({
 			return hasConflict
 				? {
 						what: "Conflict",
-						why: "it and the default branch changed the same lines. The agent that wrote it settles that, and then the checks and reviews run again. The others go ahead meanwhile.",
+						why: `it and the default branch changed the same lines. The agent that wrote it settles that, and then the checks and reviews run again.${isAllowed ? " The others go ahead meanwhile." : ""}`,
 					}
 				: {
 						what: "Correction",
@@ -95,8 +93,7 @@ const pause: Reason = {
 export function orderSteps(options: {
 	config: ProjectConfig;
 	factory: ReturnType<typeof ticketOrchestrator>;
-	pulls: Pick<PullRequests, "commentInPlace"> &
-		Pick<PullRequestMerger, "missing">;
+	pulls: Pick<PullRequests, "commentInPlace"> & BranchComparer;
 	standing: Standing;
 }) {
 	const { config, factory, pulls, standing } = options;
@@ -148,10 +145,17 @@ export function orderSteps(options: {
 	 * Tickets of changes that lack the latest commit of the branch. Where that
 	 * holds nothing back, only the next one matters.
 	 */
-	async function findBehind(order: Order) {
+	async function findBehind(order: Order, notes: string[]) {
 		const line = inOrder(order).slice(0, requireUpToDate ? mostListed : 1);
 		const found = await Promise.all(
-			line.map(({ head }) => pulls.missing(head).catch(() => undefined)),
+			line.map(({ head, ticket }) =>
+				pulls.missing(head).catch((error) => {
+					notes.push(
+						`Nobody knows whether #${ticket} is behind: ${messageOf(error)}`,
+					);
+					return undefined;
+				}),
+			),
 		);
 		return line.flatMap(({ ticket }, index) =>
 			found[index] === undefined ? [] : [ticket],
@@ -189,7 +193,7 @@ export function orderSteps(options: {
 		const place = line.findIndex(({ ticket }) => ticket === turn.ticket);
 		const isBehind = behind.includes(turn.ticket);
 		const reasons = [
-			ownReason(turn) ?? [],
+			ownReason(turn, isAllowed) ?? [],
 			isBehind && requireUpToDate ? outdated : [],
 			isPaused ? pause : [],
 			mergeReasons(order, turn),
@@ -259,7 +263,7 @@ export function orderSteps(options: {
 			);
 			const project =
 				isCovered && isAnyWaiting ? await projectReasons() : () => [];
-			const behind = isCovered ? await findBehind(order) : [];
+			const behind = isCovered ? await findBehind(order, notes) : [];
 			let isSettled = true;
 			for (const turn of order.turns)
 				try {

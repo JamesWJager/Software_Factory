@@ -358,7 +358,7 @@ export function pullRequests(
 		whatBecameOf,
 		missing,
 
-		async conflict({ pullRequest, head }) {
+		async conflictsWith({ pullRequest, head }) {
 			// GitHub works it out only once somebody asks.
 			for (let attempt = 0; attempt < 4; attempt++) {
 				if (attempt) await client.wait(1000 * 2 ** attempt);

@@ -150,7 +150,7 @@ const automaticMerges = (branch: string): Question => ({
 	setting: "merge-into",
 	label: "Automatic merges",
 	example: `Type ${branch} to let the factory merge, or none to merge yourself.`,
-	advice: `Level 4 alone merges nothing. This question decides whether the factory also merges its own pull requests by itself. If you allow it, nobody asks you before each merge. It merges one at a time, once the checks and reviews have passed, and looks at the result before it goes on. What needs a person's approval still waits for yours. Type ${branch} to allow it, or none to merge yourself.`,
+	advice: `Level 4 alone merges nothing. This question decides whether the factory also merges its own pull requests by itself. If you allow it, nobody asks you before each merge. It merges one at a time, once the checks and reviews have passed, and looks at the result before it goes on. If one conflicts with other merged work, an agent settles that, which costs another run and new reviews within your limits. What needs a person's approval still waits for yours. Type ${branch} to allow it, or none to merge yourself.`,
 });
 const weekStart: Question = {
 	setting: "week-starts-on",

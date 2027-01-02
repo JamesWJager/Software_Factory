@@ -11,11 +11,10 @@ import type { TicketRecord } from "../../lifecycle/src/index.js";
 import type { HeldBack, MayStart } from "../../switches/src/index.js";
 import { messageOf } from "./handoff.js";
 import { operationsForMerge, type Standing } from "./standing.js";
+import type { BranchComparer, Conflict } from "./updating.js";
 
 /** Merges pull requests of the factory, and finds out what became of it. */
-export type PullRequestMerger = {
-	/** The latest commit of the default branch, if this one does not have it. */
-	missing(head: string): Promise<string | undefined>;
+export type PullRequestMerger = BranchComparer & {
 	/** Why this is not what the factory opened for the ticket, if so. */
 	whyNotOwn(
 		record: TicketRecord,
@@ -34,7 +33,7 @@ export type PullRequestMerger = {
 	 * The latest commit of the default branch, if it and this one changed the
 	 * same lines. Nothing also while the Git host does not say.
 	 */
-	conflict(
+	conflictsWith(
 		merging: Pick<Merging, "pullRequest" | "head">,
 	): Promise<string | undefined>;
 };
@@ -55,12 +54,9 @@ export function mergeSteps(options: {
 	standing: Standing;
 	mayStart: MayStart;
 	/** Has somebody settle a conflict, and says what happens with it. */
-	correctConflict(
-		change: Pick<Merging, "ticket" | "pullRequest" | "head" | "onto">,
-		runId: string,
-	): Promise<string | undefined>;
+	settleConflict(change: Conflict, runId: string): Promise<string | undefined>;
 }) {
-	const { factory, pulls, standing, mayStart, correctConflict } = options;
+	const { factory, pulls, standing, mayStart, settleConflict } = options;
 	const { requireUpToDate = false } = options.config.pullRequests ?? {};
 	const named = ({ pullRequest }: { pullRequest: number }) =>
 		`pull request ${pullRequest}`;
@@ -83,6 +79,7 @@ export function mergeSteps(options: {
 					runId,
 					attempt > 1 || order.merging ? await factory.mergeOrder() : order,
 					attempt > 1 ? undefined : changed,
+					notes,
 				);
 				if (note !== undefined) notes.push(note);
 				if (isDone) break;
@@ -121,35 +118,43 @@ export function mergeSteps(options: {
 	async function findNext(
 		order: Order | undefined,
 		about: { onto: string; retries: number | undefined },
+		notes: string[],
 	) {
 		const behind: number[] = [];
 		for (;;) {
 			const next =
 				order && nextToMerge(order, { ...about, now: new Date(), behind });
-			const isBehind = next !== undefined && (await lacksLatest(next.head));
+			const isBehind =
+				next !== undefined &&
+				(await pulls.missing(next.head).then(
+					(latest) => latest !== undefined,
+					(error) => {
+						// GitHub itself refuses one that has to be up to date and is not.
+						notes.push(
+							`Nobody knows whether #${next.ticket} is behind: ${messageOf(error)}`,
+						);
+						return false;
+					},
+				));
 			if (!next || !isBehind || !requireUpToDate)
 				return { next, behind, isBehind };
 			behind.push(next.ticket);
 		}
 	}
-	const lacksLatest = (head: string) =>
-		pulls.missing(head).then(
-			(latest) => latest !== undefined,
-			(error) => {
-				// Whatever is wrong with it shows again before it is merged.
-				if (isLasting(error)) return false;
-				throw error;
-			},
-		);
 
 	/** Tries the one that is next. `isDone` says that no other may follow now. */
 	async function tryNext(
 		runId: string,
 		order: Order | undefined,
 		retries: number | undefined,
+		notes: string[],
 	): Promise<{ note?: string; isDone: boolean }> {
 		const { latest: onto, hasNewSettings } = await standing.latestTarget();
-		const { next, behind, isBehind } = await findNext(order, { onto, retries });
+		const { next, behind, isBehind } = await findNext(
+			order,
+			{ onto, retries },
+			notes,
+		);
 		if (!next) return { isDone: true };
 		if (hasNewSettings)
 			return {
@@ -250,8 +255,12 @@ export function mergeSteps(options: {
 					isDone: true,
 				};
 			case "refused": {
-				// Without an answer it is asked for again later, like any other.
-				const onto = await pulls.conflict(merging).catch(() => undefined);
+				const notes = [`GitHub did not merge ${named(merging)}: ${answer.why}`];
+				const onto = await pulls.conflictsWith(merging).catch((error) => {
+					// It is asked for again later, like any other.
+					notes.push(`Nobody knows whether it conflicts: ${messageOf(error)}`);
+					return undefined;
+				});
 				const why =
 					onto === undefined
 						? `GitHub said "${answer.why}"`
@@ -259,17 +268,12 @@ export function mergeSteps(options: {
 				await factory.settleMerge(merging, { kind: "refused", why }, look);
 				// Somebody may have merged or changed it at that very moment.
 				await factory.sync(ticket);
-				const next =
-					onto && (await correctConflict({ ...merging, onto }, runId));
-				return {
-					note: [
-						`GitHub did not merge ${named(merging)}: ${answer.why}`,
-						next ?? [],
-					]
-						.flat()
-						.join("\n"),
-					isDone: false,
-				};
+				if (onto !== undefined)
+					notes.push(
+						(await settleConflict({ ...merging, onto }, runId)) ??
+							`#${ticket} changed meanwhile`,
+					);
+				return { note: notes.join("\n"), isDone: false };
 			}
 		}
 	}

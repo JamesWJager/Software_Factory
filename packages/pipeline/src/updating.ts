@@ -9,10 +9,12 @@ import type { TicketRecord } from "../../lifecycle/src/index.js";
 import { authorize, coversMerging } from "../../policy/src/index.js";
 import { messageOf } from "./handoff.js";
 
-/** Brings the branch of a finished change up to date with the default branch. */
-export type BranchUpdater = {
+export type BranchComparer = {
 	/** The latest commit of the default branch, if this one does not have it. */
 	missing(head: string): Promise<string | undefined>;
+};
+/** Brings the branch of a finished change up to date with the default branch. */
+export type BranchUpdater = BranchComparer & {
 	bringUpToDate(
 		record: TicketRecord,
 		onto: string,
@@ -24,14 +26,8 @@ export type BranchUpdater = {
 /** A change, and the latest commit of the default branch that it lacks. */
 type Behind = InLine & { onto: string };
 
-/** A commit that conflicts with this one of the default branch. */
-type Conflict = Pick<Behind, "ticket" | "head" | "onto" | "pullRequest">;
-
-/** How often a change got the latest default branch, or was given back for it. */
-const countOf = (updates: InLine["updates"]) =>
-	// A person did what GitHub refused.
-	updates.filter(({ refused }) => !refused).length;
-const times = (count: number) => (count === 1 ? "once" : `${count} times`);
+/** A commit of a change that conflicts with this one of the default branch. */
+export type Conflict = Pick<Behind, "ticket" | "head" | "onto" | "pullRequest">;
 
 const isFinished = ({ state }: InLine) =>
 	state === "ready-to-merge" || state === "needs-approval";
@@ -71,7 +67,12 @@ export function updateSteps(options: {
 		const { line: found, problems } = await factory.changesInLine();
 		const turnOf = ({ ticket }: InLine) =>
 			order?.turns.find((turn) => turn.ticket === ticket);
-		const line = order ? inTurn(found, turnOf) : found;
+		const line = order
+			? inTurn(found, turnOf).filter(
+					// The repair of something that works again has to wait as well.
+					(change) => !order.isPaused || turnOf(change)?.isRepair,
+				)
+			: found;
 		const notes: string[] = [];
 		const left = (ticket: number, message: string) =>
 			void notes.push(`#${ticket} is left out: ${message}`);
@@ -154,11 +155,22 @@ export function updateSteps(options: {
 			);
 			return false;
 		}
-		if (countOf(updates) < maxUpdates) return true;
+		return isWithinLimit({ head, updates, pullRequest });
+	}
+
+	/** Also asks for a person once the project's limit is reached. */
+	async function isWithinLimit({
+		head,
+		updates,
+		pullRequest,
+	}: Pick<InLine, "head" | "updates" | "pullRequest">) {
+		// A person did what GitHub refused.
+		const { length } = updates.filter(({ refused }) => !refused);
+		if (length < maxUpdates) return true;
 		await pulls.commentOnce(
 			pullRequest,
 			`update-limit-${head}`,
-			`The factory brought this pull request up to date ${times(maxUpdates)}, and the default branch moved on each time before it was merged. It stops here, because every update costs new reviews. When you are ready to merge, press **Update branch**, or merge the default branch yourself if GitHub shows a conflict. The checks and reviews then run again.`,
+			`The factory brought this pull request up to date, or had a conflict in it settled, ${maxUpdates === 1 ? "once" : `${maxUpdates} times`}. The default branch moved on each time before it was merged. The factory stops here, because every time costs new reviews. When you are ready to merge, press **Update branch**, or merge the default branch yourself if GitHub shows a conflict. The checks and reviews then run again.`,
 		);
 		return false;
 	}
@@ -210,19 +222,19 @@ export function updateSteps(options: {
 		{ ticket, head, onto, pullRequest }: Conflict,
 		runId: string,
 	): Promise<string | undefined> {
-		const id = `conflict:${runId}`;
 		const why = await whyNoAgent(head);
-		if (why) {
-			await factory.record(ticket, {
-				id,
-				type: "escalated",
-				reason: `Pull request ${pullRequest} and the default branch change the same lines, and ${why}. Resolve the conflict on the pull request, and then add \`ready-for-agent\` yourself`,
-			});
-			return `#${ticket} conflicts with the default branch`;
-		}
-		const { kind } = await factory.returnConflict({ ticket, id, head, onto });
-		// Somebody pushed or merged meanwhile.
-		if (kind !== "applied") return undefined;
+		// Whoever pushed just now may have settled it.
+		await factory.sync(ticket);
+		const isGiven = await factory.returnConflict({
+			...{ ticket, head, onto },
+			// Several jobs of one run can each find a conflict of another commit.
+			id: `conflict:${runId}:${head}`,
+			reason:
+				why &&
+				`Pull request ${pullRequest} and the default branch change the same lines, and ${why}. Resolve the conflict on the pull request, and then add \`ready-for-agent\` yourself`,
+		});
+		if (!isGiven) return undefined;
+		if (why) return `#${ticket} conflicts with the default branch`;
 		await pulls.commentOnce(
 			pullRequest,
 			`update-conflict-${head}`,
@@ -232,22 +244,17 @@ export function updateSteps(options: {
 	}
 
 	/**
-	 * Has a conflict corrected that kept GitHub from merging a change, as often as
-	 * the project lets the factory bring one up to date.
+	 * Has somebody settle a conflict that kept GitHub from merging a change. An
+	 * agent does it as often as the factory may bring a change up to date.
 	 */
-	async function correctConflict(
+	async function settleConflict(
 		change: Conflict,
 		runId: string,
 	): Promise<string | undefined> {
-		const { ticket, head, pullRequest } = change;
-		const { updates } = await factory.read(ticket);
-		if (countOf(updates) < maxUpdates) return giveBack(change, runId);
-		await pulls.commentOnce(
-			pullRequest,
-			`update-limit-${head}`,
-			`The default branch and this pull request changed the same lines, so GitHub cannot merge them. An agent already settled such a conflict here ${times(maxUpdates)}. The factory stops here, because every time costs an agent and new reviews. Merge the default branch into this pull request yourself and resolve the conflict. The checks and reviews then run again.`,
-		);
-		return `#${ticket} conflicts with the default branch again, and a person has to resolve that`;
+		const { updates } = await factory.read(change.ticket);
+		return (await isWithinLimit({ ...change, updates }))
+			? giveBack(change, runId)
+			: `#${change.ticket} conflicts with the default branch again, and a person has to resolve that`;
 	}
 
 	/** Why no agent can resolve a conflict, before anybody pays for a run. */
@@ -260,5 +267,5 @@ export function updateSteps(options: {
 			: undefined;
 	}
 
-	return { updateNext, correctConflict };
+	return { updateNext, settleConflict };
 }

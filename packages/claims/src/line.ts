@@ -130,7 +130,7 @@ export const byTurn = (
 ) =>
 	Number(b.isRepair) - Number(a.isRepair) ||
 	Number(!a.since) - Number(!b.since) ||
-	Date.parse(a.since ?? "0") - Date.parse(b.since ?? "0") ||
+	(a.since && b.since ? Date.parse(a.since) - Date.parse(b.since) : 0) ||
 	a.pullRequest - b.pullRequest;
 
 /**
@@ -156,27 +156,19 @@ export const waitsFor = (
  */
 const refusalLasts = 50 * 60_000;
 
-/** Whether the last attempt to merge exactly this said no not long ago. */
-const isRefused = (
-	{ refused, head }: Pick<Turn, "refused" | "head">,
-	{ onto, now }: { onto: string; now: Date },
-) =>
-	refused !== undefined &&
-	refused.head === head &&
-	refused.onto === onto &&
-	now.getTime() - Date.parse(refused.at) < refusalLasts;
-
 /**
  * The pull request whose turn it is, if one may be merged at all as far as the
  * factory's records go. One that the Git host refused lets the others go ahead
- * until something about it changes.
+ * until something about it changes. It is asked for again after a while, but only
+ * when no other is left, so that several of them cannot keep the rest waiting.
  */
 export function nextToMerge(
 	order: Order,
 	{
+		onto,
+		now,
 		retries,
 		behind = [],
-		...moment
 	}: {
 		onto: string;
 		now: Date;
@@ -187,10 +179,19 @@ export function nextToMerge(
 	},
 ): Eligible | undefined {
 	if (order.merging || order.problems.length) return undefined;
-	return inOrder(order).find(
-		(turn) =>
-			!waitsFor(order, turn).length &&
-			!behind.includes(turn.ticket) &&
-			(turn.ticket === retries || !isRefused(turn, moment)),
+	/** When the last attempt to merge exactly this was refused. */
+	const refusedAt = ({ ticket, refused, head }: Turn) =>
+		ticket !== retries && refused?.head === head && refused?.onto === onto
+			? refused.at
+			: undefined;
+	const line = inOrder(order).filter(
+		(turn) => !waitsFor(order, turn).length && !behind.includes(turn.ticket),
+	);
+	return (
+		line.find((turn) => refusedAt(turn) === undefined) ??
+		line.find(
+			(turn) =>
+				now.getTime() - Date.parse(refusedAt(turn) ?? "") >= refusalLasts,
+		)
 	);
 }

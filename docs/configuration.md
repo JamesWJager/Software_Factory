@@ -172,7 +172,7 @@ pullRequests:
 | --- | --- | --- |
 | **Merging** | You can merge a finished pull request at any time, unless both sides changed the same lines | You can merge one only when it contains the latest default branch |
 | **Changes that only break together** | Show after the merge, when the factory checks the default branch. It then pauses merges and opens a ticket for the repair | Show before the merge, on the pull request |
-| **Cost** | Each change is reviewed once | A merge makes the next pull request go through its checks and paid reviews again |
+| **Cost** | Each change is reviewed once, unless a conflict in it has to be settled | A merge makes the next pull request go through its checks and paid reviews again |
 | **Your approval** | Stays valid until somebody pushes | Has to be given again after an update, where a change needs one |
 | **Conflicts** | You resolve them on the pull request. Where the factory [merges by itself](#let-the-factory-merge-by-itself), an agent does, within the limits of the ticket | An agent resolves them, within the limits of the ticket |
 
