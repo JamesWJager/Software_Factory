@@ -1,6 +1,11 @@
 import type { ProjectConfig } from "../../config/src/index.js";
 
-export { type BranchRule, coversMerging, problemWith } from "./merging.js";
+export {
+	type BranchRule,
+	coversMerging,
+	mergingLevel,
+	problemWith,
+} from "./merging.js";
 
 export type Operation =
 	| "read-source"

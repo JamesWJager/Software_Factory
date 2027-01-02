@@ -90,6 +90,14 @@ it.each([
 		workflow("{ workflow_run: { workflows: [CI] } }"),
 	],
 	[
+		"all but some branches, and tags",
+		workflow("{ push: { branches-ignore: [dev], tags: ['v*'] } }"),
+	],
+	[
+		"a pull request that is closed",
+		workflow("{ pull_request: { types: [closed] } }"),
+	],
+	[
 		"an environment",
 		workflow("[push]", "{ environment: production, steps: [{ run: x }] }"),
 	],
@@ -103,9 +111,25 @@ it.each([
 	["tags only", workflow("{ push: { tags: ['v*'] } }")],
 	["somebody starts it", workflow("workflow_dispatch")],
 	["only tests", workflow("push", "{ steps: [{ run: npm test }] }")],
-	["nobody can read it", "on: ["],
+	[
+		"every branch but this one",
+		workflow("{ push: { branches-ignore: [trunk] } }"),
+	],
+	["a pull request that opens", workflow("pull_request")],
 ])("does not warn without a deployment after a merge: %s", (_, text) => {
 	expect(preview({ ...cloned, ".github/workflows/ship.yml": text })).toContain(
 		"No workflow here looks like one",
+	);
+});
+
+it("names a workflow that it cannot read", () => {
+	expect(preview({ ...cloned, ".github/workflows/ship.yml": "on: [" })).toMatch(
+		/could not be read: \.github\/workflows\/ship\.yml/,
+	);
+});
+
+it("works in a worktree, where .git is a file", () => {
+	expect(preview({ ".git": "gitdir: /elsewhere\n" })).toMatch(
+		/Target branch: the default branch$/m,
 	);
 });

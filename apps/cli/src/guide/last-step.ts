@@ -221,7 +221,7 @@ export async function takeLastStep(
 			"You chose that the factory only plans, so it works on no ticket.",
 		);
 		return [
-			"If it should work on tickets, go through the setup again and choose level 2 or 3 in step 1.",
+			"If it should work on tickets, go through the setup again and choose level 2 or higher in step 1.",
 		];
 	}
 	const standstill = await findStandstill(walk, project);

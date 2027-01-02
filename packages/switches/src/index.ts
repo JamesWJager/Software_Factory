@@ -1,4 +1,5 @@
 import type { PausableOperation } from "../../breakers/src/index.js";
+import { mergingLevel } from "../../policy/src/index.js";
 
 type Switch = {
 	/** The repository variable. */
@@ -43,10 +44,10 @@ export const switches: readonly [Switch, ...Switch[]] = [
 	{
 		name: "MERGE_ENABLED",
 		operation: "merge",
-		stops: "automatic merges, which need autonomy level 4",
+		stops: `automatic merges, which need autonomy level ${mergingLevel}`,
 		off: "The factory merges nothing by itself",
 		meanwhile:
-			'That stays so until you set it to "true". People can still merge, and the factory still checks the result.',
+			"Whatever else allows a merge, it makes none while this is off. People can still merge, and the factory still checks the result.",
 	},
 	{
 		name: "TICKET_CREATION_ENABLED",

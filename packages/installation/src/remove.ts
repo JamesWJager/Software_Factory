@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parseProjectConfig } from "../../config/src/index.js";
+import { rulesetName } from "../../contracts/src/index.js";
 import { runtimeOf, workflowPath } from "../../distribution/src/index.js";
 import {
 	digest,
@@ -16,7 +17,6 @@ import {
 	readManifest,
 	recordOf,
 } from "./manifest.js";
-import { rulesetName } from "./resources.js";
 import { isWrittenBySetup } from "./workflow.js";
 
 export type Removal = {

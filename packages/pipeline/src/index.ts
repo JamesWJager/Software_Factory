@@ -1,6 +1,7 @@
 import {
 	type Answer,
 	operationOf,
+	type PullRequests,
 	type RunResult,
 	type TicketTracker,
 	type ticketOrchestrator,
@@ -90,14 +91,10 @@ export type { RuleReader } from "./order.js";
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader &
 	HistoryReader &
-	BranchUpdater & {
+	BranchUpdater &
+	Pick<PullRequests, "commentInPlace"> & {
 		ticketOf(pullRequest: number): Promise<number | undefined>;
 		foreignBranch(record: TicketRecord): Promise<string | undefined>;
-		commentInPlace(
-			pullRequest: number,
-			key: string,
-			text: string,
-		): Promise<void>;
 		publish(input: {
 			record: TicketRecord;
 			runId: string;
@@ -529,7 +526,7 @@ export function ticketPipeline(options: {
 		// A project at a lower level can only have something left over from before.
 		const order =
 			coversMerging(config) || event?.kind === "recover"
-				? await showOrder().catch(
+				? await showOrder({ again: event?.kind === "recover" }).catch(
 						(error) => `The order of merges is not shown: ${messageOf(error)}`,
 					)
 				: undefined;

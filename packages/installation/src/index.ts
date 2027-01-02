@@ -1,3 +1,4 @@
+export { rulesetName } from "../../contracts/src/index.js";
 export { applyInstallation } from "./apply.js";
 export { diagnose } from "./diagnose.js";
 export { digest, readProjectFile } from "./files.js";
@@ -24,7 +25,6 @@ export {
 	type NewResource,
 	planProvisioning,
 	renderProvisioning,
-	rulesetName,
 	switchAccess,
 	turnRulesetOn,
 } from "./resources.js";

@@ -1,5 +1,10 @@
 import type { ProjectConfig } from "../../config/src/index.js";
-import { clearingLabel, mergeCheck } from "../../contracts/src/index.js";
+import {
+	clearingLabel,
+	mergeCheck,
+	rulesetName,
+	upToDateRule,
+} from "../../contracts/src/index.js";
 import {
 	agentEnvironment,
 	credentialsOf,
@@ -11,7 +16,6 @@ import { type BranchRule, problemWith } from "../../policy/src/index.js";
 import { switches } from "../../switches/src/index.js";
 import { digest } from "./files.js";
 
-export const rulesetName = "Software Factory";
 /** What is left to do for a ruleset that is as it should be. */
 export const turnRulesetOn = `Turn on this ruleset once the factory works on a test ticket. It then also holds back pull requests by people. An admin can let each one through with the label ${clearingLabel}`;
 
@@ -312,8 +316,6 @@ function planEnvironment(
 		? { ...change, action: "unchanged" }
 		: { ...change, action: "manual", step: limit };
 }
-
-const upToDateRule = "Require branches to be up to date before merging";
 
 function planRuleset(
 	{ identities, pullRequests }: ProjectConfig,

@@ -1,13 +1,21 @@
 import { parse } from "yaml";
 import { z } from "zod";
 import type { ProjectConfig } from "../../config/src/index.js";
-import { mergeCheck, printable } from "../../contracts/src/index.js";
+import {
+	mergeCheck,
+	printable,
+	rulesetName,
+} from "../../contracts/src/index.js";
 import { discoverRepository } from "../../discovery/src/index.js";
 import { workflowPath } from "../../distribution/src/index.js";
-import { coversMerging, problemWith } from "../../policy/src/index.js";
+import {
+	coversMerging,
+	mergingLevel,
+	problemWith,
+} from "../../policy/src/index.js";
 import { switchFor } from "../../switches/src/index.js";
 import { readProjectFile } from "./files.js";
-import { type CurrentResources, rulesetName } from "./resources.js";
+import type { CurrentResources } from "./resources.js";
 
 /** What a merge by the factory would need, in words for the owner. */
 export type MergingPreview = {
@@ -19,18 +27,33 @@ export type MergingPreview = {
 	switch: string;
 	/** Workflows that look like a deployment and can run after a merge. */
 	deployments: string[];
+	/** Workflows that nobody could read, so they may be one too. */
+	unreadable: string[];
 };
 
-/** The branch that a clone took for the default one, without starting Git. */
-const clonedDefault = (root: string) =>
-	/^ref: refs\/remotes\/origin\/(\S+)$/m.exec(
-		readProjectFile(root, ".git/refs/remotes/origin/HEAD") ?? "",
-	)?.[1];
+/**
+ * The branch that a clone took for the default one, without starting Git.
+ * Nothing in a worktree or submodule, which keep that somewhere else.
+ */
+function clonedDefault(root: string) {
+	try {
+		const head = readProjectFile(root, ".git/refs/remotes/origin/HEAD") ?? "";
+		return /^ref: refs\/remotes\/origin\/(\S+)$/m.exec(head)?.[1];
+	} catch {
+		return undefined;
+	}
+}
 
-const filter = z
+const names = z
+	.union([z.string(), z.array(z.string())])
+	.transform((found) => [found].flat())
+	.optional();
+const filterSchema = z
 	.object({
-		branches: z.union([z.string(), z.array(z.string())]).optional(),
-		tags: z.unknown().optional(),
+		branches: names,
+		"branches-ignore": names,
+		tags: names,
+		types: names,
 	})
 	.nullish();
 const workflowSchema = z.object({
@@ -47,39 +70,49 @@ const workflowSchema = z.object({
 const deploying =
 	/\b(deploy\w*|rollout|releases?|kubectl|helm|terraform|vercel|netlify|flyctl|wrangler|heroku|firebase)\b|\b(npm|pnpm|yarn|cargo) publish|docker push/i;
 
-/** Whether an event of this kind can come from a merge into the branch. */
-function followsMerge(event: unknown, branch: string | undefined) {
-	const { data } = filter.safeParse(event);
-	if (!data) return true;
-	const { branches, tags } = data;
-	if (branches === undefined) return tags === undefined;
-	return (
-		branch === undefined ||
-		[branches].flat().some((name) => name === branch || /[*?[+!]/.test(name))
-	);
-}
-
-/**
- * The project's workflows that look like a deployment and run after a push to
- * the branch, or after another workflow, as many do once the checks have passed.
- */
-function deploymentsAfter(root: string, branch: string | undefined) {
-	return discoverRepository(root).ciWorkflows.filter((path) => {
-		if (!path.startsWith(".github/") || path === workflowPath) return false;
-		try {
-			const text = readProjectFile(root, path) ?? "";
-			const { on, jobs } = workflowSchema.parse(parse(text));
-			return (
-				["push", "workflow_run"].some(
-					(event) => event in on && followsMerge(on[event], branch),
-				) &&
-				(Object.values(jobs).some((job) => job.environment !== undefined) ||
-					deploying.test(`${path} ${JSON.stringify(parse(text))}`))
-			);
-		} catch {
-			return false;
+/** Whether a workflow starts after a merge into the branch, as far as it says. */
+function followsMerge(on: Record<string, unknown>, branch: string | undefined) {
+	return Object.entries(on).some(([event, details]) => {
+		const filter = filterSchema.parse(details) ?? {};
+		const { branches, "branches-ignore": ignored, tags, types } = filter;
+		const isMatch = (name: string) =>
+			branch === undefined || name === branch || /[*?[+!]/.test(name);
+		const fitsBranch = branches
+			? branches.some(isMatch)
+			: !ignored?.some((name) => name === branch);
+		switch (event) {
+			case "push":
+				return fitsBranch && (!tags || Boolean(branches ?? ignored));
+			// Many deploy once the checks have passed, or when one is closed.
+			case "workflow_run":
+				return fitsBranch;
+			case "pull_request":
+			case "pull_request_target":
+				return fitsBranch && types?.includes("closed") === true;
+			default:
+				return false;
 		}
 	});
+}
+
+/** The project's workflows that look like a deployment and follow a merge. */
+function findDeployments(root: string, branch: string | undefined) {
+	const deployments: string[] = [];
+	const unreadable: string[] = [];
+	for (const path of discoverRepository(root).ciWorkflows) {
+		if (!path.startsWith(".github/") || path === workflowPath) continue;
+		try {
+			const workflow: unknown = parse(readProjectFile(root, path) ?? "");
+			const { on, jobs } = workflowSchema.parse(workflow);
+			const isOne =
+				Object.values(jobs).some((job) => job.environment !== undefined) ||
+				deploying.test(`${path} ${JSON.stringify(workflow)}`);
+			if (isOne && followsMerge(on, branch)) deployments.push(path);
+		} catch {
+			unreadable.push(path);
+		}
+	}
+	return { deployments, unreadable };
 }
 
 function ruleState(
@@ -124,22 +157,36 @@ export function previewMerging(input: {
 			...(current ? [ruleState(current.ruleset, config)] : []),
 		].join(". "),
 		switch: `${switchFor("merge").name} has to be true, or not exist. Any other value stops automatic merges`,
-		deployments: deploymentsAfter(projectRoot, branch),
+		...findDeployments(projectRoot, branch),
 	};
 }
 
 export function renderMerging(preview: MergingPreview) {
-	const { targetBranch, access, branchRule, deployments } = preview;
+	const { access, branchRule, deployments, unreadable } = preview;
+	const branch = printable(preview.targetBranch);
+	const listed = (paths: string[]) => paths.map(printable).join(", ");
+	const warnings = [
+		...(deployments.length
+			? [
+					`A merge into ${branch} can start one, because these workflows look like a deployment and run afterwards: ${listed(deployments)}. With automatic merging, that would happen without a person in between`,
+				]
+			: []),
+		...(unreadable.length
+			? [
+					`Look yourself at these workflows, which could not be read: ${listed(unreadable)}`,
+				]
+			: []),
+	];
 	return [
-		"Automatic merging (autonomy level 4)",
+		`Automatic merging (autonomy level ${mergingLevel})`,
 		"  The factory shows in which order it would merge its pull requests, and why each one waits. It merges nothing yet, so a person still merges. For a merge of its own, it will need all of this:",
-		`  Target branch: ${printable(targetBranch)}`,
+		`  Target branch: ${branch}`,
 		`  Access: ${access}`,
 		`  Branch rule: ${branchRule}`,
 		`  Switch: ${preview.switch}`,
 		`  Deployments: ${
-			deployments.length
-				? `A merge into ${printable(targetBranch)} can start one, because these workflows look like a deployment and run afterwards: ${deployments.map(printable).join(", ")}. With automatic merging, that would happen without a person in between`
+			warnings.length
+				? warnings.join(". ")
 				: "No workflow here looks like one that a merge starts. A service outside GitHub that deploys by itself does so after automatic merges too"
 		}`,
 	].join("\n");

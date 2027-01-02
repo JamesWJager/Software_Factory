@@ -418,12 +418,11 @@ export function ticketOrchestrator(options: {
 		async (state, base): Promise<Decision<T>> => {
 			const decision = await decide(state, base);
 			const { record } = decision.document ?? {};
-			return record && coversMerging(config)
-				? {
-						...decision,
-						places: withPlaceOf(decision.places ?? state.places, record, now()),
-					}
-				: decision;
+			if (!record || !coversMerging(config)) return decision;
+			// Trouble with the order must not stop the work. Showing it reports that.
+			const places = await loadPlaces(base).catch(() => undefined);
+			const next = places && withPlaceOf(places, record, now());
+			return next === places ? decision : { ...decision, places: next };
 		};
 	const update = <T>(ticket: number, decide: Decide<T>) =>
 		change(store, wait, ticket, noting(decide));
@@ -1767,44 +1766,63 @@ export function ticketOrchestrator(options: {
 	}
 
 	/**
-	 * Every pull request that is finished or was merged lately, with what a
-	 * decision about its turn needs. Nothing while there is none.
+	 * The turn of every pull request that is finished, and every merge that
+	 * nobody has verified yet. Nothing where merges are left to people, unless
+	 * something is left from before.
 	 */
-	async function mergeLine() {
+	async function mergeOrder() {
 		const snapshot = await store.snapshot();
 		const places = await loadPlaces(snapshot);
-		if (!places.length) return undefined;
+		const isCovered = coversMerging(config);
+		if (!places.length && !isCovered) return undefined;
 		const open = await tracker.open();
-		const changes: Waiting[] = [];
+		const turns: Turn[] = [];
+		const unverified: UnverifiedMerge[] = [];
 		const problems: { ticket: number; message: string }[] = [];
-		for (const place of places)
+		const tickets = new Set([
+			...places.map(({ ticket }) => ticket),
+			...(isCovered
+				? ticketsIn(snapshot).filter((ticket) => open.includes(ticket))
+				: []),
+		]);
+		for (const ticket of tickets)
 			try {
-				const { ticket, pullRequest } = place;
 				const document = known(await load(snapshot, ticket), ticket);
-				const { record, waiting, isRepair = false } = document;
-				const isCurrent = record.pullRequest === pullRequest;
-				changes.push({
+				const { record, waiting, verifications, isRepair = false } = document;
+				const { state, head, mergeCommit, pullRequest } = record;
+				// Whoever closed a ticket decided about it.
+				const isOver = !open.includes(ticket) && !(await isOpen(ticket));
+				const last = verifications?.findLast(
+					(verification) => verification.mergeCommit === mergeCommit,
+				);
+				// What a failure stops is up to the pause that it can lead to.
+				if (mergeCommit && state !== "completed" && !isOver && !last)
+					unverified.push({
+						ticket,
+						pullRequest,
+						isRunning: state === "verifying",
+					});
+				const place = places.find((found) => found.ticket === ticket);
+				if (!place) continue;
+				// A fix after a merge has a pull request of its own.
+				const isCurrent = place.pullRequest === pullRequest;
+				turns.push({
 					...place,
-					state: record.state,
-					head: record.head,
+					state,
+					head,
 					isRepair,
-					// A fix after a merge has a pull request of its own.
-					isMerged: !isCurrent || record.mergeCommit !== undefined,
-					isOver:
-						!isCurrent || (!open.includes(ticket) && !(await isOpen(ticket))),
-					waitsForChecks: waiting !== undefined && waiting.head === record.head,
+					isMerged: !isCurrent || mergeCommit !== undefined,
+					isOver: isOver || !isCurrent,
+					waitsForChecks: waiting !== undefined && waiting.head === head,
 				});
 			} catch (error) {
 				unlessHeldBack(error);
 				const message = error instanceof Error ? error.message : String(error);
-				problems.push({ ticket: place.ticket, message });
+				problems.push({ ticket, message });
 			}
 		const operations = await loadOperations(snapshot);
-		return {
-			changes,
-			problems,
-			isPaused: pauseOf(operations, "merge") !== undefined,
-		};
+		const isPaused = pauseOf(operations, "merge") !== undefined;
+		return { turns, unverified, problems, isPaused };
 	}
 	/** An issue can lack its label for a moment, or be gone for good. */
 	const isOpen = (ticket: number) =>
@@ -1821,16 +1839,19 @@ export function ticketOrchestrator(options: {
 	 * when another job said something meanwhile, so that it has to be said again.
 	 */
 	const noteShown = (
-		{ ticket, pullRequest, shown: before, isOver }: Waiting,
+		{ ticket, pullRequest, shown: before, isOver }: Turn,
 		shown: string,
 	) =>
-		change(store, wait, ticket, ({ places }) => {
+		change(store, wait, ticket, async (_, base) => {
+			const places = await loadPlaces(base);
 			const isIt = (place: Place) =>
 				place.ticket === ticket && place.pullRequest === pullRequest;
 			const message = `Show the turn of pull request ${pullRequest}`;
 			const current = places.find(isIt);
-			if (!current) return { message, result: true };
-			if (current.shown !== before) return { message, result: false };
+			if (current && current.shown !== before)
+				return { message, result: false };
+			if (!current || (current.shown === shown && !isOver))
+				return { message, result: true };
 			return {
 				message,
 				result: true,
@@ -2300,7 +2321,7 @@ export function ticketOrchestrator(options: {
 		verify,
 		unverified,
 		changesInLine,
-		mergeLine,
+		mergeOrder,
 		noteShown,
 		beginUpdate,
 		refuseUpdate,
@@ -2309,8 +2330,8 @@ export function ticketOrchestrator(options: {
 	};
 }
 
-/** A pull request that waits for its merge, or for the checks after it. */
-export type Waiting = Place & {
+/** What decides about the turn of a pull request in the order of merges. */
+export type Turn = Place & {
 	state: TicketState;
 	head: string | undefined;
 	/** It repairs the development branch, so a pause does not hold it. */
@@ -2319,6 +2340,13 @@ export type Waiting = Place & {
 	/** Nothing about it changes any more, so this is the last look at it. */
 	isOver: boolean;
 	waitsForChecks: boolean;
+};
+/** A merge of which nobody knows yet whether it works. */
+export type UnverifiedMerge = {
+	ticket: number;
+	pullRequest: number | undefined;
+	/** Its checks can still end. Otherwise a person has to look. */
+	isRunning: boolean;
 };
 
 /** Says what became of the latest update of a commit. */

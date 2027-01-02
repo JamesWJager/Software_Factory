@@ -201,9 +201,9 @@ When you choose it, the guide, `setup`, `plan`, `provision` and [`simulate`](sim
 | Branch rule | A ruleset that is on and requires `Factory / merge-eligibility` from the review App, as [provisioning](installation.md#provision-github) proposes it. What it says about being up to date has to match [your setting](#choose-whether-pull-requests-must-be-up-to-date). The older kind of branch protection does not count |
 | Switch | [`MERGE_ENABLED`](delivery.md#stop-one-kind-of-work) is `true` or does not exist |
 
-They also warn you when a merge can start a deployment, and list the workflows in question. The factory goes by names and commands such as `deploy`, by environments, and by whether a workflow runs after a push to the default branch or after another workflow. It cannot see a service outside GitHub that deploys by itself.
+They also warn you when a merge can start a deployment, and list the workflows in question. The factory goes by names and commands such as `deploy`, by environments, and by whether a workflow runs after a push to the default branch, after another workflow, or when a pull request is closed. Workflows that it cannot read are listed too, so that you can look yourself. It cannot see a service outside GitHub that deploys by itself.
 
-Versions of the factory from before level 4 refuse a file with `autonomyLevel: 4`, and do no work with it. So [upgrade the factory in your project](installation.md#upgrade-to-a-newer-version) first. To go back, choose level 3. The comments then say that people merge.
+Versions of the factory from before level 4 refuse a file with `autonomyLevel: 4`, and do no work with it. So [upgrade the factory in your project](installation.md#upgrade-to-a-newer-version) first. To go back, choose level 3. The comments then say that people merge. If you choose level 4 again later, each pull request still has its turn from before.
 
 ## Show what tickets cost
 

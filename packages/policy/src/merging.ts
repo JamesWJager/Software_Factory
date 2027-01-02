@@ -2,7 +2,7 @@ import type { ProjectConfig } from "../../config/src/index.js";
 import { mergeCheck } from "../../contracts/src/index.js";
 
 /** From this autonomy level on, the owner lets the factory merge. */
-const mergingLevel = 4;
+export const mergingLevel = 4;
 
 /**
  * Whether the project's autonomy level covers merges. That alone merges nothing:

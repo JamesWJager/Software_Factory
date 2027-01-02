@@ -188,8 +188,6 @@ export type State = {
 	document: TicketDocument | undefined;
 	ledger: Ledger;
 	operations: Operations;
-	/** Pull requests that the factory would merge, or is about to. */
-	places: Place[];
 };
 
 /** Reads what is paused, and what could lead to a pause. */
@@ -204,6 +202,7 @@ export async function loadOperations(snapshot: Snapshot): Promise<Operations> {
 	return operations;
 }
 
+/** Reads the turns of pull requests. Only what shows them needs this file. */
 export async function loadPlaces(snapshot: Snapshot): Promise<Place[]> {
 	const found = await snapshot.read(linePath);
 	return found === undefined
@@ -213,11 +212,10 @@ export async function loadPlaces(snapshot: Snapshot): Promise<Place[]> {
 
 /** Reads one ticket and the budget ledger as they were at the same moment. */
 export async function load(snapshot: Snapshot, ticket: number): Promise<State> {
-	const [document, ledger, operations, places] = await Promise.all([
+	const [document, ledger, operations] = await Promise.all([
 		snapshot.read(ticketPath(ticket)),
 		snapshot.read(ledgerPath),
 		loadOperations(snapshot),
-		loadPlaces(snapshot),
 	]);
 	const parsed =
 		document === undefined
@@ -227,7 +225,6 @@ export async function load(snapshot: Snapshot, ticket: number): Promise<State> {
 		throw Error("Invalid ticket document: it belongs to another ticket");
 	return {
 		operations,
-		places,
 		document: parsed,
 		ledger:
 			ledger === undefined
@@ -253,7 +250,10 @@ async function withTrail(
 	});
 }
 
-export type Decision<T> = { result: T; message: string } & Partial<State>;
+export type Decision<T> = { result: T; message: string } & Partial<State> & {
+		/** The turns of all pull requests, if one of them changed. */
+		places?: Place[] | undefined;
+	};
 
 /**
  * Reads, decides and saves as one step. When somebody else saved in between,
@@ -307,7 +307,7 @@ export const change = <T>(
 		}
 		if (next.operations && next.operations !== state.operations)
 			changes[operationsPath] = operationsDocument(next.operations);
-		if (next.places && next.places !== state.places)
+		if (next.places)
 			changes[linePath] = lineSchema.parse({ version: 1, places: next.places });
 		if (next.ledger && next.ledger !== state.ledger)
 			changes[ledgerPath] = { version: 1, ledger: next.ledger };

@@ -185,9 +185,8 @@ it("takes a switch with a typing mistake for off, and has somebody look", async 
 	);
 });
 
-it("leaves the words alone when GitHub does not show the switch", async () => {
+it("counts a switch that it cannot read as off, and says so", async () => {
 	const world = await one();
-	const before = said(world, world.pull.number);
 	world.github.refuse("GET", "/actions/variables/MERGE_ENABLED", () => ({
 		status: 403,
 		headers: {},
@@ -196,7 +195,9 @@ it("leaves the words alone when GitHub does not show the switch", async () => {
 	await expect(world.tell("schedule")).rejects.toThrow(
 		"cannot read the switch MERGE_ENABLED",
 	);
-	expect(said(world, world.pull.number)).toEqual(before);
+	expect(said(world, world.pull.number)[0]).toContain(
+		"did not let the factory read MERGE_ENABLED",
+	);
 });
 
 it.each([
@@ -236,7 +237,7 @@ it("says so where GitHub offers no rules", async () => {
 		headers: {},
 		body: { message: "Upgrade to GitHub Pro or make this repository public" },
 	}));
-	expect(await saidNext(world)).toContain("needs a paid plan");
+	expect(await saidNext(world)).toContain("may need a paid plan");
 });
 
 it("waits for a person's approval of exactly the latest commit", async () => {
@@ -355,18 +356,113 @@ it("holds all but the repair while merges are paused", async () => {
 	);
 });
 
-it("stops showing an order when the project goes back to a lower level", async () => {
-	const world = await one();
-	const path = `${world.checkout}/.factory/config.yml`;
+/** The owner changes the level on the default branch. */
+function setLevel({ checkout }: World, level: number) {
+	const path = `${checkout}/.factory/config.yml`;
+	const config = readFileSync(path, "utf8");
 	writeFileSync(
 		path,
-		readFileSync(path, "utf8").replace("autonomyLevel: 4", "autonomyLevel: 3"),
+		config.replace(/autonomyLevel: \d/, `autonomyLevel: ${level}`),
 	);
+}
+
+it("shows no order at a lower level, and the same one again afterwards", async () => {
+	const world = await two();
+	const { first, second } = world;
+	const runs = world.given.length;
+	const look = async (level: number) => {
+		setLevel(world, level);
+		await world.tell("schedule");
+		await world.settle();
+		return [first, second].map(({ number }) => said(world, number)[0]);
+	};
+	for (const text of await look(3))
+		expect(text).toContain("at autonomy level 3, which leaves merges");
+	const [one, other] = await look(4);
+	expect(one).toContain("next in line to merge");
+	expect(other).toContain("number 2 in line");
+	// Changing the level decides again, but pays for no review.
+	expect(world.given).toHaveLength(runs);
+});
+
+it("counts a merge from before the level was raised", async () => {
+	const world = await two({ autonomyLevel: 3 });
+	const { github, first, second } = world;
+	const merged = world.merge();
+	github.checksOf = (sha) =>
+		sha === merged
+			? [{ name: "ci", status: "in_progress", conclusion: null }]
+			: [{ name: "ci" }];
 	await world.tell("schedule");
-	expect(said(world, world.pull.number)).toEqual([
-		expect.stringContaining("at autonomy level 3, which leaves merges"),
-	]);
-	expect(world.github.recorded("line.json").places).toEqual([]);
+	await world.settle();
+	expect(world.labels(7)).toEqual(["verifying"]);
+	setLevel(world, 4);
+	await world.tell("schedule");
+	await world.settle();
+	expect(said(world, second.number)[0]).toContain(
+		`pull request ${first.number} was merged, and the checks`,
+	);
+});
+
+it("waits for a person when nothing shows whether the last merge works", async () => {
+	const world = await two();
+	const { github, first, second } = world;
+	const merged = world.merge({ "other.md": "x" });
+	github.checksOf = (sha) => (sha === merged ? [] : [{ name: "ci" }]);
+	await world.tell("schedule");
+	await world.settle();
+	expect(world.labels(7)).toEqual(["ready-for-human"]);
+	expect(await saidNext(world, second)).toContain(
+		`pull request ${first.number} was merged, and nothing shows whether the result works. Somebody has to look at it and close ticket 7.`,
+	);
+	github.close(7, "owner");
+	expect(await saidNext(world, second)).toContain("Nothing holds it back");
+});
+
+it("holds everything when it cannot read its own records of a ticket", async () => {
+	const world = await two();
+	world.github.record("tickets/7.json", { version: 99 });
+	await expect(world.tell("schedule")).rejects.toThrow("#7");
+	expect(said(world, world.second.number)[0]).toMatch(
+		/\*\*Records:\*\* .*ticket 7/,
+	);
+});
+
+it("corrects words that a job wrote before it was stopped", async () => {
+	const world = await one();
+	const { github, pull } = world;
+	const comment = github.comments
+		.get(pull.number)
+		?.find(({ body }) => body.includes("merge-order"));
+	if (!comment) throw Error("Nothing was said");
+	const before = comment.body;
+	comment.body = "<!-- factory:merge-order -->\nSomething older";
+	expect(await saidNext(world)).toBe(before);
+});
+
+it.each([
+	3, 4,
+])("goes on with its work at level %i when the order cannot be read", async (autonomyLevel) => {
+	const world = await published([reviewed(), reviewed()], { autonomyLevel });
+	worlds.push(world);
+	world.github.record("line.json", { version: 99 });
+	const notes = await world.settle();
+	expect(world.labels()).toEqual(["ready-to-merge"]);
+	expect(notes.join("\n").includes("Invalid merge order document")).toBe(
+		autonomyLevel === 4,
+	);
+});
+
+it("says that a ticket waits for another one", async () => {
+	const world = await one();
+	const document = world.records(7) as { record: object };
+	world.github.addIssue(5);
+	world.github.blockers.set(7, [5]);
+	world.github.record("tickets/7.json", {
+		...document,
+		record: { ...document.record, state: "blocked", blockedBy: [5] },
+	});
+	expect(await saidNext(world)).toContain("**Another ticket:** ticket 7");
 });
 
 it("says that a closed ticket has no turn", async () => {

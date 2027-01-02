@@ -158,7 +158,7 @@ The check `Factory / merge-eligibility` says on each commit whether a human can 
 
 ### The order of merges
 
-At [autonomy level 4](configuration.md#see-the-order-of-merges), the factory shows which pull request it would merge next. **It merges nothing yet.** One comment on each finished pull request says what its turn is and what it waits for, such as:
+At [autonomy level 4](configuration.md#see-the-order-of-merges), the factory shows which pull request it would merge next. **It merges nothing yet.** Once a pull request has passed its checks and reviews for the first time, one comment on it says when its turn is and what it waits for, such as:
 
 > **This pull request is number 2 in line to merge.**
 >
@@ -169,9 +169,10 @@ At [autonomy level 4](configuration.md#see-the-order-of-merges), the factory sho
 > - **Branch rule:** no active rule for `main` requires the check `Factory / merge-eligibility` from the review App. Turn on the ruleset "Software Factory" in the settings of the repository, or run setup again if it is missing.
 
 - **The order:** whichever was ready to merge first goes first. If two became ready at the same moment, the lower number of the pull request does. A pull request keeps that moment when its checks run again, or when it gets a new commit. Until it is ready again, it lets the others go ahead.
-- **What it can wait for:** a person's approval, the project's checks, another look by the factory, a correction, a person who has to take over its ticket, a [pause](security.md#pauses), another merge whose checks on the default branch have not ended, the [switch `MERGE_ENABLED`](delivery.md#stop-one-kind-of-work), and a branch rule that is missing or does not fit. The comment names all that apply. While merges are paused, only the repair keeps its turn.
-- **What it does not look at yet:** whether the pull request is behind the default branch or conflicts with it.
-- **When it changes:** the comment is brought up to date each time the factory starts, which is at least once an hour. GitHub tells nobody about such a change. If GitHub does not let the factory read the switch, the words stay as they were.
+- **What it can wait for:** a person's approval, the project's checks, another look by the factory, a correction, a person who has to take over its ticket, a [pause](security.md#pauses), another merge that is not verified yet, the [switch `MERGE_ENABLED`](delivery.md#stop-one-kind-of-work), and a branch rule that is missing or does not fit. The comment names all that apply. While merges are paused, only the repair keeps its turn.
+- **After a merge:** the others wait until the checks on the default branch have ended. If nothing shows whether the result works, they wait until somebody has looked at it and closed its ticket.
+- **What it does not look at yet:** whether the pull request is behind the default branch or conflicts with it. With [`requireUpToDate`](#keeping-pull-requests-up-to-date), the factory may therefore update another pull request than the one that is next here.
+- **When it changes:** the comment is brought up to date each time the factory starts, which is at least once an hour. GitHub tells nobody about such a change. If GitHub does not let the factory read the switch, it counts as off and the comment says so.
 - **At a lower level:** no comment appears. The check `Factory / merge-eligibility` says that the level leaves the merge to people.
 
 The order is in `line.json`, beside the factory's [other records](adr/0009-state-on-a-git-reference.md).
