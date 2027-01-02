@@ -47,7 +47,7 @@ Specialists will combine three sources of guidance:
 
 ## Autonomy
 
-[Current configuration](docs/configuration.md) supports levels 1–4 and defaults to level 1. At level 4, the factory so far only [shows the order](docs/ticket-lifecycle.md#the-order-of-merges) in which it would merge. Levels 5 and 6 are planned. Owners explicitly enable further automation. Protected changes always require human approval.
+[Current configuration](docs/configuration.md) supports levels 1–4 and defaults to level 1. At level 4, the factory [shows the order](docs/ticket-lifecycle.md#the-order-of-merges) in which pull requests get merged, and merges them itself once the owner [allows that too](docs/configuration.md#let-the-factory-merge-by-itself). Levels 5 and 6 are planned. Owners explicitly enable further automation. Protected changes always require human approval.
 
 | Level | Additional capability |
 | --- | --- |
@@ -64,6 +64,7 @@ Specialists will combine three sources of guidance:
 - [Approval through named Apps](docs/adr/0011-approvals-through-named-apps.md)
 - [Keeping one PR up to date at a time](docs/adr/0012-one-update-at-a-time.md)
 - [Why an admin can let a pull request through with a label](docs/adr/0016-clearances.md)
+- [Why the factory merges one pull request at a time, and only where the owner allows it](docs/adr/0017-one-merge-at-a-time.md)
 - [Proposed self-maintenance decision](docs/adr/0013-trusted-predecessor.md)
 - [Stop the factory and start it again](docs/delivery.md#stop-the-factory-and-start-it-again)
 - [Why switches are repository variables](docs/adr/0014-switches-in-repository-variables.md)

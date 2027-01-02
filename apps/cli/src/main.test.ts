@@ -645,11 +645,11 @@ it.concurrent("says what level 4 needs before anybody relies on it", async () =>
 		/Deployments: A merge into the default branch can start one.*\.github\/workflows\/ship\.yml/;
 	const preview = await run(["setup", ...level]);
 	expect(preview.stdout).toMatch(warning);
-	expect(preview.stdout).toContain("It merges nothing yet");
+	expect(preview.stdout).toContain("The factory merges nothing yet");
 	expect((await run(["plan", ...level])).stdout).toMatch(warning);
 	const planned = JSON.parse((await run(["plan", ...level, "--json"])).stdout);
 	expect(planned.merging).toMatchObject({
-		mergesNow: false,
+		isAllowed: false,
 		switch: expect.stringContaining("MERGE_ENABLED"),
 	});
 	expect((await run(["plan", "--autonomy-level", "3"])).stdout).not.toContain(
@@ -671,7 +671,7 @@ it.concurrent("says what level 4 needs before anybody relies on it", async () =>
 	expect(JSON.parse((await run(["simulate", file])).stdout)).toMatchObject({
 		humanActions: expect.arrayContaining(["Merge the pull request"]),
 		merging: {
-			mergesNow: false,
+			isAllowed: false,
 			deployments: [".github/workflows/ship.yml"],
 			branchRule: expect.stringContaining("Software Factory"),
 		},

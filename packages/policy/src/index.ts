@@ -3,6 +3,8 @@ import type { ProjectConfig } from "../../config/src/index.js";
 export {
 	type BranchRule,
 	coversMerging,
+	mergesInto,
+	mergeTarget,
 	mergingLevel,
 	problemWith,
 } from "./merging.js";

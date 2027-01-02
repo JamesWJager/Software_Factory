@@ -111,6 +111,15 @@ export function renderUpgrade(upgrade: UpgradePlan): string {
 					`  Team, agents and skills: ${pins ? "the same" : "an interrupted run already wrote the new ones"}`,
 				]),
 	);
+	if (upgrade.mergingBecomesPossible)
+		lines.push(
+			"",
+			"Automatic merges: this upgrade does not turn them on",
+			"  Your project is at level 4. So far that only showed the order in which pull requests get merged.",
+			"  From this version on, the factory can merge its own pull requests by itself at level 4, without asking before each one.",
+			"  It does not start with that by itself. People go on merging until you allow it, and you don't have to.",
+			"  To allow it later, run the guide. In step 1, change what the factory does, choose level 4 again and answer the question after it. The guide shows what a merge can start, such as a deployment, and which rule of your repository has to be on.",
+		);
 	if (settings.length)
 		lines.push(
 			"",

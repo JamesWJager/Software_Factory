@@ -54,6 +54,8 @@ export class GitHubError extends Error {
 		/** A write whose answer was lost: look before trying it again. */
 		readonly mayHaveSucceeded: boolean,
 		readonly retryAt?: Date,
+		/** What GitHub itself said, without the request. */
+		readonly answer = "",
 	) {
 		super(redact(message, request.token ? [request.token] : []));
 		this.name = "GitHubError";
@@ -74,7 +76,8 @@ export class GitHubError extends Error {
 				? "unavailable"
 				: (kinds[status] ?? "unexpected");
 		const uncertain = kind === "unavailable" && request.method !== "GET";
-		return new GitHubError(message, request, kind, uncertain, retryAt);
+		const answer = redact(detail.slice(2));
+		return new GitHubError(message, request, kind, uncertain, retryAt, answer);
 	}
 
 	/** The GraphQL API reports a refusal inside an answer that looks fine. */

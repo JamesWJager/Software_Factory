@@ -149,6 +149,21 @@ it("leaves the merge to people where they merge", async () => {
 	expect(parse(read(project, configPath))).toEqual(config);
 });
 
+it("says that an upgrade starts no automatic merges where level 4 could not merge before", async () => {
+	expect(await preview()).not.toContain("Automatic merges");
+	edit(configPath, "autonomyLevel: 3", "autonomyLevel: 4");
+	const config = read(project, configPath);
+	const text = await preview();
+	expect(text).toMatch(
+		/Automatic merges: this upgrade does not turn them on[\s\S]*can merge its own pull requests by itself[\s\S]*People go on merging until you allow it[\s\S]*run the guide/,
+	);
+	await applyUpgrade(input(), (await planUpgrade(input())).digest);
+	expect(read(project, configPath)).toBe(config);
+	// The next upgrade comes from a version that could merge already.
+	const next = await planUpgrade(await useRecentVersion());
+	expect(renderUpgrade(next)).not.toContain("Automatic merges");
+});
+
 it.each([
 	[
 		"the configuration",

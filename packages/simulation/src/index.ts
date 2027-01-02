@@ -78,6 +78,8 @@ export type SimulationInput = {
 	ticket: TicketInput;
 	scenario?: Partial<Scenario>;
 	assessment?: Assessment;
+	/** Whether the owner lets the factory merge. Otherwise people do. */
+	mergesItself?: boolean;
 };
 
 export type SimulationReport = {
@@ -330,7 +332,7 @@ export async function simulate(
 		if (state === "needs-approval")
 			return send({ type: "approved", head, approvedBy: "a human" });
 		if (state === "ready-to-merge") {
-			humanActions.push("Merge the pull request");
+			if (!input.mergesItself) humanActions.push("Merge the pull request");
 			return send({
 				type: "merged",
 				pullRequest,

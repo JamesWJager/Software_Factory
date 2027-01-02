@@ -63,6 +63,7 @@ export function twoVersions(root: string) {
 	delete schema.properties.showCosts;
 	delete budgets.properties.maxWeeklyAiCost;
 	delete budgets.properties.weekStartsOn;
+	delete schema.properties.pullRequests.properties.mergeInto;
 	write(root, schemaPath, JSON.stringify(schema));
 	rmSync(join(root, switchesPath));
 	write(

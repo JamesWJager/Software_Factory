@@ -59,6 +59,22 @@ const heldBySchema = z.strictObject({
 	changedAt: at,
 });
 
+/** What can become of a merge that the factory planned. */
+const mergeOutcomes = [
+	"merged",
+	/** Something changed first, so the factory did not ask for it. */
+	"withdrawn",
+	/** GitHub said no to this commit, or it is not the factory's to merge. */
+	"refused",
+	/** The answer got lost, and GitHub shows that nothing was merged. */
+	"not-merged",
+	/** Nothing shows what happened, so a person has to look. */
+	"unknown",
+	/** A person has looked, and closed the ticket or handed it back. */
+	"settled-by-person",
+] as const;
+export type MergeOutcome = (typeof mergeOutcomes)[number];
+
 const entrySchema = z.discriminatedUnion("type", [
 	/** Something that moved the ticket. */
 	z.strictObject({
@@ -94,6 +110,41 @@ const entrySchema = z.discriminatedUnion("type", [
 		operation: text,
 		revision: commit.optional(),
 		heldBy: heldBySchema,
+	}),
+	/** Why a change qualified, saved before the factory asks for its merge. */
+	z.strictObject({
+		type: z.literal("merge-planned"),
+		at,
+		/** Names the attempt. Its end has the same. */
+		id: text,
+		pullRequest: z.number().int().positive(),
+		revision: commit,
+		/** The branch, and its latest commit at that moment. */
+		target: text,
+		targetRevision: commit,
+		method: text,
+		/** Who authorized the work, and who approved exactly this commit. */
+		initiator: text.optional(),
+		approvedBy: text.optional(),
+		/** Of the words that were authorized. */
+		contentDigest: digest.optional(),
+		/** Of the settings and the team that the decision went by. */
+		policy: text.optional(),
+		reviews: z.array(z.strictObject({ agent: text, runId: text })),
+		isRepair: z.literal(true).optional(),
+	}),
+	z.strictObject({
+		type: z.literal("merge-ended"),
+		at,
+		id: text,
+		outcome: z.enum(mergeOutcomes),
+		mergeCommit: commit.optional(),
+		/** Who merged it, as GitHub reports it. */
+		by: text.optional(),
+		/** The project's checks that had passed right before. */
+		checks: z.array(z.string()).optional(),
+		detail: text.optional(),
+		heldBy: heldBySchema.optional(),
 	}),
 ]);
 export type AuditEntry = z.infer<typeof entrySchema>;

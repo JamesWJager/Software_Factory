@@ -17,6 +17,7 @@ import {
 	projectLockSchema,
 	readProjectFile,
 } from "../../../../packages/installation/src/index.js";
+import { coversMerging } from "../../../../packages/policy/src/index.js";
 import { compareNeeds } from "./needs.js";
 import { stepsFor } from "./steps.js";
 import {
@@ -36,6 +37,9 @@ export type UpgradeInput = {
 	/** The workflow on the default branch, as the folder last saw it on GitHub. */
 	published?: string | undefined;
 };
+
+/** With this setting, an owner lets the factory merge. */
+const mergeSetting = "pullRequests.mergeInto";
 
 /** What a lockfile pins, by a name for people. */
 function pinsOf(source: string) {
@@ -149,6 +153,10 @@ export async function planUpgrade(upgradeInput: UpgradeInput) {
 					: [],
 		settings: needs?.settings ?? [],
 		switches: needs?.switches ?? [],
+		/** Level 4 was chosen for a version in which it could not merge yet. */
+		mergingBecomesPossible:
+			coversMerging(config) &&
+			(needs?.settings ?? []).some(({ name }) => name === mergeSetting),
 		permissions: needs?.permissions ?? [],
 		steps,
 	};

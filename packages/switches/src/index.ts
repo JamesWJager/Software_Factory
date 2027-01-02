@@ -39,12 +39,12 @@ export const switches: readonly [Switch, ...Switch[]] = [
 		operation: "review",
 		stops: "agents from reviewing",
 		off: "No agent starts a review",
-		meanwhile: `Changes that need one wait until you set it to "true". ${goesOn}`,
+		meanwhile: `Changes that need one wait until you set it to "true", and so do automatic merges. ${goesOn}`,
 	},
 	{
 		name: "MERGE_ENABLED",
 		operation: "merge",
-		stops: `automatic merges, which need autonomy level ${mergingLevel}`,
+		stops: `automatic merges, which need autonomy level ${mergingLevel} and pullRequests.mergeInto`,
 		off: "The factory merges nothing by itself",
 		meanwhile:
 			"Whatever else allows a merge, it makes none while this is off. People can still merge, and the factory still checks the result.",

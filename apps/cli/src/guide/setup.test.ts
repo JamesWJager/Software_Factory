@@ -165,14 +165,43 @@ it("says what level 4 would need, as soon as somebody chooses it", async () => {
 	const { text } = await world.walk(
 		[/use these choices/, "1"],
 		[/What it does\. .*4 also shows the order.*\[3\]/, "4"],
+		[/Automatic merges\. .*without asking you each time.*\[none\]/, ""],
 		[/use these choices/, ""],
 	);
 	const [before = "", after = ""] = text.split("These are your choices now:");
 	expect(before).not.toContain("Automatic merging");
 	expect(after).toContain("You still merge (level 4)");
-	expect(after).toContain("It merges nothing yet");
+	expect(after).toContain("The factory merges nothing yet");
 	expect(after).toMatch(/Target branch: main$/m);
 	expect(after).toMatch(/Switch: MERGE_ENABLED/);
+	const draft = world.read(".git/software-factory-draft.yml");
+	expect(draft).toContain("autonomyLevel: 4");
+	expect(draft).not.toContain("mergeInto");
+});
+
+it("lets the factory merge only after a yes of its own, into the default branch", async () => {
+	const { text } = await world.walk(
+		[/use these choices/, "1"],
+		[/What it does\. /, "4"],
+		[/Automatic merges\. /, "release"],
+		[/Automatic merges\. /, "main"],
+		[/use these choices/, "1"],
+		[/What it does\. .*\[4\]/, ""],
+		[/Automatic merges\. .*\[main\]/, "none"],
+		[/use these choices/, ""],
+	);
+	expect(text).toContain("Level 4 alone merges nothing.");
+	expect(text).toContain("nobody asks you before each merge");
+	expect(text).toContain("Only main works here");
+	const [, allowed = "", withdrawn = ""] = text.split(
+		"These are your choices now:",
+	);
+	expect(allowed).toContain("merges them into main by itself (level 4)");
+	expect(allowed).toContain("You let the factory merge into main by itself");
+	expect(withdrawn).toContain("You still merge (level 4)");
+	expect(world.read(".git/software-factory-draft.yml")).not.toContain(
+		"mergeInto",
+	);
 });
 
 it("offers a limit for each period, and lets the week start on any day", async () => {

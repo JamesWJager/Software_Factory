@@ -140,7 +140,7 @@ export const plannedOperationSchema = z.union([
 	z.strictObject({ type: z.literal("ask-reporter"), question: text }),
 	z.strictObject({ type: z.literal("request-authorization") }),
 	z.strictObject({ type: z.literal("request-approval"), head: commit }),
-	/** Says on the commit whether a human can merge it. */
+	/** Says on the commit whether it can be merged. */
 	z.strictObject({
 		type: z.literal("set-gate"),
 		head: commit,

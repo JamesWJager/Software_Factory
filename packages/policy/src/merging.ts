@@ -1,7 +1,7 @@
 import type { ProjectConfig } from "../../config/src/index.js";
 import { mergeCheck } from "../../contracts/src/index.js";
 
-/** From this autonomy level on, the owner lets the factory merge. */
+/** From this autonomy level on, the owner can let the factory merge. */
 export const mergingLevel = 4;
 
 /**
@@ -12,12 +12,34 @@ export const coversMerging = ({
 	autonomyLevel,
 }: Pick<ProjectConfig, "autonomyLevel">) => autonomyLevel >= mergingLevel;
 
+/**
+ * The branch into which the owner lets the factory merge. Only the default
+ * branch of the repository counts, which `mergesInto` compares. The level alone is no
+ * such yes, because there was a version in which it merged nothing.
+ */
+export const mergeTarget = ({
+	autonomyLevel,
+	pullRequests,
+}: Pick<ProjectConfig, "autonomyLevel" | "pullRequests">) =>
+	coversMerging({ autonomyLevel }) ? pullRequests?.mergeInto : undefined;
+
+/** Whether the owner lets the factory merge into the default branch. */
+export const mergesInto = (
+	config: Pick<ProjectConfig, "autonomyLevel" | "pullRequests">,
+	defaultBranch: string,
+) => mergeTarget(config) === defaultBranch;
+
 /** What the Git host requires of a pull request into the default branch. */
 export type BranchRule = {
 	/** The checks that have to pass, and the App each has to come from. */
 	requiredChecks: { name: string; appId: number | undefined }[];
 	/** Whether a branch must contain the latest commit first. */
 	requiresUpToDate: boolean;
+	/**
+	 * Whether the Git host lets whoever asked get around one of the rules, also
+	 * when it does not say. Nothing when nobody looked.
+	 */
+	canBypass?: boolean;
 };
 
 /**

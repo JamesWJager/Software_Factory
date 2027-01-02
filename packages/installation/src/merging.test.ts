@@ -44,7 +44,8 @@ it.each([1, 2, 3])("has nothing to say at level %i", (level) => {
 
 it("names what automatic merging needs, and that nothing is merged yet", () => {
 	const text = preview(cloned);
-	expect(text).toContain("It merges nothing yet");
+	expect(text).toContain("The factory merges nothing yet");
+	expect(text).toContain("set pullRequests.mergeInto to trunk");
 	expect(text).toMatch(/Target branch: trunk$/m);
 	expect(text).toMatch(/Access: .*engineering App.*write access to Contents/);
 	expect(text).toMatch(
@@ -52,6 +53,34 @@ it("names what automatic merging needs, and that nothing is merged yet", () => {
 	);
 	expect(text).toMatch(/Switch: MERGE_ENABLED/);
 	expect(text).toMatch(/Deployments: No workflow here looks like one/);
+});
+
+const allowing = (branch: string) =>
+	level4.replace("}}}", `}}, pullRequests: {mergeInto: ${branch}}}`);
+
+it("says first that the owner lets the factory merge, and how to stop that", () => {
+	for (const files of [cloned, {}]) {
+		const text = preview(files, allowing("trunk")) ?? "";
+		expect(text.split("\n")[1]).toContain(
+			"You let the factory merge into trunk by itself",
+		);
+		expect(text).toContain("set the switch below to false");
+		expect(text).not.toContain("merges nothing");
+	}
+	expect(
+		previewMerging({
+			config: parseProjectConfig(allowing("trunk")),
+			projectRoot: project(cloned),
+		}),
+	).toMatchObject({ isAllowed: true });
+});
+
+it("says that nothing is merged when the owner named another branch", () => {
+	const text = preview(cloned, allowing("next"));
+	expect(text).toContain(
+		"merges nothing, because you let it merge into next, and that is not the default branch",
+	);
+	expect(text).toContain("set pullRequests.mergeInto to trunk");
 });
 
 it("speaks of the default branch when nothing shows its name", () => {

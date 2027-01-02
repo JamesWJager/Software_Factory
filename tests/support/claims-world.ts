@@ -48,7 +48,7 @@ export function setup(settings = "autonomyLevel: 3") {
 		return ticketOrchestrator({
 			gate: {
 				show: async (gate) => void gates.push(gate),
-				read: async () => ({ checksHold: true, isDisputed: false }),
+				read: async () => ({ checksHold: true, passed: [], isDisputed: false }),
 			},
 			config,
 			store: stateStore(client()),

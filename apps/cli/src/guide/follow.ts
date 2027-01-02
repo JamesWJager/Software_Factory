@@ -32,6 +32,10 @@ const merge: News = {
 	text: "It is ready for you. Look at the change, and merge it here. Then write any comment there, so that the factory notices at once:",
 	page: "pull request",
 };
+const automatic: News = {
+	text: "It is ready. With the merge rule on, the factory merges it when its turn comes, and a comment there says what it waits for. Without the rule, merge it yourself. The page:",
+	page: "pull request",
+};
 const news: Record<Exclude<TicketState, "completed">, News> = {
 	"needs-triage": {
 		text: "The factory looks at the ticket. If this does not change, it wants your approval again, and a comment on the ticket says why.",
@@ -102,7 +106,15 @@ export async function follow(
 	walk: Walk,
 	project: Project,
 	ticket: number,
-	isReviewed: boolean,
+	{
+		isReviewed,
+		mergesItself,
+	}: {
+		/** Whether the factory reviews the change. */
+		isReviewed: boolean;
+		/** Whether the owner lets the factory merge. */
+		mergesItself: boolean;
+	},
 ) {
 	const page = ticketPage(project, ticket);
 	walk.say(`I follow ticket #${ticket} here. You find it on this page:`);
@@ -115,7 +127,11 @@ export async function follow(
 	async function tell(state: Exclude<TicketState, "completed">) {
 		// Below level 3, nobody but the person looks at the change.
 		const { text, page: where } =
-			state === "in-review" && !isReviewed ? merge : news[state];
+			state === "in-review" && !isReviewed
+				? merge
+				: state === "ready-to-merge" && mergesItself
+					? automatic
+					: news[state];
 		const said =
 			where === "pull request"
 				? await askForPull(project, ticket, text)

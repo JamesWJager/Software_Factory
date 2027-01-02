@@ -1,49 +1,20 @@
 import { createHash } from "node:crypto";
 import {
-	byPlace,
+	type Eligible,
+	inOrder,
+	isEligible,
+	type Order,
 	type PullRequests,
 	type Turn,
 	type ticketOrchestrator,
+	waitsFor,
 } from "../../claims/src/index.js";
 import type { ProjectConfig } from "../../config/src/index.js";
-import {
-	mergeCheck,
-	rulesetName,
-	upToDateRule,
-} from "../../contracts/src/index.js";
-import {
-	type BranchRule,
-	coversMerging,
-	problemWith,
-} from "../../policy/src/index.js";
-import {
-	type MayStart,
-	switchFor,
-	unlessHeldBack,
-} from "../../switches/src/index.js";
+import { coversMerging } from "../../policy/src/index.js";
+import { unlessHeldBack } from "../../switches/src/index.js";
 import { messageOf } from "./handoff.js";
+import type { Reason, Standing } from "./standing.js";
 
-/** What the Git host requires before a merge into the default branch. */
-export type RuleReader = {
-	/** The default branch. */
-	branch: string;
-	/** Nothing where the Git host offers no such rules, or does not show them. */
-	read(): Promise<BranchRule | undefined>;
-};
-
-/** One thing that a merge waits for, and what somebody can do about it. */
-type Reason = { what: string; why: string };
-type Order = NonNullable<
-	Awaited<ReturnType<ReturnType<typeof ticketOrchestrator>["mergeOrder"]>>
->;
-type Eligible = Turn & { since: string };
-const isEligible = (turn: Turn): turn is Eligible =>
-	turn.state === "ready-to-merge" &&
-	turn.since !== undefined &&
-	!turn.isMerged &&
-	!turn.isOver;
-/** All that could be merged, the next one first. */
-const inOrder = ({ turns }: Order) => turns.filter(isEligible).sort(byPlace);
 const named = ({ pullRequest }: { pullRequest: number | undefined }) =>
 	`pull request ${pullRequest}`;
 
@@ -102,113 +73,96 @@ function ownReason({
 	}
 }
 
-/** Says what is wrong with the branch rule, and where to put it right. */
-function ruleReason(
-	rule: BranchRule | undefined,
-	branch: string,
-	config: ProjectConfig,
-): Reason[] {
-	const about = (why: string) => [{ what: "Branch rule", why }];
-	if (!rule)
-		return about(
-			`GitHub shows the factory no rules for \`${branch}\`. A private repository may need a paid plan for them.`,
-		);
-	switch (problemWith(rule, config)) {
-		case undefined:
-			return [];
-		case "unprotected":
-			return about(
-				`no active rule for \`${branch}\` requires the check \`${mergeCheck}\` from the review App. Turn on the ruleset "${rulesetName}" in the settings of the repository, or run setup again if it is missing.`,
-			);
-		case "too-loose":
-			return about(
-				`the project wants pull requests to be up to date, and the rule for \`${branch}\` does not ask for that. Turn on "${upToDateRule}" there.`,
-			);
-		case "too-strict":
-			return about(
-				`the rule for \`${branch}\` asks for pull requests that are up to date, and the project does not. Turn that off in the rule, or set \`pullRequests.requireUpToDate\` to \`true\`.`,
-			);
-	}
-}
-
 const nothingYet =
-	"*The factory only shows this order for now. It merges nothing, so a person still merges.*";
+	"*The factory only shows this order. It merges nothing until the project lets it, with `pullRequests.mergeInto`, so a person still merges.*";
+const byItself =
+	"*The factory merges it by itself when its turn comes and nothing holds it back.*";
 const pause: Reason = {
 	what: "Pause",
 	why: "merges are paused, because earlier merged work is broken. An open issue of the factory says why, and how to go on.",
 };
 
-/**
- * Shows in which order the factory would merge its finished pull requests, and
- * what each waits for. It merges nothing and asks nobody to.
- */
+/** Shows in which order pull requests are merged, and what each waits for. */
 export function orderSteps(options: {
 	config: ProjectConfig;
 	factory: ReturnType<typeof ticketOrchestrator>;
 	pulls: Pick<PullRequests, "commentInPlace">;
-	rule: RuleReader;
-	mayStart: MayStart;
+	standing: Standing;
 }) {
-	const { config, factory, pulls, rule, mayStart } = options;
+	const { config, factory, pulls, standing } = options;
+	const { branch, isAllowed } = standing;
 
 	/** What the project itself lacks for any merge at the moment. */
-	async function projectReasons(): Promise<Reason[]> {
-		const { refusal } = await mayStart("merge");
-		const { name } = switchFor("merge");
-		return [
-			...(refusal
-				? [
-						{
-							what: "Switch",
-							why: refusal.found
-								? refusal.message
-								: `GitHub did not let the factory read ${name} when it last looked, so it counts as off. The log of that run says why.`,
-						},
-					]
-				: []),
-			...ruleReason(await rule.read(), rule.branch, config),
+	async function projectReasons() {
+		const settings = await standing.settingReasons();
+		if (!isAllowed) return () => settings;
+		const { latest } = await standing.latestTarget();
+		const ofTarget = await standing.targetReasons(latest);
+		return (turn: Turn): Reason[] => [
+			...refusal(turn),
+			...settings,
+			...ofTarget(turn),
 		];
 	}
 
 	/** What earlier merges still hold back. */
-	const mergeReasons = (
-		{ unverified, problems }: Order,
-		{ isRepair }: Turn,
-	): Reason[] => [
-		...unverified
-			// A repair may be what it takes to get a result.
-			.filter(({ isRunning }) => isRunning || !isRepair)
-			.map((merge) => ({
-				what: "Another merge",
-				why: merge.isRunning
-					? `${named(merge)} was merged, and the checks of the result on \`${rule.branch}\` have not ended yet.`
-					: `${named(merge)} was merged, and nothing shows whether the result works. Somebody has to look at it and close ticket ${merge.ticket}.`,
-			})),
+	const mergeReasons = (order: Order, turn: Turn): Reason[] => [
+		...(order.merging && order.merging.ticket !== turn.ticket
+			? [
+					{
+						what: "Another merge",
+						why: order.merging.isStuck
+							? `nobody knows whether ${named(order.merging)} was merged. Somebody has to look at it, as ticket ${order.merging.ticket} says.`
+							: `the factory is merging ${named(order.merging)}, and does not know the result yet.`,
+					},
+				]
+			: []),
+		...waitsFor(order, turn).map((merge) => ({
+			what: "Another merge",
+			why: merge.isRunning
+				? `${named(merge)} was merged, and the checks of the result on \`${branch}\` have not ended yet.`
+				: `${named(merge)} was merged, and nothing shows whether the result works. Somebody has to look at it and close ticket ${merge.ticket}.`,
+		})),
 		// Nobody knows whether these were merged, so nothing else may be.
-		...problems.map(({ ticket }) => ({
+		...order.problems.map(({ ticket }) => ({
 			what: "Records",
 			why: `the factory cannot read what it wrote down about ticket ${ticket}. The log of its last run says why.`,
 		})),
 	];
+	/** What came of the last attempt, which somebody may have to do something about. */
+	const refusal = ({ refused, head }: Turn): Reason[] =>
+		refused && refused.head === head
+			? [
+					{
+						what: "Merge",
+						why: `the factory could not merge this commit: ${refused.why.replace(/\s+/g, " ")}. The others go ahead meanwhile. The factory tries again when something happens on this pull request or its ticket, when \`${branch}\` gets a new commit, or after about an hour. You can also merge it yourself, if GitHub lets you.`,
+					},
+				]
+			: [];
 
-	function textFor(turn: Turn, order: Order, project: Reason[]) {
+	function textFor(
+		turn: Turn,
+		order: Order,
+		project: (turn: Turn) => Reason[],
+	) {
 		if (turn.isMerged)
 			return "**This pull request was merged, so it has no turn any more.** Its ticket says what the checks found afterwards.";
 		if (turn.isOver)
 			return "**This pull request has no turn.** Its ticket is closed, so the factory does nothing more with it.";
 		if (!coversMerging(config))
 			return `**The factory shows no order of merges here any more.** The project is at autonomy level ${config.autonomyLevel}, which leaves merges to people.`;
+		if (order.merging?.ticket === turn.ticket)
+			return order.merging.isStuck
+				? `**Nobody knows whether this pull request was merged.** The factory asked GitHub to merge it and cannot tell what happened. Look here and at \`${branch}\`. Close ticket ${turn.ticket} if its work is there. If it is not, add \`ready-for-agent\` to the ticket yourself. Nothing else is merged meanwhile.`
+				: "**The factory is merging this pull request.** If GitHub's answer gets lost, the factory looks there what happened before it does anything else.";
 		const isPaused = order.isPaused && !turn.isRepair;
-		// While merges are paused, only a repair can be next.
-		const line = inOrder(order).filter(
-			({ isRepair }) => isRepair || !order.isPaused,
-		);
+		const line = inOrder(order);
 		const place = line.findIndex(({ ticket }) => ticket === turn.ticket);
 		const reasons = [
 			ownReason(turn) ?? [],
 			isPaused ? pause : [],
 			mergeReasons(order, turn),
-			project,
+			project(turn),
 		].flat();
 		return [
 			`**${titleFor(place, turn, reasons.length > 0)}**`,
@@ -222,7 +176,7 @@ export function orderSteps(options: {
 							"Nothing holds it back that the factory looks at so far. It does not look yet at whether the pull request is behind the default branch or conflicts with it.",
 						]
 					: []),
-			nothingYet,
+			isAllowed ? byItself : nothingYet,
 		].join("\n\n");
 	}
 	function titleFor(place: number, turn: Turn, isHeld: boolean) {
@@ -237,7 +191,7 @@ export function orderSteps(options: {
 	function listOf(line: Eligible[]) {
 		const most = 10;
 		const others = line.length - most;
-		return `The order now: ${line.slice(0, most).map(named).join(", then ")}${others > 0 ? `, and ${others} more` : ""}. Whichever was ready first goes first, one at a time.`;
+		return `The order now: ${line.slice(0, most).map(named).join(", then ")}${others > 0 ? `, and ${others} more` : ""}. Whichever was ready first goes first, one at a time.${line[0]?.isRepair ? " A repair of the default branch goes before the others." : ""}`;
 	}
 
 	/** Says it on one pull request. Answers false when it has to look again. */
@@ -268,7 +222,8 @@ export function orderSteps(options: {
 			const isAnyWaiting = order.turns.some(
 				({ isMerged, isOver }) => !isMerged && !isOver,
 			);
-			const project = isCovered && isAnyWaiting ? await projectReasons() : [];
+			const project =
+				isCovered && isAnyWaiting ? await projectReasons() : () => [];
 			let isSettled = true;
 			for (const turn of order.turns)
 				try {
@@ -286,7 +241,7 @@ export function orderSteps(options: {
 			const line = isCovered ? inOrder(order) : [];
 			if (line.length)
 				notes.push(
-					`Order of merges: ${line.map(({ ticket }) => `#${ticket}`).join(", ")}. The factory only shows it and merges nothing`,
+					`Order of merges: ${line.map(({ ticket }) => `#${ticket}`).join(", ")}${isAllowed ? "" : ". The factory only shows it and merges nothing"}`,
 				);
 			return notes.join("\n") || undefined;
 		}
