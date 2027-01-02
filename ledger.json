@@ -121,6 +121,42 @@
 					"estimated": true,
 					"at": "2027-01-02T17:16:42.351Z"
 				}
+			},
+			{
+				"runId": "actions-53331548296-1/reviewer",
+				"ticket": 100,
+				"role": "reviewer",
+				"agent": "reviewer",
+				"at": "2027-01-02T17:24:46.547Z",
+				"until": "2027-01-02T20:14:46.547Z",
+				"limits": {
+					"aiCost": 1.389023,
+					"runtimeSeconds": 4500
+				}
+			},
+			{
+				"runId": "actions-53331548296-1/security",
+				"ticket": 100,
+				"role": "reviewer",
+				"agent": "security",
+				"at": "2027-01-02T17:24:46.547Z",
+				"until": "2027-01-02T20:14:46.547Z",
+				"limits": {
+					"aiCost": 1.389023,
+					"runtimeSeconds": 4500
+				}
+			},
+			{
+				"runId": "actions-53331548296-1/typescript",
+				"ticket": 100,
+				"role": "reviewer",
+				"agent": "typescript",
+				"at": "2027-01-02T17:24:46.547Z",
+				"until": "2027-01-02T20:14:46.547Z",
+				"limits": {
+					"aiCost": 1.389023,
+					"runtimeSeconds": 4500
+				}
 			}
 		]
 	}

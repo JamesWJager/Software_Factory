@@ -121,6 +121,36 @@
 			"estimated": true,
 			"type": "run-ended",
 			"at": "2027-01-02T17:16:42.356Z"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-02T17:24:46.547Z",
+			"event": "review-claimed",
+			"id": "claim:actions-53331548296-1/reviewer",
+			"runId": "actions-53331548296-1/reviewer",
+			"from": "in-review",
+			"to": "in-review",
+			"revision": "86434c34c60b7089694f21a9a75af885d30ae94b"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-02T17:24:46.547Z",
+			"event": "review-claimed",
+			"id": "claim:actions-53331548296-1/security",
+			"runId": "actions-53331548296-1/security",
+			"from": "in-review",
+			"to": "in-review",
+			"revision": "86434c34c60b7089694f21a9a75af885d30ae94b"
+		},
+		{
+			"type": "event",
+			"at": "2027-01-02T17:24:46.547Z",
+			"event": "review-claimed",
+			"id": "claim:actions-53331548296-1/typescript",
+			"runId": "actions-53331548296-1/typescript",
+			"from": "in-review",
+			"to": "in-review",
+			"revision": "86434c34c60b7089694f21a9a75af885d30ae94b"
 		}
 	]
 }

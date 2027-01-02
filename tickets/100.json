@@ -22,7 +22,26 @@
 	"workers": [
 		"general"
 	],
-	"reviews": [],
+	"reviews": [
+		{
+			"runId": "actions-53331548296-1/reviewer",
+			"agent": "reviewer",
+			"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
+			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44"
+		},
+		{
+			"runId": "actions-53331548296-1/security",
+			"agent": "security",
+			"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
+			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44"
+		},
+		{
+			"runId": "actions-53331548296-1/typescript",
+			"agent": "typescript",
+			"head": "86434c34c60b7089694f21a9a75af885d30ae94b",
+			"content": "06f262fe41af5216afddac90a2e123cbdbe070e2ebb69be56f3ffebf383b1b44"
+		}
+	],
 	"delivered": {
 		"runId": "actions-53329644385-1",
 		"agent": "general"
