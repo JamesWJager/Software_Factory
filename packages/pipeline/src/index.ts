@@ -41,7 +41,8 @@ import {
 	nothingUsed,
 	type Times,
 } from "./handoff.js";
-import { orderSteps, type RuleReader } from "./order.js";
+import { mergeSteps, type PullRequestMerger } from "./merging.js";
+import { orderSteps } from "./order.js";
 import {
 	type ChangeReader,
 	findingsOf,
@@ -49,6 +50,11 @@ import {
 	reviewSteps,
 	storyOf,
 } from "./review.js";
+import {
+	type RuleReader,
+	standingSteps,
+	type TargetReader,
+} from "./standing.js";
 import { type NameOf, renderAnswer, withConflicts } from "./texts.js";
 import { type BranchUpdater, updateSteps } from "./updating.js";
 import {
@@ -86,12 +92,15 @@ export type FactoryEvent =
 export type { Proposals } from "./clearance.js";
 export { gateCheck, judgeChecks } from "./gate.js";
 export { attemptOf, type Handoff, handoffSchema } from "./handoff.js";
-export type { RuleReader } from "./order.js";
+export type { PullRequestMerger } from "./merging.js";
+export type { RuleReader } from "./standing.js";
 
 type Orchestrator = ReturnType<typeof ticketOrchestrator>;
 type Publisher = ChangeReader &
 	HistoryReader &
 	BranchUpdater &
+	PullRequestMerger &
+	TargetReader &
 	Pick<PullRequests, "commentInPlace"> & {
 		ticketOf(pullRequest: number): Promise<number | undefined>;
 		foreignBranch(record: TicketRecord): Promise<string | undefined>;
@@ -159,7 +168,9 @@ export function ticketPipeline(options: {
 	const review = reviewSteps(options);
 	const { verify, verifyAll } = verificationSteps(options);
 	const { updateNext } = updateSteps(options);
-	const { showOrder } = orderSteps(options);
+	const standing = standingSteps(options);
+	const { mergeNext } = mergeSteps({ ...options, standing });
+	const { showOrder } = orderSteps({ ...options, standing });
 	const clearances = clearanceSteps(options);
 
 	/** Decides on a ticket by rules alone, for the words it has now. */
@@ -524,19 +535,24 @@ export function ticketPipeline(options: {
 			(error) => `No pull request was brought up to date: ${messageOf(error)}`,
 		);
 		// A project at a lower level can only have something left over from before.
-		const order =
-			coversMerging(config) || event?.kind === "recover"
-				? await showOrder({ again: event?.kind === "recover" }).catch(
-						(error) => `The order of merges is not shown: ${messageOf(error)}`,
-					)
-				: undefined;
+		const isAboutMerges = coversMerging(config) || event?.kind === "recover";
+		const merged = isAboutMerges
+			? await mergeNext(runId).catch(
+					(error) => `No pull request was merged: ${messageOf(error)}`,
+				)
+			: undefined;
+		const order = isAboutMerges
+			? await showOrder({ again: event?.kind === "recover" }).catch(
+					(error) => `The order of merges is not shown: ${messageOf(error)}`,
+				)
+			: undefined;
 		const cleared =
 			event?.kind === "clearance" || event?.kind === "recover"
 				? undefined
 				: await clearances
 						.refresh(event?.kind === "pull-request" ? event : {})
 						.catch(messageOf);
-		return [note, update, order, cleared]
+		return [note, update, merged, order, cleared]
 			.filter((part) => part !== undefined)
 			.join("\n");
 	}

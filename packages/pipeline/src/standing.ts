@@ -1,0 +1,154 @@
+import type { ticketOrchestrator } from "../../claims/src/index.js";
+import type { ProjectConfig } from "../../config/src/index.js";
+import {
+	mergeCheck,
+	rulesetName,
+	upToDateRule,
+} from "../../contracts/src/index.js";
+import {
+	type BranchRule,
+	mergeTarget,
+	problemWith,
+} from "../../policy/src/index.js";
+import { type MayStart, switchFor } from "../../switches/src/index.js";
+import { judgeChecks } from "./gate.js";
+import type { ResultReader } from "./verification.js";
+
+/** What the Git host requires before a merge into the default branch. */
+export type RuleReader = {
+	/** The default branch. */
+	branch: string;
+	/** Nothing where the Git host offers no such rules, or does not show them. */
+	read(): Promise<BranchRule | undefined>;
+};
+
+/** One thing that a merge waits for, and what somebody can do about it. */
+export type Reason = { what: string; why: string };
+/** Says what is wrong with the branch rule, and where to put it right. */
+function ruleReason(
+	rule: BranchRule | undefined,
+	branch: string,
+	config: ProjectConfig,
+): Reason[] {
+	const about = (why: string) => [{ what: "Branch rule", why }];
+	if (!rule)
+		return about(
+			`GitHub shows the factory no rules for \`${branch}\`. A private repository may need a paid plan for them.`,
+		);
+	switch (problemWith(rule, config)) {
+		case undefined:
+			return rule.canBypass
+				? about(
+						`GitHub does not say that the rules for \`${branch}\` also hold for the engineering App. Take that App off the list of those who may bypass them.`,
+					)
+				: [];
+		case "unprotected":
+			return about(
+				`no active rule for \`${branch}\` requires the check \`${mergeCheck}\` from the review App. Turn on the ruleset "${rulesetName}" in the settings of the repository, or run setup again if it is missing.`,
+			);
+		case "too-loose":
+			return about(
+				`the project wants pull requests to be up to date, and the rule for \`${branch}\` does not ask for that. Turn on "${upToDateRule}" there.`,
+			);
+		case "too-strict":
+			return about(
+				`the rule for \`${branch}\` asks for pull requests that are up to date, and the project does not. Turn that off in the rule, or set \`pullRequests.requireUpToDate\` to \`true\`.`,
+			);
+	}
+}
+
+/** Where the branch stands that merges go into. */
+export type TargetReader = {
+	target(since: string): Promise<{ latest: string; hasNewSettings: boolean }>;
+};
+
+/** Kinds of work that have to be allowed for a merge. */
+export const needed = ["review", "merge"] as const;
+
+/** Finds what the project itself lacks for a merge, whichever is next. */
+export function standingSteps(options: {
+	config: ProjectConfig;
+	factory: Pick<ReturnType<typeof ticketOrchestrator>, "isOwnMerge">;
+	pulls: TargetReader;
+	results: ResultReader;
+	rule: RuleReader;
+	/** The trusted commit that this process works from. */
+	base: string;
+	mayStart: MayStart;
+}) {
+	const { config, factory, pulls, results, rule, base, mayStart } = options;
+	const { branch } = rule;
+	const target = mergeTarget(config);
+
+	/** Switches that are off. The one for reviews counts for real merges only. */
+	async function switchReasons(): Promise<Reason[]> {
+		const reasons: Reason[] = [];
+		for (const operation of target === undefined
+			? (["merge"] as const)
+			: needed) {
+			const { refusal } = await mayStart(operation);
+			if (refusal)
+				reasons.push({
+					what: "Switch",
+					why: refusal.found
+						? refusal.message
+						: `GitHub did not let the factory read ${switchFor(operation).name} when it last looked, so it counts as off. The log of that run says why.`,
+				});
+		}
+		return reasons;
+	}
+
+	/** Whether the owner named the right branch, and GitHub protects it. */
+	async function ruleReasons(): Promise<Reason[]> {
+		return [
+			...(target !== undefined && target !== branch
+				? [
+						{
+							what: "Target",
+							why: `the project lets the factory merge into \`${target}\`, and its default branch is \`${branch}\`. Write the right name in \`pullRequests.mergeInto\`.`,
+						},
+					]
+				: []),
+			...ruleReason(await rule.read(), branch, config),
+		];
+	}
+
+	/**
+	 * Why the latest commit of the target holds a merge back. The factory checks
+	 * its own merges one by one, so this is about what others put there.
+	 */
+	async function targetReasons(
+		latest: string,
+		{ isNew = false } = {},
+	): Promise<(change: { isRepair: boolean }) => Reason[]> {
+		const checks = await results.checks(latest, { isNew });
+		const { state, failed, incomplete } = judgeChecks(config, checks);
+		const isFine = !checks.length || state === "passed" || state === "none";
+		if (isFine || (await factory.isOwnMerge(latest))) return () => [];
+		const because = {
+			pending: `the checks of its latest commit ${latest} have not ended yet.`,
+			failed: `these checks failed on its latest commit ${latest}: ${failed.map(({ name }) => name).join(", ")}. It did not come from a ticket of the factory. Merges go on once they pass, or after a later commit on which they do.`,
+			incomplete: `these checks gave no result on its latest commit ${latest}: ${incomplete.join(", ")}. Run them again, or merge the next pull request yourself.`,
+		}[state];
+		return ({ isRepair }) =>
+			// A repair may be what it takes to get a result.
+			isRepair && state !== "pending"
+				? []
+				: [{ what: "Default branch", why: because }];
+	}
+
+	return {
+		/** Whether the owner said yes to automatic merges. */
+		isAllowed: target !== undefined,
+		branch,
+		ruleReasons,
+		/** All that the owner decides. */
+		settingReasons: async () => [
+			...(await switchReasons()),
+			...(await ruleReasons()),
+		],
+		targetReasons,
+		target: () => pulls.target(base),
+	};
+}
+export type Standing = ReturnType<typeof standingSteps>;

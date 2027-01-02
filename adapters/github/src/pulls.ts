@@ -1,7 +1,14 @@
 import { z } from "zod";
-import type { PullRequests } from "../../../packages/claims/src/index.js";
+import type {
+	MergeResult,
+	Merging,
+	PullRequests,
+} from "../../../packages/claims/src/index.js";
 import type { Change } from "../../../packages/contracts/src/index.js";
+import { workflowPath } from "../../../packages/distribution/src/index.js";
 import type { TicketRecord } from "../../../packages/lifecycle/src/index.js";
+import type { PullRequestMerger } from "../../../packages/pipeline/src/index.js";
+import { HeldBack } from "../../../packages/switches/src/index.js";
 import type { GitHubClient } from "./client.js";
 import { commenter } from "./comments.js";
 import { createdSchema, moveRef, readRef, sha } from "./git.js";
@@ -29,8 +36,16 @@ const pullSchema = z.object({
 	merged: z.boolean(),
 	merge_commit_sha: sha.nullish(),
 	merged_by: z.object({ login: z.string() }).nullish(),
-	head: z.object({ sha, ref: z.string() }),
+	user: z.object({ login: z.string() }).nullish(),
+	head: z.object({
+		sha,
+		ref: z.string(),
+		// Somebody can delete their fork.
+		repo: z.object({ full_name: z.string() }).nullish(),
+	}),
+	base: z.object({ ref: z.string() }),
 });
+const mergedSchema = z.object({ sha, merged: z.literal(true) });
 const listedSchema = z.object({
 	number: z.number(),
 	state: z.enum(["open", "closed"]),
@@ -281,7 +296,138 @@ export function pullRequests(
 		return other;
 	}
 
+	/** The latest commit of the default branch, if it contains this one. */
+	async function latestWith(commit: string) {
+		const latest = await readRef(client, `heads/${baseBranch}`);
+		if (latest === undefined) return undefined;
+		const { merge_base_commit: common } = await client.get(
+			`/compare/${commit}...${latest}`,
+			comparisonSchema,
+		);
+		return common.sha === commit ? latest : undefined;
+	}
+
+	/** Finds out what became of a merge, from GitHub and not from an answer. */
+	async function whatBecameOf({
+		pullRequest,
+		head,
+	}: Pick<Merging, "pullRequest" | "head">): Promise<MergeResult> {
+		try {
+			const pull = await client.get(`/pulls/${pullRequest}`, pullSchema);
+			if (pull.merged)
+				return pull.merge_commit_sha
+					? {
+							kind: "merged",
+							head: pull.head.sha,
+							mergeCommit: pull.merge_commit_sha,
+							mergedBy: pull.merged_by?.login,
+						}
+					: {
+							kind: "unknown",
+							why: "GitHub shows it as merged, but not with which commit",
+						};
+			// GitHub can show the branch before the pull request, or only that.
+			return (await latestWith(head)) === undefined
+				? { kind: "not-merged" }
+				: {
+						kind: "unknown",
+						why: `its commit ${head} is on ${baseBranch}, but GitHub does not show the pull request as merged`,
+					};
+		} catch (error) {
+			if (!(error instanceof GitHubError) || error.kind !== "not-found")
+				throw error;
+			return { kind: "unknown", why: "GitHub does not show it any more" };
+		}
+	}
+
 	return {
+		whatBecameOf,
+
+		/**
+		 * The latest commit of the default branch, and whether the project's
+		 * settings or its version of the factory changed since an earlier one.
+		 */
+		async target(since: string) {
+			const latest = await readRef(client, `heads/${baseBranch}`);
+			if (latest === undefined) throw Error(`There is no ${baseBranch}`);
+			if (latest === since) return { latest, hasNewSettings: false };
+			const { merge_base_commit: common, files = [] } = await client.get(
+				`/compare/${since}...${latest}`,
+				comparisonSchema,
+			);
+			const isAboutFactory = (path: string | undefined) =>
+				path?.startsWith(".factory/") || path === workflowPath;
+			return {
+				latest,
+				hasNewSettings:
+					common.sha !== since ||
+					files.length >= mostFiles ||
+					files.some(
+						({ filename, previous_filename: before }) =>
+							isAboutFactory(filename) || isAboutFactory(before),
+					),
+			};
+		},
+
+		/** Why this is not what the factory opened for the ticket, if so. */
+		async whyNotOwn(record: Subject, pullRequest: number) {
+			const { user, head, base } = await client.get(
+				`/pulls/${pullRequest}`,
+				pullSchema,
+			);
+			const here = client.repository.toLowerCase();
+			if (user?.login !== self) return "the factory did not open it";
+			if (
+				head.repo?.full_name.toLowerCase() !== here ||
+				head.ref !== branchOf(record)
+			)
+				return "it is not from the branch of its ticket";
+			return base.ref === baseBranch
+				? undefined
+				: `it goes into ${base.ref} and not into ${baseBranch}`;
+		},
+
+		/**
+		 * Merges exactly this commit, with a merge commit. That one names both of
+		 * the commits it was made from, so anybody can see later what was merged.
+		 * Fails only if GitHub was not asked at all.
+		 */
+		async merge({ ticket, pullRequest, head }) {
+			let why: string;
+			try {
+				const { sha: mergeCommit } = await client.send(
+					"PUT",
+					`/pulls/${pullRequest}/merge`,
+					{
+						sha: head,
+						merge_method: "merge",
+						// Words of an agent or a stranger here could close a ticket.
+						commit_title: `Merge pull request #${pullRequest} for ticket ${ticket}`,
+						commit_message: ticketTrailer(ticket),
+					},
+					mergedSchema,
+				);
+				return { kind: "merged", head, mergeCommit, mergedBy: self };
+			} catch (error) {
+				if (error instanceof HeldBack) throw error;
+				why = error instanceof Error ? error.message : String(error);
+				if (error instanceof GitHubError && !error.mayHaveSucceeded)
+					return {
+						kind: ["rate-limited", "unauthorized"].includes(error.kind)
+							? "unavailable"
+							: "refused",
+						why: error.answer || why,
+					};
+			}
+			// The answer got lost. It usually shows after a moment what happened.
+			for (let attempt = 0; attempt < 4; attempt++) {
+				await client.wait(1000 * 2 ** attempt);
+				const found = await whatBecameOf({ pullRequest, head }).catch(() => {});
+				if (found?.kind === "merged") return found;
+			}
+			return { kind: "unknown", why };
+		},
+
 		/**
 		 * The branch for this ticket, if somebody else put commits on it. Work on
 		 * the ticket could not be published there.
@@ -384,15 +530,7 @@ export function pullRequests(
 			);
 		},
 
-		async latestWith(commit: string) {
-			const latest = await readRef(client, `heads/${baseBranch}`);
-			if (latest === undefined) return undefined;
-			const { merge_base_commit: common } = await client.get(
-				`/compare/${commit}...${latest}`,
-				comparisonSchema,
-			);
-			return common.sha === commit ? latest : undefined;
-		},
+		latestWith,
 
 		/** The latest commit of the default branch, if this one does not have it. */
 		async missing(head: string) {
@@ -482,5 +620,5 @@ export function pullRequests(
 				}
 			);
 		},
-	} satisfies PullRequests & Record<string, unknown>;
+	} satisfies PullRequests & PullRequestMerger & Record<string, unknown>;
 }

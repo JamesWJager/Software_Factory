@@ -10,6 +10,7 @@ import { discoverRepository } from "../../discovery/src/index.js";
 import { workflowPath } from "../../distribution/src/index.js";
 import {
 	coversMerging,
+	mergeTarget,
 	mergingLevel,
 	problemWith,
 } from "../../policy/src/index.js";
@@ -17,10 +18,12 @@ import { switchFor } from "../../switches/src/index.js";
 import { readProjectFile } from "./files.js";
 import type { CurrentResources } from "./resources.js";
 
-/** What a merge by the factory would need, in words for the owner. */
+/** What a merge by the factory needs, in words for the owner. */
 export type MergingPreview = {
-	/** Until the factory can merge, all of this is only a preview. */
-	mergesNow: false;
+	/** Whether the owner said yes to merges into the default branch. */
+	isAllowed: boolean;
+	/** The branch they named, if it is not the default one. */
+	otherBranch?: string;
 	targetBranch: string;
 	access: string;
 	branchRule: string;
@@ -147,18 +150,41 @@ export function previewMerging(input: {
 		targetBranch ?? current?.defaultBranch ?? clonedDefault(projectRoot);
 	const appId = config.identities.review?.appId;
 	const app = `the review App${appId === undefined ? "" : ` ${appId}`}`;
+	const named = mergeTarget(config);
+	const isOther =
+		named !== undefined && branch !== undefined && named !== branch;
 	return {
-		mergesNow: false,
-		targetBranch: branch ?? "the default branch",
+		isAllowed: named !== undefined && !isOther,
+		...(isOther && { otherBranch: named }),
+		targetBranch: branch ?? named ?? "the default branch",
 		access:
-			"The engineering App would merge with its write access to Contents, which it already has",
+			"The engineering App merges with its write access to Contents, which it already has. It must not be on the list of those who may bypass the rule",
 		branchRule: [
 			`The ruleset "${rulesetName}" has to be on and require "${mergeCheck}" from ${app}`,
 			...(current ? [ruleState(current.ruleset, config)] : []),
 		].join(". "),
-		switch: `${switchFor("merge").name} has to be true, or not exist. Any other value stops automatic merges`,
+		switch: `${switchFor("merge").name} has to be true, or not exist. Any other value stops automatic merges. So does ${switchFor("review").name}`,
 		...findDeployments(projectRoot, branch),
 	};
+}
+
+/** Says first whether the factory merges, and how the owner decides that. */
+function consent(
+	{ isAllowed, otherBranch }: MergingPreview,
+	branch: string,
+): string[] {
+	if (isAllowed)
+		return [
+			`YOU LET THE FACTORY MERGE INTO ${branch} BY ITSELF. Nobody is asked before each merge.`,
+			"It merges its own pull requests, one at a time, once their checks and reviews have passed. What needs a person's approval still waits for it. After each merge it checks the result before it goes on, and it stops when something broke.",
+			"To stop it, set the switch below to false. To take your yes back, remove pullRequests.mergeInto. It needs all of this:",
+		];
+	return [
+		otherBranch === undefined
+			? "The factory merges nothing yet. It shows in which order it would merge its pull requests, and why each one waits. A person still merges."
+			: `The factory merges nothing, because you let it merge into ${printable(otherBranch)}, and that is not the default branch.`,
+		`To let it merge by itself, without asking you each time, set pullRequests.mergeInto to ${branch}. It then needs all of this:`,
+	];
 }
 
 export function renderMerging(preview: MergingPreview) {
@@ -168,7 +194,7 @@ export function renderMerging(preview: MergingPreview) {
 	const warnings = [
 		...(deployments.length
 			? [
-					`A merge into ${branch} can start one, because these workflows look like a deployment and run afterwards: ${listed(deployments)}. With automatic merging, that would happen without a person in between`,
+					`A merge into ${branch} can start one, because these workflows look like a deployment and run afterwards: ${listed(deployments)}. With automatic merging, that happens without a person in between`,
 				]
 			: []),
 		...(unreadable.length
@@ -179,7 +205,7 @@ export function renderMerging(preview: MergingPreview) {
 	];
 	return [
 		`Automatic merging (autonomy level ${mergingLevel})`,
-		"  The factory shows in which order it would merge its pull requests, and why each one waits. It merges nothing yet, so a person still merges. For a merge of its own, it will need all of this:",
+		...consent(preview, branch).map((line) => `  ${line}`),
 		`  Target branch: ${branch}`,
 		`  Access: ${access}`,
 		`  Branch rule: ${branchRule}`,

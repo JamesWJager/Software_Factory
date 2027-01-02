@@ -58,6 +58,14 @@ it("projects the whole path of a ticket without doing any of it", async () => {
 	expect(await run()).toEqual(report);
 });
 
+it("leaves the merge to the factory only where the owner lets it merge", async () => {
+	const level4 = (more: string) => run({}, `{autonomyLevel: 4${more}}`);
+	expect((await level4("")).humanActions).toEqual(["Merge the pull request"]);
+	expect(
+		(await level4(", pullRequests: {mergeInto: main}")).humanActions,
+	).toEqual([]);
+});
+
 it("shows what a run may use under the project's budgets", async () => {
 	const report = await run(
 		{},

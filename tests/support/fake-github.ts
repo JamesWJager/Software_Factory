@@ -176,6 +176,8 @@ export class FakeGitHub {
 	}[] = [];
 	readonly workflows: { path: string; state: string }[] = [];
 	actionsEnabled = true;
+	/** Whether the repository's settings let a pull request be merged that way. */
+	allowsMergeCommits = true;
 	/** The variables on the repository's own page. */
 	readonly variables = new Variables();
 	/** What the organization shares with the repository. */
@@ -781,7 +783,10 @@ export class FakeGitHub {
 		});
 		this.route("GET", "/pulls/:n", ([n]) => {
 			const pull = this.pulls.get(Number(n));
-			return pull ? { body: describe(pull) } : notFound;
+			if (!pull) return notFound;
+			const { head, ...rest } = describe(pull);
+			const repo = { full_name: this.repository };
+			return { body: { ...rest, head: { repo, ...head } } };
 		});
 		this.route("GET", "/activity", (_, { path }) => {
 			const query = new URLSearchParams(path.split("?")[1]);
@@ -811,28 +816,32 @@ export class FakeGitHub {
 			...(this.commits.get(sha)?.parents ?? []).flatMap(ancestors),
 		];
 		/** Merges file by file. Two changes of one file are a conflict here. */
-		this.route("POST", "/merges", (_, { body }) => {
-			const input = body as Record<string, string>;
-			const [ours, theirs] = [this.branch(input.base ?? ""), input.head ?? ""];
-			if (!ours || !this.commits.has(theirs)) return notFound;
+		const combine = (ours: string, theirs: string) => {
 			const mine = ancestors(ours);
-			if (mine.includes(theirs)) return { status: 204 };
 			const common = ancestors(theirs).find((sha) => mine.includes(sha));
 			const files = (sha = "") =>
 				this.trees.get(this.commits.get(sha)?.tree ?? "") ?? new Map();
 			const [old, our, their] = [files(common), files(ours), files(theirs)];
-			const merged = new Map(our);
+			const merged: Files = new Map(our);
 			for (const path of new Set([...old.keys(), ...their.keys()])) {
 				const [before, here, there] = [old, our, their].map(
 					(tree) => tree.get(path)?.sha,
 				);
 				if (there === before || there === here) continue;
-				if (here !== before)
-					return { status: 409, body: { message: "Merge conflict" } };
+				if (here !== before) return undefined;
 				const file = their.get(path);
 				if (file) merged.set(path, file);
 				else merged.delete(path);
 			}
+			return merged;
+		};
+		this.route("POST", "/merges", (_, { body }) => {
+			const input = body as Record<string, string>;
+			const [ours, theirs] = [this.branch(input.base ?? ""), input.head ?? ""];
+			if (!ours || !this.commits.has(theirs)) return notFound;
+			if (ancestors(ours).includes(theirs)) return { status: 204 };
+			const merged = combine(ours, theirs);
+			if (!merged) return { status: 409, body: { message: "Merge conflict" } };
 			const made = this.addCommit(
 				this.addTree(merged),
 				[ours, theirs],
@@ -845,6 +854,80 @@ export class FakeGitHub {
 				if (review.state === "APPROVED" && review.commit_id === ours)
 					review.commit_id = made.sha;
 			return { status: 201, body: made };
+		});
+		/** What the active rules for the default branch miss on a commit. */
+		const violation = (head: string, target: string) => {
+			type Required = {
+				strict_required_status_checks_policy?: boolean;
+				required_status_checks?: { context: string; integration_id?: number }[];
+			};
+			for (const { rules, enforcement, ...ruleset } of this.rulesets) {
+				if (enforcement !== "active") continue;
+				if (ruleset.current_user_can_bypass === "always") continue;
+				for (const { parameters } of rules as { parameters?: Required }[]) {
+					for (const wanted of parameters?.required_status_checks ?? []) {
+						const last = this.checkRuns.findLast(
+							(run) =>
+								run.head_sha === head &&
+								run.name === wanted.context &&
+								run.app.id === wanted.integration_id,
+						);
+						if (last?.conclusion !== "success")
+							return `Required status check "${wanted.context}" is expected.`;
+					}
+					if (
+						parameters?.strict_required_status_checks_policy &&
+						!ancestors(head).includes(target)
+					)
+						return "This branch must not be out-of-date before merging.";
+				}
+			}
+			return undefined;
+		};
+		this.route("PUT", "/pulls/:n/merge", ([n], { body }) => {
+			const pull = this.pulls.get(Number(n));
+			if (!pull) return notFound;
+			const input = body as Record<string, string>;
+			const refused = (message: string) => ({ status: 405, body: { message } });
+			const { sha: head = "" } = describe(pull).head;
+			const target = this.branch(pull.base.ref) ?? "";
+			if (pull.state !== "open")
+				return refused("Pull Request is not mergeable");
+			if (input.sha !== undefined && input.sha !== head)
+				return {
+					status: 409,
+					body: {
+						message:
+							"Head branch was modified. Review and try the merge again.",
+					},
+				};
+			if (input.merge_method !== "merge") throw Error("Unexpected method");
+			if (!this.allowsMergeCommits)
+				return refused("Merge commits are not allowed on this repository.");
+			const broken = violation(head, target);
+			if (broken)
+				return refused(`Repository rule violations found\n\n${broken}`);
+			const merged = combine(target, head);
+			if (!merged) return refused("Pull Request is not mergeable");
+			const { sha } = this.addCommit(
+				this.addTree(merged),
+				[target, head],
+				`${input.commit_title}\n\n${input.commit_message}`,
+			);
+			this.refs.set(`refs/heads/${pull.base.ref}`, sha);
+			Object.assign(pull, {
+				state: "closed",
+				merged: true,
+				merge_commit_sha: sha,
+				merged_by: { login: app.login },
+			});
+			return {
+				body: {
+					sha,
+					merged: true,
+					message: "Pull Request successfully merged",
+				},
+			};
 		});
 		this.route("GET", "/compare/:range", ([range = ""]) => {
 			const [base = "", head = ""] = range.split("...");

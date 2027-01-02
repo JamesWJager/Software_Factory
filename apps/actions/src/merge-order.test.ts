@@ -1,50 +1,21 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import {
 	published,
 	reviewed,
-	ticket,
 	works,
 } from "../../../tests/support/factory-world.js";
+import {
+	another,
+	protect,
+	said,
+	setLevel,
+	type World,
+} from "../../../tests/support/merge-world.js";
 
 // Each test starts many Git processes, which take longer on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
 
-type World = Awaited<ReturnType<typeof published>>;
 const level4 = { autonomyLevel: 4 };
-const mergeCheck = "Factory / merge-eligibility";
-
-/** Turns on the rule that setup proposes. */
-function protect(
-	{ github }: World,
-	{ appId = 22, strict = false }: { appId?: number; strict?: boolean } = {},
-) {
-	github.rulesets.splice(0);
-	github.rulesets.push({
-		id: 1,
-		name: "Software Factory",
-		target: "branch",
-		enforcement: "active",
-		conditions: {},
-		rules: [
-			{ type: "pull_request" },
-			{
-				type: "required_status_checks",
-				parameters: {
-					strict_required_status_checks_policy: strict,
-					required_status_checks: [
-						{ context: mergeCheck, integration_id: appId },
-					],
-				},
-			},
-		],
-	});
-}
-/** What the factory says about the turn of a pull request. */
-const said = ({ github }: World, pullRequest: number) =>
-	(github.comments.get(pullRequest) ?? [])
-		.map(({ body }) => body)
-		.filter((body) => body.startsWith("<!-- factory:merge-order -->"));
 
 const worlds: World[] = [];
 /** Whatever a test sets, nothing asks GitHub to change the default branch. */
@@ -62,21 +33,6 @@ afterEach(() => {
 	}
 });
 
-/** Another ticket, with a pull request of its own that is ready to merge. */
-async function another(world: World, number: number) {
-	const before = new Set(world.github.pulls.keys());
-	world.github.addIssue(number, {
-		...ticket,
-		body: `${ticket.body} (${number})`,
-	});
-	await world.run(world.authorize(number));
-	await world.settle();
-	const pull = [...world.github.pulls.values()].find(
-		(found) => !before.has(found.number),
-	);
-	if (!pull) throw Error("Nothing was published");
-	return pull;
-}
 const change = [works, reviewed(), reviewed()];
 /** Two pull requests, the one of ticket 7 ready first. */
 async function two(settings: object = level4) {
@@ -355,16 +311,6 @@ it("holds all but the repair while merges are paused", async () => {
 		"This pull request is next in line to merge.",
 	);
 });
-
-/** The owner changes the level on the default branch. */
-function setLevel({ checkout }: World, level: number) {
-	const path = `${checkout}/.factory/config.yml`;
-	const config = readFileSync(path, "utf8");
-	writeFileSync(
-		path,
-		config.replace(/autonomyLevel: \d/, `autonomyLevel: ${level}`),
-	);
-}
 
 it("shows no order at a lower level, and the same one again afterwards", async () => {
 	const world = await two();

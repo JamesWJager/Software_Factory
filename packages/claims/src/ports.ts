@@ -105,6 +105,18 @@ export type PullRequests = {
 	): Promise<{ pullRequest: number; head: string } | undefined>;
 };
 
+/** What the Git host shows about a merge that somebody asked for. */
+export type MergeResult =
+	| {
+			kind: "merged";
+			/** The commit that was merged, and the one that came of it. */
+			head: string;
+			mergeCommit: string;
+			mergedBy?: string | undefined;
+	  }
+	| { kind: "not-merged" }
+	| { kind: "unknown"; why: string };
+
 /** What was decided about a commit. */
 export type MergeGate = {
 	head: string;
@@ -126,6 +138,8 @@ export type Gate = {
 	): Promise<{
 		/** Whether every check still allows a merge. */
 		checksHold: boolean;
+		/** Names of those that passed. */
+		passed: string[];
 		/** Who approved exactly this commit. */
 		approvedBy?: string | undefined;
 		/** Whether somebody with a say asks for changes. */

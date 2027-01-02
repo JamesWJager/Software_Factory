@@ -26,6 +26,8 @@ function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 				: Number(subject);
 		return [github.pulls.has(number ?? 0) ? "pull_requests" : "issues", level];
 	}
+	// Merging changes a branch, so GitHub asks for that permission.
+	if (area === "pulls" && detail === "merge") return ["contents", level];
 	if (area === "pulls") return ["pull_requests", level];
 	if ([area, detail].some((part) => /^check-(runs|suites)$/.test(part ?? "")))
 		return ["checks", level];
@@ -39,7 +41,10 @@ function neededFor(github: FakeGitHub, { method, path, body }: GitHubRequest) {
 	if (area === "actions" && /^(organization-)?variables$/.test(subject))
 		return ["actions_variables", level];
 	// Every App can read what a repository is, its rules and who may use it.
-	if (["", "collaborators", "rules"].includes(area) && level === "read")
+	if (
+		["", "collaborators", "rules", "rulesets"].includes(area) &&
+		level === "read"
+	)
 		return [];
 	throw Error(`Nobody checked which permission ${method} ${path} needs`);
 }

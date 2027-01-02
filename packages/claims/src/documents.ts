@@ -17,7 +17,7 @@ import {
 	ticketRecordSchema,
 } from "../../lifecycle/src/index.js";
 import { type AuditEntry, auditSchema } from "./audit.js";
-import { lineSchema, type Place } from "./line.js";
+import { emptyLine, type Line, lineSchema } from "./line.js";
 import type { Snapshot, StateStore } from "./ports.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -190,6 +190,20 @@ export type State = {
 	operations: Operations;
 };
 
+/** Adds to the audit records of a ticket, as soon as the document is saved. */
+export const logged = (
+	document: TicketDocument,
+	...entries: AuditEntry[]
+): TicketDocument => ({
+	...document,
+	trail: [...(document.trail ?? []), ...entries],
+});
+
+export function known(state: State, ticket: number) {
+	if (!state.document) throw Error(`Ticket #${ticket} is not open here`);
+	return state.document;
+}
+
 /** Reads what is paused, and what could lead to a pause. */
 export async function loadOperations(snapshot: Snapshot): Promise<Operations> {
 	const found = await snapshot.read(operationsPath);
@@ -202,12 +216,12 @@ export async function loadOperations(snapshot: Snapshot): Promise<Operations> {
 	return operations;
 }
 
-/** Reads the turns of pull requests. Only what shows them needs this file. */
-export async function loadPlaces(snapshot: Snapshot): Promise<Place[]> {
+/** Reads the turns of pull requests. Only merges and what shows them need it. */
+export async function loadLine(snapshot: Snapshot): Promise<Line> {
 	const found = await snapshot.read(linePath);
 	return found === undefined
-		? []
-		: parseInput(lineSchema, found, "merge order document").places;
+		? emptyLine
+		: parseInput(lineSchema, found, "merge order document");
 }
 
 /** Reads one ticket and the budget ledger as they were at the same moment. */
@@ -251,9 +265,16 @@ async function withTrail(
 }
 
 export type Decision<T> = { result: T; message: string } & Partial<State> & {
-		/** The turns of all pull requests, if one of them changed. */
-		places?: Place[] | undefined;
+		/** The order of merges, if it changed. */
+		line?: Line | undefined;
 	};
+
+export type Decide<T> = (
+	state: State,
+	base: Snapshot,
+) => Decision<T> | Promise<Decision<T>>;
+/** Decides about one ticket and saves that. */
+export type Save = <T>(ticket: number, decide: Decide<T>) => Promise<T>;
 
 /**
  * Reads, decides and saves as one step. When somebody else saved in between,
@@ -293,7 +314,7 @@ export const change = <T>(
 	store: StateStore,
 	wait: (milliseconds: number) => Promise<void>,
 	ticket: number,
-	decide: (state: State, base: Snapshot) => Decision<T> | Promise<Decision<T>>,
+	decide: Decide<T>,
 ): Promise<T> =>
 	save(store, wait, `Ticket #${ticket}`, async (base) => {
 		const state = await load(base, ticket);
@@ -307,8 +328,7 @@ export const change = <T>(
 		}
 		if (next.operations && next.operations !== state.operations)
 			changes[operationsPath] = operationsDocument(next.operations);
-		if (next.places)
-			changes[linePath] = lineSchema.parse({ version: 1, places: next.places });
+		if (next.line) changes[linePath] = lineSchema.parse(next.line);
 		if (next.ledger && next.ledger !== state.ledger)
 			changes[ledgerPath] = { version: 1, ledger: next.ledger };
 		return { result, message, changes };

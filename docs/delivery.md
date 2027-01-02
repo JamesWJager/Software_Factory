@@ -87,8 +87,8 @@ Set the variable of that kind to `false` in the same place, or add it if it is m
 | While this is `false` | What waits | What goes on |
 | --- | --- | --- |
 | `IMPLEMENTATION_ENABLED` | New code, and corrections after a review, failed checks or a conflict | Triage, reviews, and bringing finished pull requests up to date |
-| `REVIEW_ENABLED` | Reviews by agents. A change that needs one cannot become ready to merge | New code, corrections, and decisions about changes that have all their reviews |
-| `MERGE_ENABLED` | Merges by the factory. It makes none yet, so for now this only shows in [the order of merges](ticket-lifecycle.md#the-order-of-merges) at level 4 | Everything else, also merges by people and the checks after them |
+| `REVIEW_ENABLED` | Reviews by agents, and merges by the factory. A change that needs a review cannot become ready to merge | New code, corrections, and decisions about changes that have all their reviews |
+| `MERGE_ENABLED` | [Merges by the factory](ticket-lifecycle.md#merges-by-the-factory), repairs included. The comment with [the order of merges](ticket-lifecycle.md#the-order-of-merges) says so | Everything else, also merges by people and the checks after any merge |
 | `TICKET_CREATION_ENABLED` | Nothing. The ticket of a broken merge says what failed. The factory opens no ticket for the repair, also not later | Everything else, and the issue that announces a pause |
 
 - **What you see:** a ticket whose work waits gets a comment that names the switch and its value, once for each change of the switch. The log of a job that held something back says so too. Such a job is red when the value is neither `true` nor `false`, or cannot be read. If it also starts an agent for other work, it stays green, because a red one would stop that agent.
@@ -107,6 +107,6 @@ Set the variable of that kind to `false` in the same place, or add it if it is m
 
 - **Work under way:** a switch takes effect before the next operation. It does not interrupt an agent. Cancel the workflow run to stop one early. Except for the master switch, what an agent delivers after a switch was turned off is still published.
 - **Master switch:** while it is off, the factory starts nothing and writes nothing to issues, pull requests or checks. In its own records it may only finish what already happened: an operation that GitHub had accepted, or the end of a run with its cost. An agent whose run was already handed over still starts, because its job cannot read a switch. Checks from before stay on their commits and can be out of date, so look before you merge. Once the switch is on again, the factory first compares its records with GitHub and catches up, for example with merges to verify.
-- **Merges:** `MERGE_ENABLED` covers merges by the factory, including those of repairs. People can still merge, and the factory still verifies the result. Below autonomy level 4 the factory does not ask for this switch.
+- **Merges:** `MERGE_ENABLED` covers merges by the factory, including those of repairs. The factory reads it last, right before it asks GitHub for a merge. So it also stops one that was planned already. People can still merge, and the factory still verifies the result, also of its own merges from before. Below autonomy level 4 the factory does not ask for this switch.
 - **Tickets:** while `TICKET_CREATION_ENABLED` is off, a failed merge is recorded on its own ticket. The issue that announces a pause still opens, because a person ends the pause there.
 - **Pauses:** switches and [pauses](security.md#pauses) are independent. Turning a switch on ends no pause, and ending a pause turns no switch on.

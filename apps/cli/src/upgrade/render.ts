@@ -111,6 +111,17 @@ export function renderUpgrade(upgrade: UpgradePlan): string {
 					`  Team, agents and skills: ${pins ? "the same" : "an interrupted run already wrote the new ones"}`,
 				]),
 	);
+	if (upgrade.canMergeFromNow)
+		lines.push(
+			"",
+			"Automatic merges: this upgrade does not turn them on",
+			"  Your project is at level 4. So far that only showed the order in which pull requests get merged.",
+			"  From this version on, the factory can merge its own pull requests by itself at level 4, without asking before each one.",
+			"  It does not start with that by itself. People go on merging until you allow it, and you don't have to.",
+			`  To allow it later, add this to ${configPath}, with the name of your default branch:`,
+			"    pullRequests:",
+			"      mergeInto: main",
+		);
 	if (settings.length)
 		lines.push(
 			"",

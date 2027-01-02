@@ -41,6 +41,36 @@ export function requirementsOf(
 	};
 }
 
+const activeSchema = ruleSchema.extend({ ruleset_id: z.number().optional() });
+const rulesetSchema = z.object({
+	current_user_can_bypass: z.string().nullish(),
+});
+
+/**
+ * Whether the App that asks could get around a rule. GitHub applies such an
+ * exception by itself when that App merges. No answer counts as a yes.
+ */
+async function canBypass(
+	client: GitHubClient,
+	rules: z.infer<typeof activeSchema>[],
+) {
+	const ids = new Set(rules.map(({ ruleset_id: id }) => id));
+	for (const id of ids) {
+		if (id === undefined) return true;
+		const { current_user_can_bypass: answer } = await client
+			.get(`/rulesets/${id}`, rulesetSchema)
+			.catch((error): z.infer<typeof rulesetSchema> => {
+				if (isHidden(error)) return {};
+				throw error;
+			});
+		if (answer !== "never") return true;
+	}
+	return false;
+}
+const isHidden = (error: unknown) =>
+	error instanceof GitHubError &&
+	["forbidden", "not-found"].includes(error.kind);
+
 /**
  * Reads the rules that are active for a branch, wherever they come from. An App
  * needs no permission for that. GitHub leaves out rulesets that are turned off,
@@ -52,20 +82,16 @@ export const ruleReader = (
 ): RuleReader => ({
 	branch,
 	async read() {
-		try {
-			return requirementsOf(
-				await client.list(
-					`/rules/branches/${encodeURIComponent(branch)}`,
-					ruleSchema,
-				),
-			);
-		} catch (error) {
-			if (
-				error instanceof GitHubError &&
-				["forbidden", "not-found"].includes(error.kind)
-			)
-				return undefined;
+		const path = `/rules/branches/${encodeURIComponent(branch)}`;
+		const rules = await client.list(path, activeSchema).catch((error) => {
+			if (isHidden(error)) return undefined;
 			throw error;
-		}
+		});
+		return (
+			rules && {
+				...requirementsOf(rules),
+				canBypass: await canBypass(client, rules),
+			}
+		);
 	},
 });

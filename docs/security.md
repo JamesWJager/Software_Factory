@@ -1,6 +1,6 @@
 # Security and operating limits
 
-This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, the factory so far enforces them from a ticket to a pull request that a human can merge and to the verified merge, for its own work only. A human still has to judge and merge every change. Owners choose a security profile independently of how much work they automate.
+This design describes planned controls. The runtime currently resolves role permissions, identifies protected changes and decides whether budgets allow a run; on GitHub, the factory so far enforces them from a ticket to a pull request that is ready to merge and to the verified merge, for its own work only. A human judges and merges every change, unless the owner of a project at level 4 [lets the factory merge](configuration.md#let-the-factory-merge-by-itself). Owners choose a security profile independently of how much work they automate.
 
 ## Profiles
 
@@ -65,7 +65,7 @@ Start with no permissions. The orchestrator grants only operations allowed by pr
 | Planner | Read source, propose tickets |
 | Release agent | Read source, run tests, propose tickets and deployments |
 
-The [autonomy level](../README.md#autonomy) decides which roles receive these grants. Planners work from level 1, implementers from level 2, and reviewers from level 3. Level 4 gives no role more: no agent ever merges. It lets the factory itself [show the order](ticket-lifecycle.md#the-order-of-merges) in which it would merge, and it merges nothing yet. Release agents start at level 5, which project configuration cannot select yet. A role below its level, an unknown role, and an unlisted operation are all denied. Run `permissions [path]` from the CLI to see what a configuration grants.
+The [autonomy level](../README.md#autonomy) decides which roles receive these grants. Planners work from level 1, implementers from level 2, and reviewers from level 3. Level 4 gives no role more: no agent ever merges. It lets the trusted part of the factory [show the order](ticket-lifecycle.md#the-order-of-merges) of merges. That part also merges, [one at a time](ticket-lifecycle.md#merges-by-the-factory), once the owner names the branch in `pullRequests.mergeInto`. Release agents start at level 5, which project configuration cannot select yet. A role below its level, an unknown role, and an unlisted operation are all denied. Run `permissions [path]` from the CLI to see what a configuration grants.
 
 Every agent run, including review and investigation, gets a fresh disposable environment. Keep writable workspaces separate, restrict network access where supported, and transfer only explicitly selected artifacts. Treat all outputs as untrusted. [How a run works](#one-run-of-an-agent) describes what the runtime does so far. Separate trusted jobs validate proposed operations, revisions, and artifacts before performing GitHub writes, approvals, merges, deployments, or rollbacks. They never execute agent-supplied code with privileged credentials.
 
@@ -144,6 +144,7 @@ A problem counts for a week. A pause takes effect with the result that caused it
 
 - **Implementation and reviews:** no new run gets a ticket. Triage and verification continue.
 - **Merges:** the `merge-eligibility` check of every commit that was ready or [cleared](#clearances) changes to "Merges are paused". The factory's own pull request that repairs the development branch is exempt. A cleared one is not. GitHub stops a merge only where a branch rule requires this check.
+- **Merges by the factory:** they stop too, apart from that repair. It goes before all others, and needs the same checks, reviews and approvals as any change.
 - **Tickets:** a failed merge is still recorded and reported on its own ticket.
 
 The factory opens an issue that lists what happened. A person ends the pause by closing that issue. The factory checks on GitHub that they have write access. It opens the issue again when somebody else closed it, or a commit or a merged pull request did. Every pause needs such a decision, and counting starts again after it.
@@ -167,12 +168,14 @@ That is no protection against people who can write to the repository. Those peop
 
 Record the initiator, task, agent, provider, model, skill versions, permissions, revision, supporting evidence, approvers, cost or estimate, and outcome for consequential operations. Exclude secrets, unnecessary private information, and raw reasoning transcripts.
 
-The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git reference](adr/0009-state-on-a-git-reference.md). A decision is saved together with its entry. What a run was given follows before its agent starts. There are four kinds of entries:
+The factory keeps one file for each ticket, `audit/<ticket>.json`, on [its Git reference](adr/0009-state-on-a-git-reference.md). A decision is saved together with its entry. What a run was given follows before its agent starts. These are the kinds of entries:
 
-- `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided. `via` names the App that passed on an authorization for that person.
+- `event`: what moved the ticket, from which state to which, for which commit. `by` names the person who authorized, approved, merged or returned it, as GitHub reported them. Without it, the factory decided. For a merge that the factory made, it names the engineering App. `via` names the App that passed on an authorization for that person.
 - `run-started`: the agent, task, provider, model, permissions, limits, who authorized the work (`initiator`, and `initiatedVia` when an App passed it on), and the commits and digests of everything the agent was given. Without `model`, the provider chose.
 - `run-ended`: the outcome, a short reason, and what the run used. `estimated` marks costs that nobody billed. A run that reported after it was given up has a second one. `heldBy` names the switch that stopped a run.
 - `held-back`: an `operation` that a switch stopped, such as `review` or `open-corrective-ticket`, and `heldBy`, which has the switch, its value and when it last changed. While `FACTORY_ENABLED` is off, the factory writes no such entry, because it writes nothing. Nor does it for a switch that it could not read.
+- `merge-planned`: why a change qualified, saved before the factory asks for [its merge](ticket-lifecycle.md#merges-by-the-factory). It has the commit, the branch and its latest commit at that moment, the method, who authorized the work (`initiator`), who approved exactly this commit, the reviews that counted, and digests of the approved words and of the settings.
+- `merge-ended`: what became of it, under the same `id`. `outcome` is `merged`, `withdrawn` (something changed first, so the factory did not ask), `refused`, `not-merged` (the answer got lost, and nothing was merged), `unknown` (a person has to look) or `settled-by-person`. A merge has `mergeCommit`, `by` and the checks that had passed.
 
 A [clearance](#clearances) has no ticket, so it is not in these files. The check on its commit names the admin, and GitHub keeps the history of the label.
 

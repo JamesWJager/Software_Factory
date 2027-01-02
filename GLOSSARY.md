@@ -134,7 +134,7 @@ A control with which a person stops one kind of the factory's operations until s
 _Avoid_: Flag, toggle.
 
 **Order of Merges**:
-The turns of the pull requests that are ready to merge, by the moment each of them first became ready.
+The turns of the pull requests that are ready to merge: a repair of the development branch first, then by the moment each of them first became ready.
 _Avoid_: Merge queue, which is a feature of GitHub.
 
 ## Installation

@@ -24,6 +24,10 @@ import {
 	proposeChoices,
 	type SettingName,
 } from "../../../../packages/onboarding/src/index.js";
+import {
+	coversMerging,
+	mergeTarget,
+} from "../../../../packages/policy/src/index.js";
 import { resolveProjectTeam } from "../../../../packages/registry/src/index.js";
 import type { Project } from "./project.js";
 import type { Walk } from "./walk.js";
@@ -107,8 +111,15 @@ const levels = {
 	1: "It only plans. It does not work on tickets",
 	2: "It works on tickets. Nobody reviews its changes but you",
 	3: "It works on tickets and reviews the changes. You merge",
-	4: "It works on tickets, reviews the changes and shows the order in which it would merge them. You still merge",
+	4: "It works on tickets, reviews the changes and shows the order in which they get merged. You still merge",
 };
+/** What the level does, and whether the owner also lets the factory merge. */
+function doings(config: ProjectConfig) {
+	const branch = mergeTarget(config);
+	return branch === undefined
+		? levels[config.autonomyLevel]
+		: `It works on tickets, reviews the changes and merges them into ${printable(branch)} by itself`;
+}
 const dollars = (amount: number | undefined) =>
 	amount === undefined ? "No limit" : `$${amount}`;
 /** Such as "Monday to Sunday". */
@@ -133,8 +144,14 @@ type Question = {
 type Row = Question & {
 	value: (config: ProjectConfig) => string;
 	/** What else there is to settle after the answer. */
-	followUp?: (config: ProjectConfig) => Question | undefined;
+	followUp?: (config: ProjectConfig, branch: string) => Question | undefined;
 };
+const automaticMerges = (branch: string): Question => ({
+	setting: "merge-into",
+	label: "Automatic merges",
+	example: `Type ${branch} to let the factory merge, or none to merge yourself.`,
+	advice: `Level 4 alone merges nothing. This question decides whether the factory also merges its own pull requests by itself. If you allow it, nobody asks you before each merge. It merges one at a time, once the checks and reviews have passed, and looks at the result before it goes on. What needs a person's approval still waits for yours. Type ${branch} to allow it, or none to merge yourself.`,
+});
 const weekStart: Question = {
 	setting: "week-starts-on",
 	label: "Week start",
@@ -147,8 +164,10 @@ const rows: Row[] = [
 	{
 		setting: "autonomy-level",
 		label: "What it does",
-		value: ({ autonomyLevel: level }) => `${levels[level]} (level ${level})`,
+		value: (config) => `${doings(config)} (level ${config.autonomyLevel})`,
 		example: "Type 1, 2, 3 or 4.",
+		followUp: (config, branch) =>
+			coversMerging(config) ? automaticMerges(branch) : undefined,
 	},
 	{
 		setting: "max-cost-per-ticket",
@@ -337,11 +356,17 @@ export async function settleChoices(
 		}
 		const row = await pickRow(walk);
 		if (!row) return;
-		const check = (config: ProjectConfig) =>
-			void resolveProjectTeam(factoryRoot, project.root, config);
+		const check = (config: ProjectConfig) => {
+			resolveProjectTeam(factoryRoot, project.root, config);
+			const target = mergeTarget(config);
+			if (target !== undefined && target !== project.branch)
+				throw Error(
+					`Only ${project.branch} works here, because it is your default branch. Type ${project.branch} or none.`,
+				);
+		};
 		// Each answer is kept at once, in case somebody stops at the next question.
 		choices.replace(await change(walk, row, choices.config, check));
-		const followUp = row.followUp?.(choices.config);
+		const followUp = row.followUp?.(choices.config, project.branch);
 		if (followUp)
 			choices.replace(await change(walk, followUp, choices.config, check));
 		walk.say();

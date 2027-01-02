@@ -39,7 +39,7 @@ export const switches: readonly [Switch, ...Switch[]] = [
 		operation: "review",
 		stops: "agents from reviewing",
 		off: "No agent starts a review",
-		meanwhile: `Changes that need one wait until you set it to "true". ${goesOn}`,
+		meanwhile: `Changes that need one wait until you set it to "true", and so do automatic merges. ${goesOn}`,
 	},
 	{
 		name: "MERGE_ENABLED",

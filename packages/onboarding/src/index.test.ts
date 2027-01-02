@@ -149,6 +149,19 @@ it("keeps every current choice when each question is left blank", async () => {
 	expect(shown.join("\n")).toContain("00:00 UTC [monday]");
 });
 
+it("asks about automatic merges only at the level that covers them", async () => {
+	const answers = Array(17).fill("");
+	const low = person(...answers);
+	await askChoices(parseProjectConfig("{}"), low.ask, low.tell);
+	expect(low.shown.join("\n")).not.toContain("without asking you each time");
+	const high = person(...answers);
+	const base = parseProjectConfig("autonomyLevel: 4");
+	expect(await askChoices(base, high.ask, high.tell)).toEqual(base);
+	expect(high.shown.join("\n")).toContain("without asking you each time");
+	// Saying no leaves nothing behind.
+	expect(configure(base, { "merge-into": "none" })).toEqual(base);
+});
+
 it("clears an optional choice when told none", () => {
 	const base = parseProjectConfig(
 		"{disabledAgents: [css], budgets: {maxCostPerTicket: 1}, identities: {review: {appId: 2}}}",

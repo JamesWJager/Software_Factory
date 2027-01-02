@@ -266,10 +266,11 @@ async function reviewsBy(connect: Connect, config: ProjectConfig) {
 				...gateCheck({ head, evidence, decidedAt, ...decision }, config),
 			}),
 		async read(pullRequest, head) {
-			const { allowMerge } = judgeChecks(config, await checks(head));
+			const { allowMerge, passed } = judgeChecks(config, await checks(head));
 			const { approvedBy, objections } = await people(pullRequest, head);
 			return {
 				checksHold: allowMerge,
+				passed,
 				approvedBy,
 				isDisputed: objections.length > 0,
 			};

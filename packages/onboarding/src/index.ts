@@ -13,6 +13,7 @@ import {
 } from "../../discovery/src/index.js";
 import { workflowPath } from "../../distribution/src/index.js";
 import { configPath, readProjectFile } from "../../installation/src/index.js";
+import { coversMerging } from "../../policy/src/index.js";
 import { resolveProjectTeam } from "../../registry/src/index.js";
 
 type Setting = {
@@ -26,6 +27,8 @@ type Setting = {
 	optional?: true;
 	/** What holds while nobody chose, if that is more than nothing. */
 	unset?: string;
+	/** Whether the other choices leave anything to ask here. */
+	isOpen?: (config: ProjectConfig) => boolean;
 };
 const list = (answer: string) =>
 	answer
@@ -45,7 +48,7 @@ export const settings = {
 	},
 	"autonomy-level": {
 		question:
-			"Autonomy level (1 plans only, 2 also implements, 3 also reviews, 4 also shows the order in which it would merge, but merges nothing yet)",
+			"Autonomy level (1 plans only, 2 also implements, 3 also reviews, 4 also shows the order in which pull requests get merged, and can merge them itself if you allow that separately)",
 		path: ["autonomyLevel"],
 		parse: Number,
 	},
@@ -126,6 +129,13 @@ export const settings = {
 		parse: yesOrNo,
 		unset: "no",
 	},
+	"merge-into": {
+		question:
+			"Branch into which the factory may merge its own pull requests by itself, without asking you each time. Only at level 4, and only the default branch works. Without it, people merge",
+		path: ["pullRequests", "mergeInto"],
+		optional: true,
+		isOpen: coversMerging,
+	},
 	"ci-workflows": {
 		question:
 			"Names of the CI workflows whose end the factory waits for, separated by commas. Without them it looks once an hour",
@@ -146,6 +156,8 @@ const lookUp = (config: Section, path: string[]) =>
 	);
 /** Sets the value at a path, or removes it when the value is undefined. */
 function put(config: Section, path: string[], value: unknown) {
+	// Clearing what nobody chose must not leave an empty section behind.
+	if (value === undefined && lookUp(config, path) === undefined) return;
 	const key = path.at(-1) ?? "";
 	const section = path.slice(0, -1).reduce<Section>((parent, name) => {
 		parent[name] ??= {};
@@ -199,8 +211,9 @@ export async function askChoices(
 	names: readonly SettingName[] = settingNames,
 ): Promise<ProjectConfig> {
 	let config = base;
-	for (const [name, { question, path, optional, unset }] of entries) {
-		if (!names.includes(name)) continue;
+	for (const [name, setting] of entries) {
+		const { question, path, optional, unset, isOpen } = setting;
+		if (!names.includes(name) || isOpen?.(config) === false) continue;
 		for (;;) {
 			const current = lookUp(config, path);
 			const shown = Array.isArray(current)

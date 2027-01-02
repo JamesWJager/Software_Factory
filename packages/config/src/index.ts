@@ -10,6 +10,12 @@ const reference = z
 	.string()
 	.regex(/^(?!GITHUB_)(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)[A-Z_][A-Z0-9_]*$/);
 
+/** What Git allows, and nothing that could look like something else. */
+const branchName = z
+	.string()
+	.max(200)
+	.regex(/^[\w.@+-]+(\/[\w.@+-]+)*$/);
+
 const size = (files: number, lines: number) =>
 	z
 		.strictObject({
@@ -107,6 +113,11 @@ export const projectConfigSchema = z
 				requireUpToDate: z.boolean().default(false),
 				/** How often the factory brings one up to date by itself. */
 				maxUpdates: positiveInteger.default(3),
+				/**
+				 * The branch into which the factory may merge by itself. Without it, the
+				 * factory merges nothing, whatever the autonomy level is.
+				 */
+				mergeInto: branchName.optional(),
 			})
 			.optional(),
 		/** The largest change of each size. Anything beyond medium is split up. */

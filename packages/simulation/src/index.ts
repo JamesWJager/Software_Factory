@@ -19,7 +19,7 @@ import {
 	type TicketState,
 	transition,
 } from "../../lifecycle/src/index.js";
-import { authorize } from "../../policy/src/index.js";
+import { authorize, mergeTarget } from "../../policy/src/index.js";
 import type { resolveProjectTeam } from "../../registry/src/index.js";
 import {
 	coverReview,
@@ -330,7 +330,8 @@ export async function simulate(
 		if (state === "needs-approval")
 			return send({ type: "approved", head, approvedBy: "a human" });
 		if (state === "ready-to-merge") {
-			humanActions.push("Merge the pull request");
+			if (mergeTarget(config) === undefined)
+				humanActions.push("Merge the pull request");
 			return send({
 				type: "merged",
 				pullRequest,
