@@ -922,6 +922,25 @@ it("has the rule turned off for a push that it would refuse, and on again", asyn
 	);
 });
 
+it.each([
+	["says that the rule is still off", "disabled"],
+	["says nothing about a rule that is on", "active"],
+] as const)("%s when somebody stops in between", async (_name, state) => {
+	const turn = await inUse();
+	fromBefore();
+	const { ending, text } = await world.walk(
+		...untilPushed,
+		files,
+		openPage,
+		[/come back here/, () => turn(state)],
+		openPage,
+	);
+	expect(ending).toBe("stopped");
+	expect(text.includes("is still off, because you turned it off")).toBe(
+		state === "disabled",
+	);
+});
+
 it("says how to merge its pull request while the rule holds it back", async () => {
 	const turn = await inUse();
 	fromBefore();

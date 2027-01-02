@@ -10,7 +10,7 @@ export type Menu = {
 	options: Option[];
 	/**
 	 * The option that Enter alone takes, the first one unless named. Never one
-	 * that spends, writes, deletes or merges.
+	 * that spends, writes, deletes or merges without a yes before it.
 	 */
 	start?: number;
 };

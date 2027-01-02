@@ -40,6 +40,8 @@ function window({ isTTY = true, rows = 40 } = {}) {
 		shown: () => stripVTControlCharacters(shown),
 	};
 }
+/** Longer than the guide waits for the rest of a paste. */
+const aMoment = () => new Promise((resolve) => setTimeout(resolve, 80));
 const [up, down, enter] = ["\u001b[A", "\u001b[B", "\r"];
 const sure: Menu = {
 	question: "Sure?",
@@ -96,10 +98,32 @@ it.each([
 	const { answer, terminal, shown } = window();
 	const question = terminal.choose(sure);
 	await answer("Sure?", typed, enter);
+	await aMoment();
 	await answer("I did not use what you typed", down, enter);
 	// From the second option, down leads to the first one again.
 	expect(await question).toBe(0);
 	if (typed.length > 2) expect(shown()).not.toContain(typed);
+});
+
+it("lets no later line of a paste answer after the first one was refused", async () => {
+	const { input, answer, terminal, shown } = window();
+	const question = terminal.choose(sure);
+	await answer("Sure?");
+	await aMoment();
+	// Once at a time, and once in the pieces that some windows make of it.
+	input.write("foo\ryes\r");
+	for (const piece of ["y", "es", "\r"]) input.write(piece);
+	await aMoment();
+	expect(shown()).toContain("I did not use what you typed");
+	input.write(enter);
+	expect(await question).toBe(1);
+});
+
+it("leaves no yes marked when somebody clears what they typed", async () => {
+	const { answer, terminal } = window();
+	const question = terminal.choose(sure);
+	await answer("Sure?", "yes", "\u0015", enter);
+	expect(await question).toBe(1);
 });
 
 it("lets nothing answer that was typed before the question", async () => {

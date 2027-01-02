@@ -843,8 +843,8 @@ it("tells tickets that cost money from those nobody approved", async () => {
 		[/Should I start it/, "no"],
 	);
 	expect(text).toContain("approved or already under way: #21.");
-	expect(text).toContain("no agent starts on them: #19, #20, #22, #23.");
-	expect(text).toContain("counts for #19, #20, #22, #23, so no agent");
+	expect(text).toContain("leaves them alone: #19, #20, #22, #23.");
+	expect(text).toContain("work on #19, #20, #22, #23 yet, so no agent");
 	expect(text).toContain("runs no AI");
 });
 
@@ -939,7 +939,7 @@ it("shows the page of a failed test when GitHub does not say why", async () => {
 	const { text } = await world.walk(...untilTest, openPage);
 	expect(text).toContain("GitHub does not show me why");
 	expect(world.opened.at(-1)).toBe(
-		"https://github.com/acme/shop/actions/runs/7",
+		"https://github.com/acme/shop/actions/runs/1",
 	);
 });
 
@@ -963,16 +963,26 @@ it("asks for a new permission before it changes a file", async () => {
 	installEarlier();
 	world.earlierFiles.set(auth, withoutVariables());
 	const before = world.git("rev-parse", "origin/main");
-	const { text } = await world.walk(again, suggested, [
-		/come back here/,
-		() => {
-			expect(world.git("rev-parse", "origin/main")).toBe(before);
-			expect(world.git("status", "--porcelain")).toBe("");
-			return "I have done both";
-		},
-	]);
+	const { text } = await world.walk(
+		again,
+		suggested,
+		[
+			/come back here/,
+			() => {
+				expect(world.git("rev-parse", "origin/main")).toBe(before);
+				expect(world.git("status", "--porcelain")).toBe("");
+				return "open";
+			},
+		],
+		[
+			// Nobody says by a slip what the guide can't see.
+			/come back here/,
+			"",
+		],
+		[/come back here/, "I have done it in both"],
+	);
 	expect(text).toContain(
-		"App 11 needs a permission that it may not have yet: Variables: Read-only. The version of the factory that you are about to install needs it",
+		"App 11 needs this, and may not have it yet: Variables: Read-only. The version of the factory that you are about to install needs more",
 	);
 	// The review App needs nothing new.
 	expect(text).toContain("Do you want to keep this App?");
@@ -1003,6 +1013,37 @@ it("looks at the permissions itself when it gets the key file", async () => {
 	);
 	expect(text).toContain("still needs these permissions: Variables: Read-only");
 	expect(text).toContain("may do all it needs to");
+});
+
+it("names every permission that may be missing, and lets somebody take another App", async () => {
+	await world.walk(...everything);
+	installEarlier();
+	world.earlierFiles.set(auth, withoutVariables());
+	world.failureLog = failed(
+		lacksVariables.replace("Variables: Read-only", "Issues: Read and write"),
+	);
+	world.runs.unshift({ id: 9, status: "completed", conclusion: "failure" });
+	const { text } = await world.walk(
+		again,
+		suggested,
+		[/come back here/, "Replace the App or its key"],
+		[/Which App should be your engineering App/, "Make a new one"],
+	);
+	expect(text).toMatch(
+		/may not have it yet: (?=[^.]*Variables: Read-only)[^.]*Issues: Read and write/,
+	);
+	expect(text).toContain("about to install needs more");
+	expect(text).toContain("The factory's last run on GitHub stopped");
+});
+
+it("does not count the test as done when it did not run", async () => {
+	const { ending, text } = await world.walk(
+		...everything.slice(0, everything.indexOf(test)),
+		[/Should I start it/, "no"],
+	);
+	expect(ending).toBe("stopped");
+	expect(text).toContain("Steps 1 to 6 are done");
+	expect(text).toContain("The test in step 7 did not run.");
 });
 
 it("remembers what the last run lacked when somebody comes back", async () => {

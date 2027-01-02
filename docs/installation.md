@@ -57,7 +57,7 @@ The test is the last check, so nothing you did before it is lost. The guide read
 
 #### When an App needs a new permission
 
-A newer version of the factory can need a permission that your App does not have yet. The guide finds that in step 3 or 4, before it changes a file. When you give it an App's key, it sees what the App may do. GitHub shows that to nobody without the key. So if you keep a key that is saved already, the guide goes by two other things: what the new version needs and your installed one did not, and whether the last run on GitHub failed for that reason. Then it shows you the two places on GitHub where you give the permission, and can check the result if you give it the App's key file.
+A newer version of the factory can need a permission that your App does not have yet. The guide finds that in step 3 or 4, before it changes a file. When you give it an App's key, it sees what the App may do. GitHub shows that to nobody without the key. So if you keep a key that is saved already, the guide goes by two other things: what the new version needs and your installed one did not, and whether the last run on GitHub failed for that reason. Then it shows you the two places on GitHub where you give the permission, and can check the result if you give it the App's key file. It then saves that key on GitHub in place of the one there.
 
 #### Use the Apps you already have
 

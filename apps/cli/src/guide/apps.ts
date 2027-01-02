@@ -14,8 +14,7 @@ import { Secret } from "../../../../packages/secrets/src/index.js";
 import type { Choices } from "./choices.js";
 import { describeApp, findApps } from "./found-apps.js";
 import { cleanPath } from "./paths.js";
-import type { Needs } from "./permissions.js";
-import { permissionSteps } from "./permissions.js";
+import { type AppNeeds, installSteps, permissionSteps } from "./permissions.js";
 import { type Project, pages } from "./project.js";
 import { hasSecret, saveSecret } from "./settings.js";
 import type { Problem, Walk } from "./walk.js";
@@ -280,18 +279,17 @@ function problemOf(
 	{ role, appId, page }: { role: AppRole; appId: number; page: string },
 ): Problem | undefined {
 	const { label, other } = roles[role];
-	if (found.status === "suspended")
-		return {
-			text: `Your ${label}, App ${appId}, is suspended on ${repository}. End that on the page of its installation.`,
-			page,
-		};
 	if (found.status !== "installed")
 		return {
-			text: `The key is right, but your ${label}, App ${appId}, is not installed on ${repository} yet.`,
-			steps: [
-				`Press "Edit" next to your ${label}, then "Install App" on the left. If another project uses it already, press the gear there.`,
-				`Choose "Only select repositories" and pick ${repository}.`,
-			],
+			text:
+				found.status === "suspended"
+					? `The key is right, but your ${label}, App ${appId}, is suspended on ${repository}.`
+					: `The key is right, but your ${label}, App ${appId}, is not installed on ${repository} yet.`,
+			steps: installSteps(
+				appId,
+				repository,
+				found.status === "suspended" ? "suspended" : "not installed",
+			),
 			page,
 		};
 	const missing = missingPermissions(role, found.permissions);
@@ -400,7 +398,7 @@ export async function connectApp(
 	choices: Choices,
 	role: AppRole,
 	/** Permissions that this App may not have yet. */
-	need: Needs[AppRole],
+	need: AppNeeds[AppRole],
 	/** An App ID that turned out to belong to no App. */
 	gone?: number,
 ): Promise<void> {
@@ -417,30 +415,39 @@ export async function connectApp(
 	let isSame = false;
 	if (known && hasKey) {
 		walk.done(`Your ${label} is App ${known}, and GitHub has a key for it`);
+		const replace = {
+			label: "Replace the App or its key",
+			about:
+				"For another App, for a key that somebody deleted, or if you stopped in the middle of replacing it.",
+			does: "replace",
+		} as const;
 		if (need) {
+			const named = namedPermissions(need.permissions);
 			walk.warn(
-				`App ${known} needs a permission that it may not have yet: ${need.permissions}. ${need.why} So look at it now, before anything in your project changes.`,
+				`App ${known} needs this, and may not have it yet: ${named}. ${need.why} So look at it now, before anything in your project changes.`,
 			);
 			const answer = await walk.handOver(
-				{ steps: permissionSteps(known, need.permissions), page: apps },
+				{ steps: permissionSteps(known, named), page: apps },
 				{
 					done: {
-						label: "I have done both. Go on",
+						label: "I have done it in both places. Go on",
 						about:
-							"I can't check that from here, because GitHub shows it only to the App itself. The test in step 7 will show it.",
+							"I can't check that from here, because GitHub shows it only to the App itself. If one place is missing, the test in step 7 fails.",
 					},
 					others: [
 						{
 							label: "Check it now with the App's key file",
 							about:
-								"The sure way. I sign in as the App for a moment and look. You need its .pem file, or make a new key.",
+								"The sure way. I look what the App may do, and then save this key on GitHub in place of the one there. You need its .pem file, or make a new key.",
 							does: "check",
 						},
+						replace,
 					],
+					isUnseen: true,
 				},
 			);
 			if (answer === "done") return;
-			isSame = true;
+			isSame = answer === "check";
 		} else {
 			const answer = await walk.choose("Do you want to keep this App?", [
 				{
@@ -449,12 +456,7 @@ export async function connectApp(
 						"GitHub shows nobody a saved key, so I can't look at it. The test in step 7 tries it.",
 					does: "keep",
 				},
-				{
-					label: "Replace the App or its key",
-					about:
-						"For another App, for a key that somebody deleted, or if you stopped in the middle of replacing it.",
-					does: "replace",
-				},
+				replace,
 			]);
 			if (answer === "keep") {
 				walk.say(

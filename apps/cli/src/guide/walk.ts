@@ -2,23 +2,23 @@ import type { Machine } from "./machine.js";
 import { type Option, Stopped, type Terminal } from "./terminal.js";
 
 /** What only the person can do, and everything they need for it. */
-export type Task = {
+export type Errand = {
 	/** Where they do it. The page or the commands tell it otherwise. */
 	place?: string;
-	/** What to do there, in order. */
+	/** What to do there, in order. Lines or commands alone say it otherwise. */
 	steps?: string[];
 	/** Lines a file has to hold. */
 	lines?: string;
 	/** Commands to run, in another window. */
 	commands?: string[];
 	page?: string;
-};
-export type Problem = Task & { text: string };
+} & ({ steps: string[] } | { lines: string } | { commands: string[] });
+export type Problem = Errand & { text: string };
 
 /** An option, and what the guide calls it. */
-export type Way<T> = Option & { does: T };
+export type Offer<T> = Option & { does: T };
 
-const placeOf = ({ place, page, commands }: Task) =>
+const placeOf = ({ place, page, commands }: Errand) =>
 	place ??
 	(commands
 		? "in another terminal window"
@@ -46,7 +46,7 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 	/** Lets the person pick one of these. Enter alone takes `start`. */
 	async function choose<const T>(
 		question: string,
-		ways: Way<T>[],
+		ways: Offer<T>[],
 		start?: NoInfer<T>,
 	): Promise<T> {
 		const index = ways.findIndex(({ does }) => does === start);
@@ -106,13 +106,13 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 	}
 
 	/** Shows what the person has to do, without waiting for it. */
-	function explain(task: Task) {
-		const { lines, commands, page } = task;
-		const steps = task.steps ?? [
+	function explain(errand: Errand) {
+		const { lines, commands, page } = errand;
+		const steps = errand.steps ?? [
 			...(commands ? ["Run what is below."] : []),
 			...(lines ? ["Write what is below into the file."] : []),
 		];
-		if (steps.length) todo({ place: placeOf(task), steps });
+		todo({ place: placeOf(errand), steps });
 		for (const text of [lines, commands?.join("\n")]) if (text) show(text);
 		if (!page) return;
 		say("The page for it:");
@@ -122,26 +122,29 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 	/**
 	 * Hands something over to the person and waits until they come back. It shows
 	 * the address, because a browser may not open everywhere. `done` says what
-	 * they have done then, and `others` what else they can pick here.
+	 * they have done then, and `others` what else they can pick here. With
+	 * `isUnseen`, the guide can't look whether it is done. Enter alone then opens
+	 * the page once more, so that nobody says so by a slip.
 	 */
 	async function handOver<T extends string = never>(
-		task: Task,
+		errand: Errand,
 		{
 			done = {
 				label: "I have done it. Look again",
 				about: "I check it, and go on if everything fits.",
 			},
 			others = [],
-		}: { done?: Option; others?: Way<T>[] } = {},
+			isUnseen = false,
+		}: { done?: Option; others?: Offer<T>[]; isUnseen?: boolean } = {},
 	): Promise<"done" | NoInfer<T>> {
-		explain(task);
-		const { page } = task;
+		explain(errand);
+		const { page } = errand;
 		const finish = { ...done, does: "done" as const };
 		let isOpen = false;
 		for (;;) {
 			const open = {
 				label: isOpen ? "Open the page again" : "Open the page in my browser",
-				about: "I only open it. What is in the box is for you to do there.",
+				about: "I only open it. The rest is for you to do there.",
 				does: "open" as const,
 			};
 			const answer = await choose<"open" | "done" | T>(
@@ -155,6 +158,7 @@ export function createWalk(terminal: Terminal, machine: Machine) {
 					: isOpen
 						? [finish, open, ...others]
 						: [open, finish, ...others],
+				isUnseen ? "open" : undefined,
 			);
 			if (answer !== "open") return answer;
 			if (page) machine.open(page);

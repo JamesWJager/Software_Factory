@@ -1,12 +1,12 @@
 import { z } from "zod";
 import {
-	type IdentityName,
-	lackingIn,
+	namedPermissions,
+	refusalIn,
 } from "../../../../adapters/github/src/auth.js";
 import { GitHubError } from "../../../../adapters/github/src/http.js";
 import type { ProjectConfig } from "../../../../packages/config/src/index.js";
 import { masterSwitch } from "../../../../packages/switches/src/index.js";
-import { permissionSteps } from "./permissions.js";
+import { installSteps, permissionSteps } from "./permissions.js";
 import { type Project, pages } from "./project.js";
 import { causeOf, latestRun, type Run, runsPath } from "./runs.js";
 import {
@@ -15,37 +15,30 @@ import {
 	ticketsAtStart,
 	warnUnseen,
 } from "./tickets.js";
-import type { Task, Walk } from "./walk.js";
+import type { Problem, Walk } from "./walk.js";
 
 /** What to do about a cause that the guide knows, in the person's words. */
 function remedyFor(
 	cause: string,
 	project: Project,
 	{ identities }: ProjectConfig,
-): (Task & { text: string }) | undefined {
+): Problem | undefined {
+	const refusal = refusalIn(cause);
+	if (!refusal) return undefined;
+	const { identity, state } = refusal;
+	const appId = identities[identity]?.appId ?? 0;
+	const { repository } = project;
 	const page = pages(project).apps;
-	const appOf = (name: IdentityName) => identities[name]?.appId ?? 0;
-	const lacking = lackingIn(cause);
-	if (lacking)
+	if (state !== "lacks permissions")
 		return {
-			text: `Your ${lacking.identity} App is not allowed to do its part yet. It needs: ${lacking.permissions}.`,
-			steps: permissionSteps(appOf(lacking.identity), lacking.permissions),
+			text: `Your ${identity} App is ${state} on ${repository}.`,
+			steps: installSteps(appId, repository, state),
 			page,
 		};
-	const [, name, state] =
-		/The (engineering|review) App is (not installed|suspended) on /.exec(
-			cause,
-		) ?? [];
-	if (!name) return undefined;
-	const app = `App ${appOf(name as IdentityName)}`;
+	const named = namedPermissions(refusal.permissions);
 	return {
-		text: `Your ${name} App is ${state} on ${project.repository}.`,
-		steps: [
-			`Press "Edit" beside ${app}, then "Install App" on the left. Press "Install", or the gear if it is installed elsewhere already.`,
-			state === "suspended"
-				? "Scroll down, and end the suspension."
-				: `Choose "Only select repositories", pick ${project.repository} and save.`,
-		],
+		text: `Your ${identity} App is not allowed to do its part yet. It needs: ${named}.`,
+		steps: permissionSteps(appId, named),
 		page,
 	};
 }
@@ -101,10 +94,9 @@ async function explainFailure(
 	walk: Walk,
 	project: Project,
 	config: ProjectConfig,
-	{ id, html_url: address }: Run,
+	{ id }: Run,
 ) {
-	const { repository } = project;
-	const cause = await causeOf(walk, project, id);
+	const cause = await causeOf(walk, project, id, 3);
 	const remedy =
 		cause === undefined ? undefined : remedyFor(cause, project, config);
 	walk.warn(
@@ -117,20 +109,13 @@ async function explainFailure(
 	walk.say(
 		"Your setup is not lost. Everything up to step 6 is done and stays: your choices, the settings on GitHub, the keys and the files. Only this last check is missing, and you can repeat it as often as you like.",
 	);
-	const actions = pages(project).actions;
-	const page = new RegExp(
-		`^https://github\\.com/${repository}/actions/runs/\\d+$`,
-		"i",
-	).test(address)
-		? address
-		: actions;
 	const answer = await walk.handOver(
 		remedy ?? {
 			steps: [
 				"Open the red step on the page. It says what went wrong.",
 				"If it is about a key, a secret or an App: choose to do it later here, start this guide again, and replace that one in step 3, 4 or 5.",
 			],
-			page,
+			page: `${pages(project).actions}/runs/${id}`,
 		},
 		{
 			done: {
@@ -179,7 +164,7 @@ export async function tryFactory(
 				? `The test starts the factory once. It also goes on with these tickets, and that costs money: ${numbers(goesOn)}.`
 				: `The test starts the factory once. ${
 						untouched.length
-							? `Nobody's approval counts for ${numbers(untouched)}, so no agent starts there.`
+							? `Nobody has told the factory to work on ${numbers(untouched)} yet, so no agent starts there.`
 							: "No ticket is waiting."
 					} It signs in with its Apps and runs no AI, so it costs nothing but a minute or two of GitHub Actions.`,
 		);

@@ -133,17 +133,24 @@ const names = (list: string[] | undefined, none: string) =>
 	list?.length ? printable(list.join(", ")) : none;
 
 /** An answer that somebody can pick, with what it means. */
-type Pick = Option & { answer: string };
+type Answer = Option & { answer: string };
 type Question = {
 	setting: SettingName;
 	label: string;
-	/** What an answer looks like, for somebody whose answer did not fit. */
-	example: string;
 	/** What somebody has to know before they can answer. */
 	advice?: string;
-	/** All answers there are, when there are only a few. */
-	picks?: Pick[];
-};
+} & (
+	| {
+			/** All answers there are, when there are only a few. */
+			picks: Answer[];
+			example?: never;
+	  }
+	| {
+			/** What a typed answer looks like. */
+			example: string;
+			picks?: never;
+	  }
+);
 type Row = Question & {
 	/** What this choice is about, for somebody who has never seen it. */
 	about: string;
@@ -154,7 +161,6 @@ type Row = Question & {
 const automaticMerges = (branch: string): Question => ({
 	setting: "merge-into",
 	label: "Automatic merges",
-	example: `Only ${branch} or none fits.`,
 	advice:
 		"Level 4 alone merges nothing. This question decides whether the factory also merges its own pull requests by itself. It merges one at a time, once the checks and reviews have passed, and looks at the result before it goes on. If one conflicts with other merged work, an agent settles that, which costs another run and new reviews within your limits. What needs a person's approval still waits for yours.",
 	picks: [
@@ -173,7 +179,6 @@ const automaticMerges = (branch: string): Question => ({
 const weekStart: Question = {
 	setting: "week-starts-on",
 	label: "Week start",
-	example: "Only a day fits.",
 	advice:
 		"If you use a Claude subscription, take the day on which Claude's own weekly limit starts again. Claude shows it under Settings > Usage. The factory always starts at 00:00 UTC, so the two can be a day or a little more apart. With a subscription, the dollars here are estimates of what the work would cost with an API key. They do not say how much of your plan is used.",
 	picks: weekdays.map((day) => ({
@@ -181,11 +186,11 @@ const weekStart: Question = {
 		answer: day,
 	})),
 };
-const yesOrNo = (yes: Option, no: Option): Pick[] => [
+const yesOrNo = (yes: Option, no: Option): Answer[] => [
 	{ ...yes, answer: "yes" },
 	{ ...no, answer: "no" },
 ];
-/** Everything that step 1 settles, in the order the overview numbers it. */
+/** Everything that step 1 settles, in the order of the overview. */
 const rows: Row[] = [
 	{
 		setting: "autonomy-level",
@@ -204,7 +209,7 @@ const rows: Row[] = [
 				answer: "2",
 			},
 			{
-				label: "Level 3: also review the code. I suggest this one",
+				label: "Level 3 (suggested): also review the code",
 				about:
 					"Other agents check each change before you see it. You decide about every merge.",
 				answer: "3",
@@ -217,7 +222,6 @@ const rows: Row[] = [
 			},
 		],
 		value: (config) => `${doings(config)} (level ${config.autonomyLevel})`,
-		example: "Only a level from 1 to 4 fits.",
 		followUp: (config, branch) =>
 			coversMerging(config) ? automaticMerges(branch) : undefined,
 	},
@@ -270,8 +274,7 @@ const rows: Row[] = [
 	{
 		setting: "max-attempts",
 		label: "Attempts",
-		about:
-			"How often agents try the same ticket again when it does not work out, before a person takes over.",
+		about: "How many failed tries one ticket gets before a person takes over.",
 		value: ({ budgets }) => `${budgets.maxAttempts}, then a person takes over`,
 		example: "Type a whole number, such as 3.",
 	},
@@ -318,7 +321,6 @@ const rows: Row[] = [
 			pullRequests?.requireUpToDate
 				? "Only pull requests that are up to date"
 				: "Also pull requests that are a little behind",
-		example: "Only yes or no fits.",
 	},
 	{
 		setting: "security-profile",
@@ -350,7 +352,6 @@ const rows: Row[] = [
 			},
 		],
 		value: ({ securityProfile }) => `Profile ${securityProfile}`,
-		example: "Only one of the profiles fits.",
 	},
 	{
 		setting: "team",
@@ -377,12 +378,13 @@ const rows: Row[] = [
 			showCosts
 				? "On each ticket and its pull request"
 				: "Only in the factory's own records",
-		example: "Only yes or no fits.",
 	},
 ];
 
-const describe = (config: ProjectConfig) =>
-	rows.map(({ label, value }) => `${label.padEnd(15)}${value(config)}`);
+const describe = ({ label, value }: Row, config: ProjectConfig) =>
+	`${label.padEnd(15)}${value(config)}`;
+const overview = (config: ProjectConfig) =>
+	rows.map((row) => describe(row, config)).join("\n");
 
 /** Has the person pick one choice to change. Enter alone uses all of them. */
 const pickRow = (walk: Walk, config: ProjectConfig) =>
@@ -395,10 +397,10 @@ const pickRow = (walk: Walk, config: ProjectConfig) =>
 					"You can change them at any time later. Start this guide again for that.",
 				does: undefined,
 			},
-			...describe(config).map((label, index) => ({
-				label,
-				...(rows[index] && { about: rows[index].about }),
-				does: rows[index],
+			...rows.map((row) => ({
+				label: describe(row, config),
+				about: row.about,
+				does: row,
 			})),
 		],
 	);
@@ -413,10 +415,7 @@ function change(
 	if (advice) walk.say(advice);
 	return askChoices(
 		config,
-		async (asked) => {
-			// It ends with what holds now, in square brackets.
-			const [, question = asked, now = "none"] =
-				/^(.*?)(?:, or none)? \[(.*)\]: $/s.exec(asked) ?? [];
+		async (_line, { question, now }) => {
 			if (picks)
 				return walk.choose(
 					`${label}: which one do you want?`,
@@ -438,7 +437,7 @@ function change(
 			walk.warn(
 				// This names a place in a file that nobody has seen yet.
 				problem.startsWith("Invalid project configuration")
-					? `That does not fit here. ${example}`
+					? `That does not fit here. ${example ?? "Please choose again."}`
 					: problem,
 			),
 		check,
@@ -454,7 +453,7 @@ export async function settleChoices(
 ) {
 	for (;;) {
 		const isOwn = choices.isOwn();
-		if (isOwn) walk.show(describe(choices.config).join("\n"));
+		if (isOwn) walk.show(overview(choices.config));
 		const merging = previewMerging({
 			config: choices.config,
 			projectRoot: project.root,
@@ -491,7 +490,11 @@ export async function settleChoices(
 			continue;
 		}
 		const row = await pickRow(walk, choices.config);
-		if (!row) return;
+		if (!row) {
+			// The list is gone once it is answered, and somebody may look back.
+			walk.say("The factory goes by these choices:");
+			return walk.show(overview(choices.config));
+		}
 		const check = (config: ProjectConfig) => {
 			resolveProjectTeam(factoryRoot, project.root, config);
 			const target = mergeTarget(config);

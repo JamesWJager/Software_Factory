@@ -522,7 +522,6 @@ export class GuideWorld {
 				id: this.runs.length + 1,
 				status: "completed",
 				conclusion: this.runConclusion,
-				html_url: "https://github.com/acme/shop/actions/runs/7",
 			});
 			if (this.repository.visibility === "public") this.#noticeLabels();
 			return answer(undefined, 204);

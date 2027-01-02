@@ -118,7 +118,7 @@ export async function offerRule(
 		if (
 			!(await walk.confirm(`Should I turn the rule "${rulesetName}" on now?`, {
 				yes: `turn it on. From now on it holds back every pull request into ${project.branch} until the factory has reported on it`,
-				no: "leave it off for now. I can do it another time",
+				no: "leave it off for now. That can be done another day",
 			}))
 		)
 			return [`${isOff} ${comeBack}`];

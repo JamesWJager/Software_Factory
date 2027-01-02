@@ -89,14 +89,42 @@ const lacksPermissions = (
 	repository: string,
 ) =>
 	`The ${identity} App needs these repository permissions: ${namedPermissions(permissions)}. Add what is missing on the page of the App, and accept it where the App is installed on ${repository}.`;
-/** Finds that in the words of a job, for somebody who has to do it. */
-export function lackingIn(text: string) {
-	const [, identity, permissions] =
-		/The (engineering|review) App needs these repository permissions: ([^.]+)\./.exec(
+const notReady = (
+	identity: IdentityName,
+	state: "not installed" | "suspended",
+	repository: string,
+) => `The ${identity} App is ${state} on ${repository}`;
+
+/** Why GitHub did not let an App do its part. */
+export type Refusal = { identity: IdentityName } & (
+	| { state: "lacks permissions"; permissions: Record<string, Level> }
+	| { state: "not installed" | "suspended" }
+);
+/**
+ * Finds that in the words of a job, for somebody who has to do something about
+ * it. Anybody can write such words, so it knows only what an App really needs.
+ */
+export function refusalIn(text: string): Refusal | undefined {
+	const [, name, state, list] =
+		/The (engineering|review) App (?:is (not installed|suspended) on |needs these repository permissions: ([^.]+)\.)/.exec(
 			text,
 		) ?? [];
-	return identity && permissions
-		? { identity: identity as IdentityName, permissions }
+	if (!name) return undefined;
+	const identity = name as IdentityName;
+	if (state) return { identity, state: state as "not installed" | "suspended" };
+	const needed = appPermissions(identity);
+	const names = (list ?? "")
+		.split(", ")
+		.map((entry) => entry.replace(/: (Read-only|Read and write)$/, ""));
+	const found = Object.entries(needed).filter(([key]) =>
+		names.includes(permissionNames[key] ?? key),
+	);
+	return found.length === names.length
+		? {
+				identity,
+				state: "lacks permissions",
+				permissions: Object.fromEntries(found),
+			}
 		: undefined;
 }
 
@@ -275,13 +303,13 @@ export async function authenticate(input: {
 		input.now(),
 	).catch((error) => {
 		if (error instanceof GitHubError && error.kind === "not-found")
-			throw Error(`The ${identity} App is not installed on ${repository}`);
+			throw Error(notReady(identity, "not installed", repository));
 		throw error;
 	});
 	if (installation.app_id !== appId)
 		throw Error("GitHub answered for an unexpected App");
 	if (installation.suspended_at)
-		throw Error(`The ${identity} App is suspended on ${repository}`);
+		throw Error(notReady(identity, "suspended", repository));
 
 	const incomplete = lacksPermissions(identity, permissions, repository);
 	const { data: grant } = await exchange(

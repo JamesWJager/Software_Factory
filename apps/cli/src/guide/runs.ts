@@ -8,7 +8,6 @@ const runSchema = z.object({
 	id: z.number(),
 	status: z.string(),
 	conclusion: z.string().nullable(),
-	html_url: z.string(),
 });
 export type Run = z.infer<typeof runSchema>;
 /** The factory's workflow, below the repository's address in GitHub's API. */
@@ -39,9 +38,10 @@ export async function causeOf(
 	{ machine }: Walk,
 	{ repository }: Project,
 	run: number,
+	/** GitHub may need a moment until a run that just ended has its log. */
+	looks = 1,
 ) {
-	for (let look = 0; look < 3; look++) {
-		// GitHub may need a moment until a run that just ended has its log.
+	for (let look = 0; look < looks; look++) {
 		if (look) await machine.wait(5_000);
 		const { code, stdout } = await machine.run("gh", [
 			...["run", "view", String(run), "--log-failed"],

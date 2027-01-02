@@ -17,7 +17,13 @@ import {
 	turnRulesetOn,
 } from "../../../../packages/installation/src/index.js";
 import type { Secret } from "../../../../packages/secrets/src/index.js";
-import { isOnGitHub, type Project, pages, reasonOf } from "./project.js";
+import {
+	isOnGitHub,
+	type Project,
+	pages,
+	reasonOf,
+	tryLater,
+} from "./project.js";
 import { whatIsOff } from "./tickets.js";
 import type { Walk } from "./walk.js";
 
@@ -57,6 +63,36 @@ export const rulePause = [
 	"I send the files to GitHub. That takes a few seconds.",
 	"You turn the rule on again, and I check that it is on.",
 ];
+
+/** Names one of these parts, where it happens. */
+export const partOf = (number: number) =>
+	`Part ${number} of ${rulePause.length}: `;
+
+/** Whether the person turned the rule off for the factory's files. */
+export type Pause = { isOn: boolean };
+/** Goes through something with such a pause, and never leaves it in silence. */
+export async function withPause<T>(
+	walk: Walk,
+	project: Project,
+	work: (pause: Pause) => Promise<T>,
+) {
+	const pause: Pause = { isOn: false };
+	try {
+		return await work(pause);
+	} catch (error) {
+		if (pause.isOn) await remindOfRule(walk, project);
+		throw error;
+	}
+}
+async function remindOfRule(walk: Walk, project: Project) {
+	// Without an answer from GitHub, it says too much rather than too little.
+	const status = await ruleStatus(project).catch(() => "off");
+	if (status !== "off") return;
+	walk.warn(
+		`The rule "${rulesetName}" is still off, because you turned it off for the factory's files. Start this guide again to go on with them. Until the rule is on again, people can merge before the factory has checked anything. This is how you turn it on:`,
+	);
+	walk.explain({ steps: ruleSteps("Active"), page: pages(project).rules });
+}
 
 /** For a rule that was off only for a moment. A removal leaves it off. */
 export async function turnRuleBackOn(
@@ -105,23 +141,26 @@ export async function ruleForPeople(project: Project) {
 	return (await whyNoLabel(project)) ? "blocks" : "takes-label";
 }
 
-/** Shows how to get past the rule with the label, which leaves the rule on. */
-export function explainLabel(walk: Walk, { isPublic }: Project) {
+/** How somebody gets past the rule with the label, on the pull request's page. */
+export const labelSteps = ({ isPublic }: Project) => [
+	`Open "Labels" on the right and choose ${clearingLabel}.`,
+	...(isPublic
+		? [
+				"Write any comment on the pull request. In a public repository GitHub does not tell the factory about the label, so it would look only once an hour.",
+			]
+		: []),
+	`Wait a minute or two, until the check "${mergeCheck}" has passed.`,
+	"Merge the pull request.",
+];
+
+/** Shows that for a pull request that is there, which leaves the rule on. */
+export function explainLabel(walk: Walk, project: Project) {
 	walk.say(
 		`The rule "${rulesetName}" holds back pull requests that the factory did not review, and this is one. As an admin you can let it through:`,
 	);
 	walk.explain({
 		place: "on the page of the pull request",
-		steps: [
-			`Open "Labels" on the right and choose ${clearingLabel}.`,
-			...(isPublic
-				? [
-						"Write any comment on the pull request. In a public repository GitHub does not tell the factory about the label, so it would look only once an hour.",
-					]
-				: []),
-			`Wait a minute or two, until the check "${mergeCheck}" has passed.`,
-			"Merge the pull request.",
-		],
+		steps: labelSteps(project),
 	});
 }
 
@@ -181,7 +220,7 @@ export async function prepareGitHub(
 			);
 			await walk.handOver({
 				steps: [
-					"Look at the environments of your project, and make room for the one above.",
+					"Open the environment that is named above, and do what the yellow line says. If the page offers no environments, your GitHub plan does not include them for this repository.",
 				],
 				page: pages(project).environments,
 			});
@@ -337,10 +376,16 @@ export async function saveSecret(
 		if (saved.code !== 0)
 			return {
 				text: `GitHub did not take ${name}. It said: ${reasonOf(saved, [value])}`,
+				steps: [tryLater],
+				place: "before I try again",
 			};
 		return (await hasSecret(project, environment, name))
 			? undefined
-			: { text: `GitHub does not show ${name} in ${environment} yet.` };
+			: {
+					text: `GitHub does not show ${name} in ${environment} yet.`,
+					steps: [tryLater],
+					place: "before I try again",
+				};
 	});
 	walk.done(`Saved on GitHub as ${name}, in the environment ${environment}`);
 }

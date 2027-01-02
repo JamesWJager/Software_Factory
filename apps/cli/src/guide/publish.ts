@@ -25,10 +25,14 @@ import {
 } from "./pull-request.js";
 import {
 	explainLabel,
+	labelSteps,
+	type Pause,
+	partOf,
 	ruleForPeople,
 	turnRuleBackOn,
 	turnRuleOff,
 	whatHoldsBack,
+	withPause,
 } from "./settings.js";
 import { isPassing } from "./tickets.js";
 import type { Walk } from "./walk.js";
@@ -117,11 +121,10 @@ async function waitForMerge(
 	walk: Walk,
 	project: Project,
 	proposed: string,
-	wasRulePaused = false,
+	pause: Pause,
 ) {
 	const { branch } = project;
 	let isMerged = false;
-	let isRulePaused = wasRulePaused;
 	while (!isMerged) {
 		const state = await pullRequestState(project, proposed).catch((error) => {
 			if (!isPassing(error)) throw error;
@@ -153,7 +156,7 @@ async function waitForMerge(
 			does: "forget",
 		} as const;
 		if (rule === "blocks") {
-			isRulePaused = true;
+			pause.isOn = true;
 			const answer = await walk.handOver(await whatHoldsBack(walk, project), {
 				done: look,
 				others: [forget],
@@ -196,7 +199,7 @@ async function waitForMerge(
 			});
 	}
 	await comeBack(walk, project, proposed, isMerged);
-	if (isRulePaused) await turnRuleBackOn(walk, project);
+	if (pause.isOn) await turnRuleBackOn(walk, project);
 	return isMerged;
 }
 
@@ -221,7 +224,9 @@ export async function finishPullRequest(walk: Walk, project: Project) {
 	const current = await currentBranch(project);
 	if (!ownBranch.test(current)) return false;
 	const wasRemoval = !existsSync(join(project.root, manifestPath));
-	const isMerged = await waitForMerge(walk, project, current);
+	const isMerged = await withPause(walk, project, (pause) =>
+		waitForMerge(walk, project, current, pause),
+	);
 	return isMerged && wasRemoval && !(await isOnGitHub(project));
 }
 
@@ -233,7 +238,7 @@ async function proposePullRequest(
 	walk: Walk,
 	project: Project,
 	commit: string,
-	{ isRulePaused, way }: { isRulePaused: boolean; way: OwnWay | undefined },
+	{ pause, way }: { pause: Pause; way: OwnWay | undefined },
 ) {
 	const { git, branch } = project;
 	const proposed = `software-factory-files-${commit.slice(0, 12)}`;
@@ -265,7 +270,7 @@ async function proposePullRequest(
 		const input = { commit, proposed, title, way };
 		if (await mergeForPerson(walk, project, input)) {
 			await comeBack(walk, project, proposed, true);
-			if (isRulePaused) await turnRuleBackOn(walk, project);
+			if (pause.isOn) await turnRuleBackOn(walk, project);
 			return true;
 		}
 	} else {
@@ -273,14 +278,15 @@ async function proposePullRequest(
 		walk.say(
 			`The files are on GitHub now, on a branch of their own: ${proposed}. They still need a pull request, and its merge.`,
 		);
-		if (needsLabel) explainLabel(walk, project);
+		if (needsLabel)
+			walk.say(
+				`The rule "${rulesetName}" holds back pull requests that the factory did not review, and this is one. As an admin you can let it through with a label.`,
+			);
 		await walk.handOver(
 			{
 				steps: [
 					'Press "Create pull request".',
-					needsLabel
-						? "Let it in with the label, as the box above says."
-						: "Merge it.",
+					...(needsLabel ? labelSteps(project) : ["Merge it."]),
 				],
 				page: pages(project).compare(branch, proposed),
 			},
@@ -292,7 +298,7 @@ async function proposePullRequest(
 			},
 		);
 	}
-	if (!(await waitForMerge(walk, project, proposed, isRulePaused)))
+	if (!(await waitForMerge(walk, project, proposed, pause)))
 		walk.stop("The default branch stays as it was.");
 	return true;
 }
@@ -404,16 +410,26 @@ async function commit(project: Project, message: string, files: string[]) {
  * waits for an answer, so each attempt looks at everything again, asks about
  * what is new, and names the exact commit it pushes.
  */
-export async function publish(
+export const publish = (
 	walk: Walk,
 	project: Project,
 	message: string,
 	approval: Approval,
+) =>
+	withPause(walk, project, (pause) =>
+		bringToGitHub(walk, project, message, approval, pause),
+	);
+
+async function bringToGitHub(
+	walk: Walk,
+	project: Project,
+	message: string,
+	approval: Approval,
+	pause: Pause,
 ) {
 	const { git, branch } = project;
 	/** Somebody chose a pull request, or one on which the guide needs help. */
 	let isByHand = false;
-	let isRulePaused = false;
 	let isBranchRefused = false;
 	for (;;) {
 		await checkFolder(walk, project);
@@ -440,11 +456,11 @@ export async function publish(
 		if (commits.some(({ id }) => !approval.commits.has(id))) continue;
 		const way = isByHand ? undefined : await wayTo(project);
 		if (way?.kind === "rule-off") {
-			isRulePaused = true;
+			pause.isOn = true;
 			await turnRuleOff(
 				walk,
 				project,
-				`Part 1 of 3: Turn the rule "${rulesetName}" off. It is on and refuses these files. ${approval.knows(way) ? "" : `${way.why} `}You turn it on again in a moment, in part 3.`,
+				`${partOf(1)}Turn the rule "${rulesetName}" off. It is on and refuses these files. ${approval.knows(way) ? "" : `${way.why} `}You turn it on again in a moment, in part 3.`,
 			);
 			continue;
 		}
@@ -454,7 +470,7 @@ export async function publish(
 			if (own) await askAboutWay(walk, project, approval, own);
 			if (
 				await proposePullRequest(walk, project, latest.id, {
-					isRulePaused,
+					pause,
 					way: own,
 				})
 			)
@@ -470,11 +486,11 @@ export async function publish(
 		);
 		if (pushed.code === 0) {
 			await fetchBranch(project);
-			if (!isRulePaused) return walk.done(`Committed, and pushed to ${branch}`);
+			if (!pause.isOn) return walk.done(`Committed, and pushed to ${branch}`);
 			walk.done(
-				`Part 2 of 3: I committed the files, and pushed them to ${branch}`,
+				`${partOf(2)}I committed the files, and pushed them to ${branch}`,
 			);
-			return turnRuleBackOn(walk, project, "Part 3 of 3: ");
+			return turnRuleBackOn(walk, project, partOf(3));
 		}
 		const reason = reasonOf(pushed);
 		walk.warn(

@@ -42,6 +42,9 @@ for (const key of stopping) settings.aliases.set(key, "cancel");
 
 /** With more options than this, only the marked one shows what it means. */
 const fewOptions = 6;
+const arrows = ["up", "down", "left", "right"];
+/** Longer than anybody takes between the parts of one paste. */
+const burst = 50;
 const keys = ["↑/↓: move", "Enter: choose", "Ctrl+C: stop"];
 
 /**
@@ -77,7 +80,7 @@ export function createTerminal(
 		input.setRawMode(true);
 		input.on("data", drop);
 		input.resume();
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		await new Promise((resolve) => setTimeout(resolve, burst));
 		input.off("data", drop);
 		input.pause();
 		input.setRawMode(false);
@@ -87,6 +90,14 @@ export function createTerminal(
 	async function choose({ question, options, start = 0 }: Menu) {
 		await dropTyped();
 		let typed = "";
+		/** When something arrived last that belongs to what was refused. */
+		let refused = Number.NEGATIVE_INFINITY;
+		/** A later line of the same paste must not answer after the first one. */
+		const isRest = () => {
+			if (performance.now() - refused > burst) return false;
+			refused = performance.now();
+			return true;
+		};
 		const isShort = options.length <= fewOptions;
 		const prompt = new SelectPrompt({
 			input,
@@ -94,8 +105,10 @@ export function createTerminal(
 			options: options.map((option, value) => ({ ...option, value })),
 			initialValue: start,
 			validate() {
-				const isUnclear = typed && optionFor(typed, options) === undefined;
+				const isUnclear =
+					isRest() || (typed && optionFor(typed, options) === undefined);
 				typed = "";
+				if (isUnclear) refused = performance.now();
 				return isUnclear
 					? "I did not use what you typed. Move with the arrow keys, then press Enter."
 					: undefined;
@@ -153,13 +166,16 @@ export function createTerminal(
 			},
 		});
 		prompt.on("key", (character: string | undefined, { name }) => {
-			if (name === "backspace") typed = typed.slice(0, -1);
-			else if (character && character >= " ") typed += character;
-			else {
-				// An arrow key moved the mark, which counts from now on.
-				if (name !== "return") typed = "";
+			if (name === "return") return;
+			if (name !== undefined && arrows.includes(name)) {
+				// It moved the mark, which counts from now on.
+				typed = "";
 				return;
 			}
+			if (isRest()) typed = "";
+			else if (name === "backspace") typed = typed.slice(0, -1);
+			else if (character && character >= " ") typed += character;
+			else typed = "";
 			// Something that is not clear any more must not leave a yes marked.
 			const found = optionFor(typed, options) ?? start;
 			prompt.cursor = found;

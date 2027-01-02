@@ -213,7 +213,7 @@ async function approveUpgrade(plan: UpgradePlan) {
 		const { createTerminal } = await import("./guide/screen.js");
 		return createWalk(createTerminal(), machine)
 			.approve(question, {
-				yes: "write them. After that, I follow the steps above",
+				yes: "write them",
 				no: "write nothing",
 				details,
 			})

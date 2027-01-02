@@ -11,7 +11,7 @@ import {
 	ticketPage,
 	whenAway,
 } from "./tickets.js";
-import type { Walk, Way } from "./walk.js";
+import type { Offer, Walk } from "./walk.js";
 
 type Draft = { title: string; body: string };
 type Start = {
@@ -301,17 +301,17 @@ export async function chooseTicket(
 		({ number, pull_request }) => !pull_request && !begun.includes(number),
 	);
 	type Go = () => Promise<number | undefined>;
-	const follow: Way<Go>[] = begun.map((ticket) => ({
+	const follow: Offer<Go>[] = begun.map((ticket) => ({
 		label: `Follow #${ticket}`,
 		about:
 			"It is approved or under way already. I only watch it here, and say when it is your turn.",
 		does: async () => ticket,
 	}));
-	const begin: Way<Go>[] = [
+	const begin: Offer<Go>[] = [
 		...(suggestion
 			? [
 					{
-						label: `Start a small ticket that I suggest: "${suggestion.title}"`,
+						label: `Start the suggested small ticket: "${suggestion.title}"`,
 						about: "I show you every word of it and what it may cost first.",
 						does: () => startNew(start, suggestion),
 					},

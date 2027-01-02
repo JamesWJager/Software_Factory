@@ -58,7 +58,7 @@ it("leads from the setup to a ticket that worked and an active rule", async () =
 	);
 	const { ending, text } = await world.walk(
 		...beforeLastStep,
-		pick("Start a small ticket that I suggest"),
+		pick("Start the suggested small ticket"),
 		[
 			/create this ticket/,
 			() => {
@@ -119,7 +119,7 @@ it("never takes one yes for another: the files, the ticket, its merge and the ru
 	] as Answer[];
 	const { ending } = await world.walk(
 		...setUp,
-		pick("Start a small ticket that I suggest"),
+		pick("Start the suggested small ticket"),
 		[/create this ticket/, "no"],
 		later,
 	);
@@ -142,7 +142,7 @@ it("never takes one yes for another: the files, the ticket, its merge and the ru
 	);
 	const second = await world.walk(
 		comeBack,
-		pick("Start a small ticket that I suggest"),
+		pick("Start the suggested small ticket"),
 		create,
 		[/turn the rule .* on now/, "no"],
 	);
@@ -154,7 +154,7 @@ it("never takes one yes for another: the files, the ticket, its merge and the ru
 it("creates nothing without a yes", async () => {
 	const { ending, text } = await world.walk(
 		...beforeLastStep,
-		pick("Start a small ticket that I suggest"),
+		pick("Start the suggested small ticket"),
 		[/create this ticket/, "no"],
 		later,
 	);
@@ -171,7 +171,7 @@ it("lets somebody stop, and goes on where the ticket is by then", async () => {
 	await expect(
 		world.walk(
 			...beforeLastStep,
-			pick("Start a small ticket that I suggest"),
+			pick("Start the suggested small ticket"),
 			create,
 		),
 	).rejects.toThrow("window was closed");
@@ -353,7 +353,7 @@ it("notices a label that the factory would not count", async () => {
 	world.github.writesVia = { id: 77, slug: "helper" };
 	const { text } = await world.walk(
 		...beforeLastStep,
-		pick("Start a small ticket that I suggest"),
+		pick("Start the suggested small ticket"),
 		create,
 		openPage,
 		[
@@ -424,7 +424,7 @@ it("says what to do where GitHub takes no ticket", async () => {
 	}));
 	const { text, ending } = await world.walk(
 		comeBack,
-		pick("Start a small ticket that I suggest"),
+		pick("Start the suggested small ticket"),
 		create,
 	);
 	expect(ending).toBe("finished");
@@ -450,7 +450,7 @@ it("says at level 2 that the person reviews, and offers no rule", async () => {
 		...claude,
 		files,
 		test,
-		pick("Start a small ticket that I suggest"),
+		pick("Start the suggested small ticket"),
 		create,
 	);
 	expect(ending).toBe("finished");
@@ -510,7 +510,7 @@ it.each([
 	world.git("push", "-q", "origin", "main");
 	const { text } = await world.walk(
 		comeBack,
-		pick("Start a small ticket that I suggest"),
+		pick("Start the suggested small ticket"),
 		[/create this ticket/, "no"],
 		later,
 	);

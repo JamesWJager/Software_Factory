@@ -152,7 +152,7 @@ async function askAboutTickets(walk: Walk, project: Project, choices: Choices) {
 		const { goesOn, untouched } = await ticketsAtStart(project, choices.config);
 		if (untouched.length)
 			walk.say(
-				`These open tickets have no approval that counts, so no agent starts on them: ${numbers(untouched)}. Somebody gives it by adding the label ready-for-agent.`,
+				`Nobody has told the factory to work on these open tickets yet, so it leaves them alone: ${numbers(untouched)}. Somebody does that by adding the label ready-for-agent.`,
 			);
 		if (!goesOn.length) return;
 		walk.warn(
@@ -219,7 +219,11 @@ async function writeFiles(
 		const ignored = await ignoredFiles(project, paths);
 		return ignored.length
 			? {
-					text: `Git ignores ${ignored.join(", ")}, so the factory would arrive incomplete. Change your .gitignore so that Git takes these files, then commit and push that.`,
+					text: `Git ignores ${ignored.join(", ")}, so the factory would arrive incomplete.`,
+					steps: [
+						"Change your .gitignore so that Git takes these files.",
+						"Commit and push that.",
+					],
 				}
 			: undefined;
 	});
@@ -313,39 +317,51 @@ export async function setUp(walk: Walk, project: Project, factory: Factory) {
 				project.root,
 			)
 		: undefined;
-	let current = 0;
+	const progress: Progress = { step: 0, isUntested: false };
 	try {
-		await goThrough(walk, project, factory, move, (index) => {
-			current = index;
-			const { title, yours } = stages[index] ?? { title: "", yours: "" };
-			walk.heading(`Step ${index + 1} of ${stages.length}: ${title}`);
-			walk.say(`What you do here: ${yours}`);
-		});
+		await goThrough(walk, project, factory, move, progress);
 	} catch (error) {
 		// Somebody who sees only the last message would think that all is lost.
-		if (current)
+		const { step, isUntested } = progress;
+		const done = isUntested ? step - 2 : step - 1;
+		if (done > 0)
 			walk.say(
 				`${
-					current === 1
+					done === 1
 						? "Step 1 is done and stays"
-						: `Steps 1 ${current === 2 ? "and" : "to"} ${current} are done and stay`
-				} that way. The guide ended in step ${current + 1}: ${stages[current]?.title}.`,
+						: `Steps 1 ${done === 2 ? "and" : "to"} ${done} are done and stay`
+				} that way. ${isUntested ? "The test in step 7 did not run. " : ""}The guide ended in step ${step}: ${stages[step - 1]?.title}.`,
 			);
 		throw error;
 	}
 }
+
+/** How far a walk is. Without the test, step 7 is not done, and step 8 can follow. */
+type Progress = { step: number; isUntested: boolean };
 
 async function goThrough(
 	walk: Walk,
 	project: Project,
 	factory: Factory,
 	move: Awaited<ReturnType<typeof findMove>>,
-	start: (index: number) => void,
+	progress: Progress,
 ) {
 	const { repository } = project;
+	/** Begins a step, and says what it asks of the person if that is not as usual. */
+	const start = (step: number, yours?: string) => {
+		progress.step = step;
+		const stage = stages[step - 1];
+		walk.heading(`Step ${step} of ${stages.length}: ${stage?.title}`);
+		walk.say(`What you do here: ${yours ?? stage?.yours}`);
+	};
+	/** For a step whose result is there, at least in part. */
+	const again = (found: unknown) =>
+		found
+			? "You were here before. Go on with what you have, or choose something else."
+			: undefined;
 	const choices = await openChoices(walk, project, factory.root);
 
-	start(0);
+	start(1);
 	walk.say(
 		choices.isResumed
 			? "These are your choices from last time:"
@@ -353,7 +369,7 @@ async function goThrough(
 	);
 	await settleChoices(walk, project, choices, factory.root);
 
-	start(1);
+	start(2);
 	const { actionsEnabled } = await readResources(project.client);
 	if (!actionsEnabled)
 		await walk.untilFixed(async () =>
@@ -374,33 +390,34 @@ async function goThrough(
 	await prepareGitHub(walk, project, choices.config);
 	const needs = await findNeeds(walk, project, move, choices.config);
 
-	start(2);
+	start(3, again(choices.config.identities.engineering));
 	walk.say(
 		"The factory acts on GitHub through two Apps that belong to you: the engineering App and the review App. This step is about the engineering App. It opens the pull requests for the agents that write code, such as the General Engineer and the TypeScript Engineer, and looks after the tickets.",
 	);
 	await connectApp(walk, project, choices, "engineering", needs.engineering);
 
-	start(3);
 	const reviews = choices.config.autonomyLevel >= 3;
 	if (reviews) {
+		start(4, again(choices.config.identities.review));
 		walk.say(
 			"This step is about the review App. It publishes the reviews of the agents that check the code, such as the Code Reviewer and the Security Engineer. It has to be a second App, because GitHub does not let the author of a pull request approve it.",
 		);
 		await connectApp(walk, project, choices, "review", needs.review);
 	} else
-		walk.say(
-			"You chose that the factory does not review, so it needs no review App.",
+		start(
+			4,
+			"Nothing. You chose that the factory does not review, so it needs no review App.",
 		);
 
-	start(4);
+	start(5, again(choices.config.credentials.providerSecret));
 	walk.say("The agents work with Claude, and need a key of yours for it.");
 	await connectClaude(walk, project, choices);
 
-	start(5);
+	start(6);
 	await askAboutTickets(walk, project, choices);
 	await writeFiles(walk, project, choices, factory);
 
-	start(6);
+	start(7);
 	let isRuleActive = false;
 	if (reviews) {
 		await prepareGitHub(walk, project, choices.config);
@@ -412,17 +429,19 @@ async function goThrough(
 		);
 	else if (reviews)
 		walk.say(
-			`The rule "${rulesetName}" stays off for now, so you have nothing to do there yet. I offer to turn it on when your first ticket has worked, because it holds back every pull request until the factory has reported on it.`,
+			`The rule "${rulesetName}" is a setting on GitHub. While it is on, nobody can merge a pull request before the factory has checked it. It stays off for now, so you have nothing to do there yet. I offer to turn it on when your first ticket has worked.`,
 		);
 	const passed = await tryFactory(walk, project, choices.config);
 
-	if (passed === undefined)
+	if (passed === undefined) {
+		progress.isUntested = true;
 		walk.warn(
 			"The test did not run, so nobody knows yet whether the saved keys of the Apps work.",
 		);
+	}
 	let left: string[] = [];
 	if (passed !== false) {
-		start(7);
+		start(8);
 		left = await takeLastStep(walk, project, factory);
 	}
 
